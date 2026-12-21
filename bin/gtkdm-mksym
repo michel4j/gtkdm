@@ -1,6 +1,0 @@
-#!/usr/bin/env python
-
-from gtkdm.scripts import make_symbol
-
-if __name__ == '__main__':
-    make_symbol()
