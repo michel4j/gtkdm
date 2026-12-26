@@ -1,0 +1,1131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk+" version="3.22"/>
+  <requires lib="gtkdmplugin" version="0.0"/>
+  <object class="GtkWindow">
+    <property name="can-focus">False</property>
+    <property name="title" translatable="yes">Simulated Beamline (SIM1)</property>
+    <child>
+      <object class="GtkBox">
+        <property name="visible">True</property>
+        <property name="can-focus">False</property>
+        <property name="border-width">12</property>
+        <property name="orientation">vertical</property>
+        <property name="spacing">8</property>
+        <child>
+          <object class="GtkBox">
+            <property name="visible">True</property>
+            <property name="can-focus">False</property>
+            <property name="spacing">12</property>
+            <child>
+              <object class="TextLabel">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="bold">True</property>
+                <property name="font-size">3</property>
+                <property name="text">Simulated Beamline (SIM1)</property>
+                <property name="xalign">0</property>
+              </object>
+              <packing>
+                <property name="expand">True</property>
+                <property name="fill">True</property>
+                <property name="position">0</property>
+              </packing>
+            </child>
+            <child>
+              <object class="Indicator">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="channel">SIM1:SR_heartbeat</property>
+                <property name="colors">OG</property>
+                <property name="label">IOC</property>
+                <property name="size">10</property>
+              </object>
+              <packing>
+                <property name="expand">False</property>
+                <property name="fill">False</property>
+                <property name="position">1</property>
+              </packing>
+            </child>
+            <child>
+              <object class="TextMonitor">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="channel">SIM1:TOD</property>
+                <property name="monospace">True</property>
+                <property name="font-size">-1</property>
+              </object>
+              <packing>
+                <property name="expand">False</property>
+                <property name="fill">False</property>
+                <property name="position">2</property>
+              </packing>
+            </child>
+          </object>
+          <packing>
+            <property name="expand">False</property>
+            <property name="fill">True</property>
+            <property name="position">0</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkBox">
+            <property name="visible">True</property>
+            <property name="can-focus">False</property>
+            <property name="spacing">6</property>
+            <child>
+              <object class="DisplayButton">
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="display">sim-slits.ui</property>
+                <property name="label">Slits...</property>
+              </object>
+            </child>
+            <child>
+              <object class="DisplayButton">
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="display">sim-table.ui</property>
+                <property name="label">Table &amp; 4-Circle...</property>
+              </object>
+            </child>
+            <child>
+              <object class="DisplayButton">
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="display">calc.ui</property>
+                <property name="label">User Calc 1...</property>
+                <property name="macros">P=SIM1:,C=userCalc1</property>
+              </object>
+            </child>
+            <child>
+              <object class="DisplayButton">
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="display">transform.ui</property>
+                <property name="label">User Transform 1...</property>
+                <property name="macros">P=SIM1:,T=userTran1</property>
+              </object>
+            </child>
+          </object>
+          <packing>
+            <property name="expand">False</property>
+            <property name="fill">True</property>
+            <property name="position">1</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkNotebook">
+            <property name="visible">True</property>
+            <property name="can-focus">True</property>
+            <!-- Tab 1: Beamline Overview -->
+            <child>
+              <object class="GtkBox">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="border-width">10</property>
+                <property name="orientation">vertical</property>
+                <property name="spacing">10</property>
+                <child>
+                  <object class="GtkBox">
+                    <property name="visible">True</property>
+                    <property name="can-focus">False</property>
+                    <property name="spacing">10</property>
+                    <child>
+                      <object class="GtkFrame">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="label-xalign">0.05</property>
+                        <child type="label">
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="bold">True</property>
+                            <property name="text">Optics &amp; Monochromator</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="border-width">6</property>
+                            <property name="spacing">8</property>
+                            <child>
+                              <object class="Gauge">
+                                <property name="width-request">130</property>
+                                <property name="height-request">110</property>
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="angle">140</property>
+                                <property name="channel">SIM1:m1.RBV</property>
+                                <property name="label">Energy</property>
+                                <property name="levels">True</property>
+                                <property name="minimum">5</property>
+                                <property name="maximum">20</property>
+                                <property name="step">3</property>
+                                <property name="units">True</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkBox">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="orientation">vertical</property>
+                                <property name="spacing">4</property>
+                                <child>
+                                  <object class="DisplayFrame">
+                                    <property name="visible">True</property>
+                                    <property name="can-focus">False</property>
+                                    <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
+                                    <property name="macros">motor=SIM1:m1</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="DisplayFrame">
+                                    <property name="visible">True</property>
+                                    <property name="can-focus">False</property>
+                                    <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
+                                    <property name="macros">motor=SIM1:m2</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                      <packing>
+                        <property name="expand">True</property>
+                        <property name="fill">True</property>
+                        <property name="position">0</property>
+                      </packing>
+                    </child>
+                    <child>
+                      <object class="GtkFrame">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="label-xalign">0.05</property>
+                        <child type="label">
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="bold">True</property>
+                            <property name="text">Goniometer</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="border-width">6</property>
+                            <property name="spacing">4</property>
+                            <child>
+                              <object class="DisplayFrame">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
+                                <property name="macros">motor=SIM1:m5</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="DisplayFrame">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
+                                <property name="macros">motor=SIM1:m6</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="DisplayFrame">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
+                                <property name="macros">motor=SIM1:m7</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                      <packing>
+                        <property name="expand">True</property>
+                        <property name="fill">True</property>
+                        <property name="position">1</property>
+                      </packing>
+                    </child>
+                  </object>
+                  <packing>
+                    <property name="expand">False</property>
+                    <property name="fill">True</property>
+                    <property name="position">0</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="GtkFrame">
+                    <property name="visible">True</property>
+                    <property name="can-focus">False</property>
+                    <property name="label-xalign">0.05</property>
+                    <child type="label">
+                      <object class="TextLabel">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="bold">True</property>
+                        <property name="text">Detector &amp; Beamstop</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkBox">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="border-width">6</property>
+                        <property name="spacing">8</property>
+                        <child>
+                          <object class="Gauge">
+                            <property name="width-request">130</property>
+                            <property name="height-request">110</property>
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="angle">140</property>
+                            <property name="channel">SIM1:m3.RBV</property>
+                            <property name="label">Det Dist</property>
+                            <property name="levels">True</property>
+                            <property name="minimum">50</property>
+                            <property name="maximum">1000</property>
+                            <property name="step">200</property>
+                            <property name="units">True</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkGrid">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="row-spacing">4</property>
+                            <property name="column-spacing">4</property>
+                            <child>
+                              <object class="DisplayFrame">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
+                                <property name="macros">motor=SIM1:m3</property>
+                              </object>
+                              <packing>
+                                <property name="left-attach">0</property>
+                                <property name="top-attach">0</property>
+                              </packing>
+                            </child>
+                            <child>
+                              <object class="DisplayFrame">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
+                                <property name="macros">motor=SIM1:m4</property>
+                              </object>
+                              <packing>
+                                <property name="left-attach">1</property>
+                                <property name="top-attach">0</property>
+                              </packing>
+                            </child>
+                            <child>
+                              <object class="DisplayFrame">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
+                                <property name="macros">motor=SIM1:m8</property>
+                              </object>
+                              <packing>
+                                <property name="left-attach">0</property>
+                                <property name="top-attach">1</property>
+                              </packing>
+                            </child>
+                            <child>
+                              <object class="DisplayFrame">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
+                                <property name="macros">motor=SIM1:m9</property>
+                              </object>
+                              <packing>
+                                <property name="left-attach">1</property>
+                                <property name="top-attach">1</property>
+                              </packing>
+                            </child>
+                            <child>
+                              <object class="DisplayFrame">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
+                                <property name="macros">motor=SIM1:m10</property>
+                              </object>
+                              <packing>
+                                <property name="left-attach">2</property>
+                                <property name="top-attach">1</property>
+                              </packing>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                  </object>
+                  <packing>
+                    <property name="expand">False</property>
+                    <property name="fill">True</property>
+                    <property name="position">1</property>
+                  </packing>
+                </child>
+              </object>
+            </child>
+            <child type="tab">
+              <object class="GtkLabel">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="label" translatable="yes">Beamline</property>
+              </object>
+              <packing>
+                <property name="tab-fill">False</property>
+              </packing>
+            </child>
+            <!-- Tab 2: Slits (embedded) -->
+            <child>
+              <object class="DisplayFrame">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="display">sim-slits.ui</property>
+              </object>
+              <packing>
+                <property name="position">1</property>
+              </packing>
+            </child>
+            <child type="tab">
+              <object class="GtkLabel">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="label" translatable="yes">Slits</property>
+              </object>
+              <packing>
+                <property name="position">1</property>
+                <property name="tab-fill">False</property>
+              </packing>
+            </child>
+            <!-- Tab 3: Scaler & EPID Feedback -->
+            <child>
+              <object class="GtkBox">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="border-width">10</property>
+                <property name="spacing">12</property>
+                <property name="homogeneous">True</property>
+                <child>
+                  <object class="GtkFrame">
+                    <property name="visible">True</property>
+                    <property name="can-focus">False</property>
+                    <property name="label-xalign">0.05</property>
+                    <child type="label">
+                      <object class="TextLabel">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="bold">True</property>
+                        <property name="text">Scaler 1 (SIM1:scaler1)</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkGrid">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="border-width">8</property>
+                        <property name="row-spacing">6</property>
+                        <property name="column-spacing">10</property>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">Count</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">0</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="ChoiceButton">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.CNT</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">0</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">Mode</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">1</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="ChoiceButton">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.CONT</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">1</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">Count Time (s)</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">2</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextEntryMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="fbk-channel">SIM1:scaler1.T</property>
+                            <property name="tgt-channel">SIM1:scaler1.TP</property>
+                            <property name="prec">2</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">2</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="GtkSeparator">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">3</property>
+                            <property name="width">2</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.NM1</property>
+                            <property name="bold">True</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">4</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.S1</property>
+                            <property name="monospace">True</property>
+                            <property name="prec">0</property>
+                            <property name="xalign">1</property>
+                            <style>
+                              <class name="dark"/>
+                            </style>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">4</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.NM2</property>
+                            <property name="bold">True</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">5</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.S2</property>
+                            <property name="monospace">True</property>
+                            <property name="prec">0</property>
+                            <property name="xalign">1</property>
+                            <style>
+                              <class name="dark"/>
+                            </style>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">5</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.NM3</property>
+                            <property name="bold">True</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">6</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.S3</property>
+                            <property name="monospace">True</property>
+                            <property name="prec">0</property>
+                            <property name="xalign">1</property>
+                            <style>
+                              <class name="dark"/>
+                            </style>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">6</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.NM4</property>
+                            <property name="bold">True</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">7</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.S4</property>
+                            <property name="monospace">True</property>
+                            <property name="prec">0</property>
+                            <property name="xalign">1</property>
+                            <style>
+                              <class name="dark"/>
+                            </style>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">7</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.NM5</property>
+                            <property name="bold">True</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">8</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.S5</property>
+                            <property name="monospace">True</property>
+                            <property name="prec">0</property>
+                            <property name="xalign">1</property>
+                            <style>
+                              <class name="dark"/>
+                            </style>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">8</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.NM6</property>
+                            <property name="bold">True</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">9</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:scaler1.S6</property>
+                            <property name="monospace">True</property>
+                            <property name="prec">0</property>
+                            <property name="xalign">1</property>
+                            <style>
+                              <class name="dark"/>
+                            </style>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">9</property>
+                          </packing>
+                        </child>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkFrame">
+                    <property name="visible">True</property>
+                    <property name="can-focus">False</property>
+                    <property name="label-xalign">0.05</property>
+                    <child type="label">
+                      <object class="TextLabel">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="bold">True</property>
+                        <property name="text">EPID Feedback (SIM1:epid1)</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkGrid">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="border-width">8</property>
+                        <property name="row-spacing">6</property>
+                        <property name="column-spacing">10</property>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">Feedback</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">0</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="ChoiceButton">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:epid1.FBON</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">0</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">Setpoint / Readback</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">1</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextEntryMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="fbk-channel">SIM1:epid1.CVAL</property>
+                            <property name="tgt-channel">SIM1:epid1.VAL</property>
+                            <property name="prec">4</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">1</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">Error</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">2</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:epid1.ERR</property>
+                            <property name="monospace">True</property>
+                            <property name="prec">4</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">2</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">Output</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">3</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:epid1.OVAL</property>
+                            <property name="monospace">True</property>
+                            <property name="prec">4</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">3</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">KP</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">4</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextControl">
+                            <property name="visible">True</property>
+                            <property name="can-focus">True</property>
+                            <property name="channel">SIM1:epid1.KP</property>
+                            <property name="prec">4</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">4</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">KI</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">5</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextControl">
+                            <property name="visible">True</property>
+                            <property name="can-focus">True</property>
+                            <property name="channel">SIM1:epid1.KI</property>
+                            <property name="prec">4</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">5</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">KD</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">6</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextControl">
+                            <property name="visible">True</property>
+                            <property name="can-focus">True</property>
+                            <property name="channel">SIM1:epid1.KD</property>
+                            <property name="prec">4</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">6</property>
+                          </packing>
+                        </child>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+              <packing>
+                <property name="position">2</property>
+              </packing>
+            </child>
+            <child type="tab">
+              <object class="GtkLabel">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="label" translatable="yes">Scaler &amp; PID</property>
+              </object>
+              <packing>
+                <property name="position">2</property>
+                <property name="tab-fill">False</property>
+              </packing>
+            </child>
+            <!-- Tab 4: IOC Status & Live Plot -->
+            <child>
+              <object class="GtkBox">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="border-width">10</property>
+                <property name="orientation">vertical</property>
+                <property name="spacing">10</property>
+                <child>
+                  <object class="GtkGrid">
+                    <property name="visible">True</property>
+                    <property name="can-focus">False</property>
+                    <property name="row-spacing">6</property>
+                    <property name="column-spacing">12</property>
+                    <child>
+                      <object class="TextLabel">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="bold">True</property>
+                        <property name="text">Host</property>
+                        <property name="xalign">1</property>
+                      </object>
+                      <packing>
+                        <property name="left-attach">0</property>
+                        <property name="top-attach">0</property>
+                      </packing>
+                    </child>
+                    <child>
+                      <object class="TextMonitor">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="channel">SIM1:HOSTNAME</property>
+                        <property name="xalign">0</property>
+                      </object>
+                      <packing>
+                        <property name="left-attach">1</property>
+                        <property name="top-attach">0</property>
+                      </packing>
+                    </child>
+                    <child>
+                      <object class="TextLabel">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="bold">True</property>
+                        <property name="text">EPICS Version</property>
+                        <property name="xalign">1</property>
+                      </object>
+                      <packing>
+                        <property name="left-attach">2</property>
+                        <property name="top-attach">0</property>
+                      </packing>
+                    </child>
+                    <child>
+                      <object class="TextMonitor">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="channel">SIM1:EPICS_VERS</property>
+                        <property name="xalign">0</property>
+                      </object>
+                      <packing>
+                        <property name="left-attach">3</property>
+                        <property name="top-attach">0</property>
+                      </packing>
+                    </child>
+                    <child>
+                      <object class="TextLabel">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="bold">True</property>
+                        <property name="text">Uptime</property>
+                        <property name="xalign">1</property>
+                      </object>
+                      <packing>
+                        <property name="left-attach">0</property>
+                        <property name="top-attach">1</property>
+                      </packing>
+                    </child>
+                    <child>
+                      <object class="TextMonitor">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="channel">SIM1:UPTIME</property>
+                        <property name="xalign">0</property>
+                      </object>
+                      <packing>
+                        <property name="left-attach">1</property>
+                        <property name="top-attach">1</property>
+                      </packing>
+                    </child>
+                    <child>
+                      <object class="TextLabel">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="bold">True</property>
+                        <property name="text">CA Clients / Conns</property>
+                        <property name="xalign">1</property>
+                      </object>
+                      <packing>
+                        <property name="left-attach">2</property>
+                        <property name="top-attach">1</property>
+                      </packing>
+                    </child>
+                    <child>
+                      <object class="GtkBox">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="spacing">6</property>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:CA_CLNT_CNT</property>
+                            <property name="prec">0</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="text">/</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:CA_CONN_CNT</property>
+                            <property name="prec">0</property>
+                          </object>
+                        </child>
+                      </object>
+                      <packing>
+                        <property name="left-attach">3</property>
+                        <property name="top-attach">1</property>
+                      </packing>
+                    </child>
+                    <child>
+                      <object class="TextLabel">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="bold">True</property>
+                        <property name="text">Save/Restore</property>
+                        <property name="xalign">1</property>
+                      </object>
+                      <packing>
+                        <property name="left-attach">0</property>
+                        <property name="top-attach">2</property>
+                      </packing>
+                    </child>
+                    <child>
+                      <object class="TextMonitor">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="channel">SIM1:SR_statusStr</property>
+                        <property name="xalign">0</property>
+                      </object>
+                      <packing>
+                        <property name="left-attach">1</property>
+                        <property name="top-attach">2</property>
+                        <property name="width">3</property>
+                      </packing>
+                    </child>
+                  </object>
+                  <packing>
+                    <property name="expand">False</property>
+                    <property name="fill">True</property>
+                    <property name="position">0</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="Plot">
+                    <property name="width-request">560</property>
+                    <property name="height-request">240</property>
+                    <property name="visible">True</property>
+                    <property name="can-focus">False</property>
+                    <property name="buffer">120</property>
+                    <property name="legend">True</property>
+                    <property name="specs">sim-beamline.plot</property>
+                    <property name="strip-plot">True</property>
+                    <property name="y-margin">0.2</property>
+                  </object>
+                  <packing>
+                    <property name="expand">True</property>
+                    <property name="fill">True</property>
+                    <property name="position">1</property>
+                  </packing>
+                </child>
+              </object>
+              <packing>
+                <property name="position">3</property>
+              </packing>
+            </child>
+            <child type="tab">
+              <object class="GtkLabel">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="label" translatable="yes">IOC &amp; Plot</property>
+              </object>
+              <packing>
+                <property name="position">3</property>
+                <property name="tab-fill">False</property>
+              </packing>
+            </child>
+          </object>
+          <packing>
+            <property name="expand">True</property>
+            <property name="fill">True</property>
+            <property name="position">2</property>
+          </packing>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
