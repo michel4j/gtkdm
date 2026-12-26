@@ -77,6 +77,15 @@
               <object class="DisplayButton">
                 <property name="visible">True</property>
                 <property name="can-focus">True</property>
+                <property name="display">eiger.ui</property>
+                <property name="label">Eiger 4M...</property>
+                <property name="macros">detector=SIM1:EIG</property>
+              </object>
+            </child>
+            <child>
+              <object class="DisplayButton">
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
                 <property name="display">sim-slits.ui</property>
                 <property name="label">Slits...</property>
               </object>
@@ -370,6 +379,213 @@
                     <property name="position">1</property>
                   </packing>
                 </child>
+                <child>
+                  <object class="GtkFrame">
+                    <property name="visible">True</property>
+                    <property name="can-focus">False</property>
+                    <property name="label-xalign">0.05</property>
+                    <child type="label">
+                      <object class="TextLabel">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="bold">True</property>
+                        <property name="text">Eiger 4M Detector Status (SIM1:EIG)</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkGrid">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="border-width">6</property>
+                        <property name="row-spacing">4</property>
+                        <property name="column-spacing">12</property>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="bold">True</property>
+                            <property name="text">Model</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">0</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:EIG:cam1:Model_RBV</property>
+                            <property name="xalign">0</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">0</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="bold">True</property>
+                            <property name="text">State</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">2</property>
+                            <property name="top-attach">0</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:EIG:cam1:DetectorState_RBV</property>
+                            <property name="xalign">0</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">3</property>
+                            <property name="top-attach">0</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="bold">True</property>
+                            <property name="text">Photon Energy</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">4</property>
+                            <property name="top-attach">0</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:EIG:cam1:PhotonEnergy_RBV</property>
+                            <property name="monospace">True</property>
+                            <property name="prec">1</property>
+                            <property name="xalign">0</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">5</property>
+                            <property name="top-attach">0</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="bold">True</property>
+                            <property name="text">Temp / Humid</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">0</property>
+                            <property name="top-attach">1</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="spacing">6</property>
+                            <child>
+                              <object class="TextMonitor">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="channel">SIM1:EIG:cam1:Temp0_RBV</property>
+                                <property name="monospace">True</property>
+                                <property name="prec">1</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="TextLabel">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="text">/</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="TextMonitor">
+                                <property name="visible">True</property>
+                                <property name="can-focus">False</property>
+                                <property name="channel">SIM1:EIG:cam1:Humid0_RBV</property>
+                                <property name="monospace">True</property>
+                                <property name="prec">1</property>
+                              </object>
+                            </child>
+                          </object>
+                          <packing>
+                            <property name="left-attach">1</property>
+                            <property name="top-attach">1</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="bold">True</property>
+                            <property name="text">Acquire Time</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">2</property>
+                            <property name="top-attach">1</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:EIG:cam1:AcquireTime_RBV</property>
+                            <property name="monospace">True</property>
+                            <property name="prec">4</property>
+                            <property name="xalign">0</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">3</property>
+                            <property name="top-attach">1</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextLabel">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="bold">True</property>
+                            <property name="text">Trigger Mode</property>
+                            <property name="xalign">1</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">4</property>
+                            <property name="top-attach">1</property>
+                          </packing>
+                        </child>
+                        <child>
+                          <object class="TextMonitor">
+                            <property name="visible">True</property>
+                            <property name="can-focus">False</property>
+                            <property name="channel">SIM1:EIG:cam1:TriggerMode_RBV</property>
+                            <property name="xalign">0</property>
+                          </object>
+                          <packing>
+                            <property name="left-attach">5</property>
+                            <property name="top-attach">1</property>
+                          </packing>
+                        </child>
+                      </object>
+                    </child>
+                  </object>
+                  <packing>
+                    <property name="expand">False</property>
+                    <property name="fill">True</property>
+                    <property name="position">2</property>
+                  </packing>
+                </child>
               </object>
             </child>
             <child type="tab">
@@ -382,12 +598,26 @@
                 <property name="tab-fill">False</property>
               </packing>
             </child>
-            <!-- Tab 2: Slits (embedded) -->
+            <!-- Tab 2: Eiger 4M Detector (embedded common/eiger.ui) -->
             <child>
-              <object class="DisplayFrame">
+              <object class="GtkScrolledWindow">
                 <property name="visible">True</property>
-                <property name="can-focus">False</property>
-                <property name="display">sim-slits.ui</property>
+                <property name="can-focus">True</property>
+                <property name="shadow-type">none</property>
+                <child>
+                  <object class="GtkViewport">
+                    <property name="visible">True</property>
+                    <property name="can-focus">False</property>
+                    <child>
+                      <object class="DisplayFrame">
+                        <property name="visible">True</property>
+                        <property name="can-focus">False</property>
+                        <property name="display">../../gtkdm-displays/common/eiger.ui</property>
+                        <property name="macros">detector=SIM1:EIG</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
               </object>
               <packing>
                 <property name="position">1</property>
@@ -397,14 +627,36 @@
               <object class="GtkLabel">
                 <property name="visible">True</property>
                 <property name="can-focus">False</property>
-                <property name="label" translatable="yes">Slits</property>
+                <property name="label" translatable="yes">Eiger 4M</property>
               </object>
               <packing>
                 <property name="position">1</property>
                 <property name="tab-fill">False</property>
               </packing>
             </child>
-            <!-- Tab 3: Scaler & EPID Feedback -->
+            <!-- Tab 3: Slits (embedded) -->
+            <child>
+              <object class="DisplayFrame">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="display">sim-slits.ui</property>
+              </object>
+              <packing>
+                <property name="position">2</property>
+              </packing>
+            </child>
+            <child type="tab">
+              <object class="GtkLabel">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="label" translatable="yes">Slits</property>
+              </object>
+              <packing>
+                <property name="position">2</property>
+                <property name="tab-fill">False</property>
+              </packing>
+            </child>
+            <!-- Tab 4: Scaler & EPID Feedback -->
             <child>
               <object class="GtkBox">
                 <property name="visible">True</property>
@@ -901,7 +1153,7 @@
                 </child>
               </object>
               <packing>
-                <property name="position">2</property>
+                <property name="position">3</property>
               </packing>
             </child>
             <child type="tab">
@@ -911,11 +1163,11 @@
                 <property name="label" translatable="yes">Scaler &amp; PID</property>
               </object>
               <packing>
-                <property name="position">2</property>
+                <property name="position">3</property>
                 <property name="tab-fill">False</property>
               </packing>
             </child>
-            <!-- Tab 4: IOC Status & Live Plot -->
+            <!-- Tab 5: IOC Status & Live Plot -->
             <child>
               <object class="GtkBox">
                 <property name="visible">True</property>
@@ -1104,7 +1356,7 @@
                 </child>
               </object>
               <packing>
-                <property name="position">3</property>
+                <property name="position">4</property>
               </packing>
             </child>
             <child type="tab">
@@ -1114,7 +1366,7 @@
                 <property name="label" translatable="yes">IOC &amp; Plot</property>
               </object>
               <packing>
-                <property name="position">3</property>
+                <property name="position">4</property>
                 <property name="tab-fill">False</property>
               </packing>
             </child>
