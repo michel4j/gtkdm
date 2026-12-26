@@ -35,8 +35,6 @@ from matplotlib.backends.backend_gtk3agg import FigureCanvasGTK3Agg as FigureCan
 from matplotlib.figure import Figure
 from matplotlib.style import context as style_context
 
-from epics.ca import ChannelAccessGetFailure
-from gepics import PV, Alarm
 import xml.etree.ElementTree as ET
 
 from . import utils, colors, version, PLUGIN_DIR
@@ -78,32 +76,6 @@ def _bind_single_pv(
 
 EDITOR = True
 
-
-ENTRY_CONVERTERS = {
-    'string': str,
-    'int': int,
-    'short': int,
-    'float': float,
-    'enum': int,
-    'long': int,
-    'double': float,
-    'time_string': str,
-    'time_int': int,
-    'time_short': int,
-    'time_float': float,
-    'time_enum': int,
-    'time_char': str,
-    'time_long': int,
-    'time_double': float,
-    'ctrl_string': str,
-    'ctrl_int': int,
-    'ctrl_short': int,
-    'ctrl_float': float,
-    'ctrl_enum': int,
-    'ctrl_char': str,
-    'ctrl_long': int,
-    'ctrl_double': float
-}
 UPDATE_INTERVAL = 0.25  # seconds, minimum time between updates
 FONT_SIZES = {
     -3: 'xxs', -2: 'xs', -1: 'sm', 0: 'md', 1: 'lg', 2: 'xl', 3: 'xxl'
@@ -447,63 +419,6 @@ class BlankWidget(Gtk.Widget):
             return parent.get_toplevel()
 
 
-class AlarmMixin(object):
-    def on_alarm(self, pv, alarm):
-        if self.alarm:
-            if alarm == Alarm.MAJOR:
-                self.get_style_context().remove_class('gtkdm-warning')
-                self.get_style_context().add_class('gtkdm-critical')
-            elif alarm == Alarm.MINOR:
-                self.get_style_context().add_class('gtkdm-warning')
-                self.get_style_context().remove_class('gtkdm-critical')
-            else:
-                self.get_style_context().remove_class('gtkdm-warning')
-                self.get_style_context().remove_class('gtkdm-critical')
-            self.queue_draw()
-
-
-class ActiveMixin(object):
-    PV_COPY_BUTTON = 2
-    ready: bool = False
-    pv: PV
-
-    def set_ready(self, state):
-        self.ready = state
-
-    def set_tooltips(self):
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-        button = self.PV_COPY_BUTTON
-        self.connect("button-press-event", self.on_mouse_press, self.pv.name, button)
-        self.set_tooltip_text(self.pv.name)
-
-    def on_active(self, pv, connected):
-        self.ready = False
-        if connected:
-            self.set_tooltips()
-            GLib.timeout_add(1000, self.set_ready, True)
-            try:
-                pv.ctrlvars = pv.get_with_metadata(with_ctrlvars=True)
-            except ChannelAccessGetFailure:
-                pv.ctrlvars = {}
-            self.get_style_context().remove_class('gtkdm-inactive')
-            self.set_sensitive(True)
-        else:
-            self.get_style_context().add_class('gtkdm-inactive')
-            self.set_sensitive(False)
-        self.queue_draw()
-
-    def on_mouse_press(self, widget, event, text, button):
-        if event.button == self.PV_COPY_BUTTON:
-            valid = (
-                button == 2,
-                button == 1 and event.type == Gdk.EventType._2BUTTON_PRESS
-            )
-            if any(valid):
-                clipboard = widget.get_clipboard(Gdk.SELECTION_PRIMARY)
-                if clipboard is not None:
-                    clipboard.set_text(text, -1)
-
-
 class FontMixin(object):
     # font_size = GObject.Property(type=int, minimum=-3, maximum=3, default=0, nick='Font Size')
     # monospace = GObject.Property(type=bool, default=False, nick='Monospace Font')
@@ -646,42 +561,6 @@ class DisplayFrame(Gtk.EventBox):
 
                 logger.warn('Macro {} not specified for display "{}": {}'.format(e, self.display, self.macros))
             Manager.embed_display(self, self.display, macros_spec=self.macros)
-
-
-def format_pv_value(widget, pv, value, show_units=True, color=None):
-    """
-    Format the value of a PV for display in a widget.
-    :param widget: Current Widget instance, used for properties like precision, colors, etc.
-    :param pv:  Process Variable instance containing type, units, enum_strs, etc.
-    :param value: Value to format, can be of various types depending on the PV type.
-    :param show_units: If True, units are shown on the display.
-    :param color: Color to use for the text, if applicable.
-    :return: Formatted string representation of the value, possibly with units and color.
-    """
-    if not pv.is_active():
-        return '⚠'
-    suffix = f' {pv.units}' if show_units and pv.units else ''
-    if pv.type in ['enum', 'time_enum', 'ctrl_enum']:
-        try:
-            text = f'{pv.enum_strs[value]}{suffix}'
-        except IndexError:
-            text = f'{value}{suffix}'
-    elif pv.type in ['double', 'float', 'time_double', 'time_float', 'ctrl_double', 'ctrl_float']:
-        precision = widget.prec if widget.prec >= 0 else pv.precision
-        if precision <= 0:
-            text = f'{value:g}{suffix}'
-        elif widget.sci:
-            precision += 1
-            text = f'{value:.{precision}g}{suffix}'
-        else:
-            text = f'{value:.{precision}f}{suffix}'
-    else:
-        raw_text = pv.char_value.strip('"').strip("'")
-        text = f'{raw_text}{suffix}'
-
-    if color:
-        text = f'<span color="{color}">{text}</span>'
-    return text
 
 
 class TextMonitor(FontMixin, Gtk.EventBox):
@@ -3006,7 +2885,7 @@ class Plot(Gtk.Bin):
                 self.info['plots'].append(artists)
                 self.info['selectors'].append(numpy.array(selectors))
                 handles.extend(artists)
-                if not EDITOR:
+                if is_live_channel_factory():
                     data = data_class(*data_names, **data_args, sample_freq=self.sample, refresh_freq=self.refresh)
                     self.info['data'].append(data)
                     data.connect('changed', self.on_data_changed, i)
