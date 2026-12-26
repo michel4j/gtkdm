@@ -220,6 +220,50 @@ class TestEntrypointBootstrap(unittest.TestCase):
         )
         _run_python(self, code, label='Glade plugin bootstrap check')
 
+    def test_scripts_editor_propagates_pythonpath_and_glade_search_paths(self) -> None:
+        """scripts.editor() passes active non-stdlib sys.path entries via PYTHONPATH to glade."""
+        import sysconfig
+        import gtkdm.scripts as scripts
+
+        stdlib = os.path.realpath(sysconfig.get_path('stdlib') or '')
+        fake_venv_site = '/fake/venv/lib/python3.15/site-packages'
+        fake_editable_src = '/fake/repo/src'
+        fake_sys_path = [
+            '',
+            os.path.join(stdlib, 'python315.zip'),
+            stdlib,
+            os.path.join(stdlib, 'lib-dynload'),
+            fake_venv_site,
+            fake_editable_src,
+            fake_venv_site,  # duplicate
+        ]
+        base_env = {
+            'PATH': '/usr/bin',
+            'PYTHONPATH': '/existing/override',
+        }
+
+        with (
+            mock.patch.object(sys, 'argv', ['gtkdm-editor', 'demo.ui']),
+            mock.patch.object(sys, 'path', fake_sys_path),
+            mock.patch.dict(os.environ, base_env, clear=True),
+            mock.patch.object(scripts.subprocess, 'check_call') as mock_call,
+        ):
+            scripts.editor()
+
+        mock_call.assert_called_once()
+        cmd = mock_call.call_args.args[0]
+        env = mock_call.call_args.kwargs.get('env')
+        self.assertEqual(cmd, ['glade', 'demo.ui'])
+        self.assertIsNotNone(env, 'editor() must pass explicit env to subprocess.check_call')
+        assert env is not None
+        self.assertEqual(env['GLADE_CATALOG_SEARCH_PATH'].split(os.pathsep)[0], gtkdm.PLUGIN_DIR)
+        self.assertEqual(env['GLADE_MODULE_SEARCH_PATH'].split(os.pathsep)[0], gtkdm.PLUGIN_DIR)
+        py_entries = env['PYTHONPATH'].split(os.pathsep)
+        self.assertEqual(
+            py_entries,
+            ['/existing/override', fake_venv_site, fake_editable_src],
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
