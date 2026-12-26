@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import inspect
-import sys
 import unittest
 
 from gtkdm.channels import (
@@ -41,8 +40,6 @@ class TestChannelSeamAndNoOp(unittest.TestCase):
 
         forbidden = {'gi', 'gepics', 'epics'}
         self.assertEqual(top_level_imports & forbidden, set())
-        self.assertNotIn('gepics', sys.modules)
-        self.assertNotIn('epics', sys.modules)
 
     def test_alarm_enum_members(self) -> None:
         """Alarm enum exposes NORMAL, MINOR, MAJOR, and INVALID."""

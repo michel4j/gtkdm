@@ -44,6 +44,7 @@ class TestHeadlessBootstrap(unittest.TestCase):
             'before_threads = {t.name for t in threading.enumerate()}\n'
             'import gtkdm\n'
             'import gtkdm.channels\n'
+            'import gtkdm.binding\n'
             'import gtkdm.scripts\n'
             'assert "gi" not in sys.modules, "gi was imported"\n'
             'assert "gepics" not in sys.modules, "gepics was imported"\n'
@@ -138,6 +139,8 @@ class TestEntrypointBootstrap(unittest.TestCase):
         with (
             mock.patch.object(sys, 'argv', ['gtkdm', 'demo.ui']),
             mock.patch.object(gtkdm, 'load_css', side_effect=_fake_load_css),
+            mock.patch.object(gtkdm, 'widgets', fake_widgets, create=True),
+            mock.patch.object(gtkdm, 'utils', fake_utils, create=True),
             mock.patch.object(channels, 'set_channel_factory', side_effect=_fake_set_factory),
             mock.patch.dict(
                 sys.modules,
@@ -177,6 +180,8 @@ class TestEntrypointBootstrap(unittest.TestCase):
         with (
             mock.patch.object(sys, 'argv', ['gtkdm-charting', 'trend.yml']),
             mock.patch.object(gtkdm, 'load_css', side_effect=lambda: (order.append('load_css'), True)[1]),
+            mock.patch.object(gtkdm, 'charting', fake_charting, create=True),
+            mock.patch.object(gtkdm, 'utils', fake_utils, create=True),
             mock.patch.dict(
                 sys.modules,
                 {

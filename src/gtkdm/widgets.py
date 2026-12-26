@@ -40,7 +40,40 @@ from gepics import PV, Alarm
 import xml.etree.ElementTree as ET
 
 from . import utils, colors, version, PLUGIN_DIR
+from .binding import PVBinding
+from .channels import Alarm as ChannelAlarm, is_live_channel_factory
+from .gtk_binding import attach_widget
 from .utils import logger, XYData, StripData
+
+
+def _bind_single_pv(
+    widget,
+    channel_name: str,
+    *,
+    channel_factory=None,
+    is_control: bool = False,
+    alarm_enabled: bool = False,
+    alarm_target=None,
+    **binding_kwargs,
+) -> PVBinding:
+    """Close any existing binding on ``widget``, create a :class:`PVBinding`, and attach it."""
+    existing = getattr(widget, 'binding', None)
+    if existing is not None:
+        existing.close()
+    binding = PVBinding(
+        channel_name,
+        channel_factory=channel_factory,
+        **binding_kwargs,
+    )
+    widget.binding = binding
+    attach_widget(
+        widget,
+        binding,
+        is_control=is_control,
+        alarm_enabled=alarm_enabled,
+        alarm_target=alarm_target,
+    )
+    return binding
 
 
 EDITOR = True
@@ -651,7 +684,7 @@ def format_pv_value(widget, pv, value, show_units=True, color=None):
     return text
 
 
-class TextMonitor(FontMixin, ActiveMixin, AlarmMixin, Gtk.EventBox):
+class TextMonitor(FontMixin, Gtk.EventBox):
     __gtype_name__ = 'TextMonitor'
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
@@ -667,17 +700,16 @@ class TextMonitor(FontMixin, ActiveMixin, AlarmMixin, Gtk.EventBox):
     monospace = GObject.Property(type=bool, default=False, nick='Monospace Font')
     bold = GObject.Property(type=bool, default=False, nick='Bold Font')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, scheduler=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
+        self._scheduler = scheduler
         self.set_css_name('text-monitor')
         self.get_style_context().add_class('text-monitor')
         self.label = Gtk.Label(label='...')
         self.label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.add(self.label)
-        self.pv = None
-        self.last_change = 0
-        self.pending_value = None
-        self.update_active = True
+        self.binding: PVBinding | None = None
         self.connect('realize', self.on_realize)
         self.bind_property(
             'xalign', self.label, 'xalign',
@@ -687,33 +719,32 @@ class TextMonitor(FontMixin, ActiveMixin, AlarmMixin, Gtk.EventBox):
 
     def on_realize(self, obj):
         self.palette = ColorSequence(self.colors)
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
-            pass
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                alarm_enabled=bool(self.alarm),
+                scheduler=self._scheduler,
+                on_change=self.on_change,
+                throttle_ms=int(UPDATE_INTERVAL * 1000),
+            )
 
         super().on_realize(obj)
 
-    def update_value(self):
-        self.last_change = time.time()
-        if self.pending_value is not None:
-            color = self.palette[self.pending_value] if self.colors else None
-            self.label.set_markup(format_pv_value(self, self.pv, self.pending_value, color=color))
-            self.pending_value = None
-            self.update_active = False
-            return False
-        else:
-            return True
-
-    def on_change(self, pv, value):
-        self.pending_value = value
-        if time.time() - self.last_change > UPDATE_INTERVAL:
-            self.update_value()
-        elif not self.update_active:
-            self.update_active = True
-            GLib.timeout_add(int(UPDATE_INTERVAL * 1000), self.update_value)
+    def on_change(self, value):
+        if self.binding is None:
+            return
+        color = self.palette[value] if self.colors else None
+        text = self.binding.format_value(
+            value,
+            prec=self.prec,
+            sci=self.sci,
+            show_units=bool(self.show_units),
+            color=color,
+            markup=True,
+        )
+        self.label.set_markup(text)
 
 
 class ArrayMonitor(TextMonitor):
@@ -724,16 +755,15 @@ class ArrayMonitor(TextMonitor):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-    def on_change(self, pv, value):
-        if pv.count > 1:
-            if self.index < pv.count:
-                value = value[self.index]
-            else:
-                value = value[self.index % pv.count]
-        super().on_change(pv, value)
+    def on_change(self, value):
+        if self.binding is not None:
+            count = self.binding.metadata.count
+            if count > 1 and value is not None:
+                value = value[self.index % count]
+        super().on_change(value)
 
 
-class TextPanel(FontMixin, ActiveMixin, AlarmMixin, Gtk.EventBox):
+class TextPanel(FontMixin, Gtk.EventBox):
     __gtype_name__ = 'TextPanel'
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
@@ -750,8 +780,10 @@ class TextPanel(FontMixin, ActiveMixin, AlarmMixin, Gtk.EventBox):
     monospace = GObject.Property(type=bool, default=False, nick='Monospace Font')
     bold = GObject.Property(type=bool, default=False, nick='Bold Font')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, scheduler=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
+        self._scheduler = scheduler
         self.set_css_name('text-panel')
         self.get_style_context().add_class('text-panel')
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -760,9 +792,7 @@ class TextPanel(FontMixin, ActiveMixin, AlarmMixin, Gtk.EventBox):
         self.box.pack_start(self.desc_label, False, False, 0)
         self.box.pack_end(self.value_label, True, True, 0)
         self.add(self.box)
-        self.pv = None
-        self.last_change = 0
-        self.label_pv = None
+        self.binding: PVBinding | None = None
         self.connect('realize', self.on_realize)
         self.bind_property(
             'xalign', self.value_label, 'xalign',
@@ -779,25 +809,36 @@ class TextPanel(FontMixin, ActiveMixin, AlarmMixin, Gtk.EventBox):
 
     def on_realize(self, obj):
         self.palette = ColorSequence(self.colors)
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
-
-            if not self.label:
-                self.label_pv = PV(f'{self.channel}.DESC')
-                self.label_pv.connect('changed', self.on_label_change)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                alarm_enabled=bool(self.alarm),
+                scheduler=self._scheduler,
+                on_change=self.on_change,
+                desc_fallback=not self.label,
+                on_desc=self.on_label_change,
+                throttle_ms=int(UPDATE_INTERVAL * 1000),
+            )
         super().on_realize(obj)
 
-    def on_label_change(self, pv, value):
+    def on_label_change(self, value):
         self.props.label = value
 
-    def on_change(self, pv, value):
-        if time.time() - self.last_change > UPDATE_INTERVAL:
-            color = self.palette[value] if self.colors else None
-            self.value_label.set_markup(format_pv_value(self, pv, value, color=color))
-            self.last_change = time.time()
+    def on_change(self, value):
+        if self.binding is None:
+            return
+        color = self.palette[value] if self.colors else None
+        text = self.binding.format_value(
+            value,
+            prec=self.prec,
+            sci=self.sci,
+            show_units=bool(self.show_units),
+            color=color,
+            markup=True,
+        )
+        self.value_label.set_markup(text)
 
 class TextLabel(FontMixin, Gtk.Bin):
     __gtype_name__ = 'TextLabel'
@@ -859,7 +900,7 @@ class DateLabel(FontMixin, Gtk.Bin):
         super().on_realize(obj)
 
 
-class LineMonitor(ActiveMixin, AlarmMixin, BlankWidget):
+class LineMonitor(BlankWidget):
     __gtype_name__ = 'LineMonitor'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     line_width = GObject.Property(type=float, minimum=0.1, maximum=100.0, default=1.0, nick='Width')
@@ -870,11 +911,12 @@ class LineMonitor(ActiveMixin, AlarmMixin, BlankWidget):
     direction = GObject.Property(type=Direction, default=Direction.EAST, nick='Direction')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
         self.get_style_context().add_class('line')
         self.set_size_request(40, 40)
-        self.pv = None
+        self.binding: PVBinding | None = None
         self.palette = ColorSequence(self.colors)
         self.connect('realize', self.on_realize)
 
@@ -930,18 +972,20 @@ class LineMonitor(ActiveMixin, AlarmMixin, BlankWidget):
 
     def on_realize(self, widget):
         self.palette = ColorSequence(self.colors)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                alarm_enabled=bool(self.alarm),
+                on_change=self.on_change,
+            )
 
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
-
-    def on_change(self, pv, value):
+    def on_change(self, value):
         self.color = self.palette(int(value))
 
 
-class Byte(ActiveMixin, AlarmMixin, BlankWidget):
+class Byte(BlankWidget):
     __gtype_name__ = 'Byte'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     offset = GObject.Property(type=int, minimum=0, maximum=4, default=0, nick='Byte Offset')
@@ -956,10 +1000,12 @@ class Byte(ActiveMixin, AlarmMixin, BlankWidget):
     spacing = GObject.Property(type=int, minimum=0, maximum=50, default=4, nick='Spacing')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
         self.set_css_name('byte')
         self.get_style_context().add_class('byte')
+        self.binding: PVBinding | None = None
         self._view_bits = '0' * self.count
         self._view_labels = [''] * self.count
 
@@ -1012,13 +1058,16 @@ class Byte(ActiveMixin, AlarmMixin, BlankWidget):
         stride = ceil(actual_count / self.columns)
         height = stride * self.size + (stride + 1) * self.spacing
         self.set_size_request(self.get_allocation().width, int(height))
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                alarm_enabled=bool(self.alarm),
+                on_change=self.on_change,
+            )
 
-    def on_change(self, pv, value):
+    def on_change(self, value):
         bit_string = f'{numpy.int32(value):064b}'[::-1]
         byte_strings = [bit_string[i:i + 8] for i in range(0, 64, 8)]
         if self.big_endian:
@@ -1034,7 +1083,7 @@ class Byte(ActiveMixin, AlarmMixin, BlankWidget):
         self.queue_draw()
 
 
-class Indicator(ActiveMixin, AlarmMixin, BlankWidget):
+class Indicator(BlankWidget):
     __gtype_name__ = 'Indicator'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     label = GObject.Property(type=str, default='', nick='Label')
@@ -1043,18 +1092,17 @@ class Indicator(ActiveMixin, AlarmMixin, BlankWidget):
     size = GObject.Property(type=int, minimum=5, maximum=50, default=10, nick='LED Size')
     spacing = GObject.Property(type=int, minimum=0, maximum=50, default=4, nick='Spacing')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
         self.set_css_name('indicator')
         self.get_style_context().add_class('indicator')
-        self.pv = None
-        self.label_pv = None
+        self.binding: PVBinding | None = None
         self.palette = ColorSequence(self.colors)
         self.theme = {
             'border': Gdk.RGBA(red=0.0, green=0.0, blue=0.0, alpha=1.0),
             'fill': self.palette(0),
         }
-        self.set_sensitive(False)
         self.connect('realize', self.on_realize)
 
     def do_draw(self, cr):
@@ -1072,7 +1120,7 @@ class Indicator(ActiveMixin, AlarmMixin, BlankWidget):
         cr.stroke()
 
         cr.set_source_rgba(*self.theme['label'])
-        label = '<label>' if EDITOR and not self.label else self.label
+        label = '<label>' if not is_live_channel_factory() and not self.label else self.label
         layout = self.create_pango_layout(label)
         ink, logical = layout.get_pixel_extents()
         cr.move_to(self.spacing + x + self.size, y + self.size / 2 - logical.height / 2)
@@ -1081,21 +1129,22 @@ class Indicator(ActiveMixin, AlarmMixin, BlankWidget):
     def on_realize(self, widget):
         self.palette = ColorSequence(self.colors)
         self.set_size_request(self.get_allocation().width, self.size + self.spacing)
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                alarm_enabled=bool(self.alarm),
+                on_change=self.on_change,
+                desc_fallback=not self.label,
+                on_desc=self.on_label_change,
+            )
 
-            if not self.label:
-                self.label_pv = PV('{}.DESC'.format(self.channel))
-                self.label_pv.connect('changed', self.on_label_change)
-
-    def on_label_change(self, pv, value):
+    def on_label_change(self, value):
         self.props.label = value
         self.queue_draw()
 
-    def on_change(self, pv, value):
+    def on_change(self, value):
         self.theme['fill'] = self.palette(int(value))
         self.queue_draw()
 
@@ -1861,7 +1910,7 @@ class ShellButton(Gtk.Bin):
                     logger.error(f"{cmds[0]} not found!")
 
 
-class Gauge(ActiveMixin, BlankWidget):
+class Gauge(BlankWidget):
     __gtype_name__ = 'Gauge'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     angle = GObject.Property(type=int, minimum=90, maximum=335, default=270, nick='Angle')
@@ -1874,18 +1923,18 @@ class Gauge(ActiveMixin, BlankWidget):
     levels = GObject.Property(type=bool, default=False, nick='Show Levels')
     colors = GObject.Property(type=str, default='GOR', nick='Colors')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
         self.set_css_name('gauge')
         self.get_style_context().add_class('gauge')
         self.set_size_request(120, 100)
-        self.pv = None
-        self.label_pv = None
+        self.binding: PVBinding | None = None
         self.value = 0
         self.units_label = 'mA'
         self.connect('realize', self.on_realize)
         self.palette = ColorSequence(self.colors)
-        self.ctrl_vars = {}
+        self.alarm_limits: tuple[float, float, float, float] | None = None
 
     def do_draw(self, cr):
         allocation = self.get_allocation()
@@ -1921,11 +1970,12 @@ class Gauge(ActiveMixin, BlankWidget):
         # levels
         cr.set_line_width(2)
         rl = 2 * r / 3
-        if self.levels and self.ctrl_vars:
-            lolo = self.ctrl_vars['lower_alarm_limit'] * angle_scale + start_angle
-            lo = self.ctrl_vars['lower_warning_limit'] * angle_scale + start_angle
-            hi = self.ctrl_vars['upper_warning_limit'] * angle_scale + start_angle
-            hihi = self.ctrl_vars['upper_alarm_limit'] * angle_scale + start_angle
+        if self.levels and self.alarm_limits:
+            lolo_val, lo_val, hi_val, hihi_val = self.alarm_limits
+            lolo = lolo_val * angle_scale + start_angle
+            lo = lo_val * angle_scale + start_angle
+            hi = hi_val * angle_scale + start_angle
+            hihi = hihi_val * angle_scale + start_angle
 
             if lolo > start_angle:
                 cr.set_source_rgba(*self.palette(2, alpha=0.6))
@@ -2017,31 +2067,31 @@ class Gauge(ActiveMixin, BlankWidget):
 
     def on_realize(self, widget):
         self.palette = ColorSequence(self.colors)
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('active', self.on_active)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                on_change=self.on_change,
+                on_active=self.on_active,
+                desc_fallback=not self.label,
+                on_desc=self.on_label_change,
+            )
 
-            if not self.label:
-                self.label_pv = PV('{}.DESC'.format(self.channel))
-                self.label_pv.connect('changed', self.on_label_change)
-
-    def on_label_change(self, pv, value):
+    def on_label_change(self, value):
         self.props.label = value
         self.queue_draw()
 
-    def on_change(self, pv, value):
+    def on_change(self, value):
         self.value = value
         self.queue_draw()
 
-    def on_active(self, pv, connected):
-        if connected:
-            try:
-                self.ctrl_vars = pv.get_ctrlvars()
-                self.units_label = self.pv.units
-            except ChannelAccessGetFailure as e:
-                self.units_label = ''
-        super().on_active(pv, connected)
+    def on_active(self, connected):
+        if connected and self.binding is not None:
+            meta = self.binding.metadata
+            self.alarm_limits = meta.alarm_limits
+            self.units_label = meta.units
+        self.queue_draw()
 
 
 class SymbolFrames(object):
@@ -2093,14 +2143,16 @@ class SymbolFrames(object):
             return self.frames[int(value)]
 
 
-class Symbol(ActiveMixin, BlankWidget):
+class Symbol(BlankWidget):
     __gtype_name__ = 'Symbol'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     file = GObject.Property(type=str, nick='Symbol File')
     angle = GObject.Property(type=float, default=0, nick='Angle')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
+        self.binding: PVBinding | None = None
         self.frames = None
         self.image = None
         self.connect('realize', self.on_realize)
@@ -2130,10 +2182,13 @@ class Symbol(ActiveMixin, BlankWidget):
             cr.stroke()
 
     def on_realize(self, widget):
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('active', self.on_active)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                on_change=self.on_change,
+            )
 
         if self.file:
             symbol_path = Manager.find_display(self.file)
@@ -2143,8 +2198,9 @@ class Symbol(ActiveMixin, BlankWidget):
             else:
                 logger.error(f"Symbol file not found: {self.file}")
 
-    def on_change(self, pv, value):
-        self.image = self.frames(value)
+    def on_change(self, value):
+        if self.frames is not None:
+            self.image = self.frames(value)
         self.queue_draw()
 
 
@@ -2182,7 +2238,7 @@ class Diagram(BlankWidget):
             cr.stroke()
 
 
-class Vessel(ActiveMixin, BlankWidget):
+class Vessel(BlankWidget):
     __gtype_name__ = 'Vessel'
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
@@ -2201,43 +2257,58 @@ class Vessel(ActiveMixin, BlankWidget):
         RECTANGLE = 0
         COLUMN = 1
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
         self.ready = False
         self.ripple_height = 0.025
         self.value = 0.0
         self.gap = 2
-        self.pv = None
+        self.binding: PVBinding | None = None
+        self._animate_source: int | None = None
         self.colors = {
             'vessel': (0.0, 0.0, 0.0, 0.5),
             'liquid': (1.0, 1.0, 1.0, 0.5)
         }
         self.config = {}
         self.connect('size-allocate', self.setup)
+        self.connect('destroy', self._on_destroy)
 
     def do_realize(self, *args):
         super().do_realize(*args)
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('active', self.on_active)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                on_change=self.on_change,
+                on_active=self.on_active,
+            )
         style = self.get_style_context()
         self.colors['vessel'] = self.get_style_context().get_color(style.get_state())
+
+    def _stop_animation(self):
+        if self._animate_source is not None:
+            GLib.source_remove(self._animate_source)
+            self._animate_source = None
+
+    def _on_destroy(self, *_args):
+        self._stop_animation()
 
     def do_notify(self, *args):
         self.setup(self, self.get_allocation())
         super().do_notify(*args)
 
-    def on_active(self, pv, connected):
-        super().on_active(pv, connected)
+    def on_active(self, connected):
         if connected:
             self.colors['liquid'] = (0.2, 0.75, 0.85, .75)
-            if self.props.animate:
-                GLib.timeout_add(100, self.animate_surface)
+            if self.props.animate and self._animate_source is None:
+                self._animate_source = GLib.timeout_add(100, self.animate_surface)
         else:
+            self._stop_animation()
             self.colors['liquid'] = (1.0, 1.0, 1.0, 0.5)
 
-    def on_change(self, pv, value):
+    def on_change(self, value):
         self.value = (value - self.offset) * self.scale
         self.queue_draw()
 
@@ -2263,7 +2334,10 @@ class Vessel(ActiveMixin, BlankWidget):
     def animate_surface(self):
         self.ripple_height = 0.025 * numpy.sin(time.time() * 5)
         self.queue_draw()
-        return self.pv is not None and self.pv.is_active()
+        active = self.binding is not None and self.binding.is_connected
+        if not active:
+            self._animate_source = None
+        return active
 
     def do_draw(self, cr):
         if not self.ready:
@@ -2486,7 +2560,7 @@ class DisplayButton(Gtk.Bin):
                 )
 
 
-class Shape(ActiveMixin, AlarmMixin, BlankWidget):
+class Shape(BlankWidget):
     """
     A drawing of a rectangle or oval with fill color determined by a process variable and optional label.
     """
@@ -2499,8 +2573,10 @@ class Shape(ActiveMixin, AlarmMixin, BlankWidget):
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
     oval = GObject.Property(type=bool, default=False, nick='Oval')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
+        self.binding: PVBinding | None = None
         style = self.get_style_context()
         self.theme = {
             'border': style.get_color(style.get_state())
@@ -2545,21 +2621,22 @@ class Shape(ActiveMixin, AlarmMixin, BlankWidget):
         self.theme = {
             'border': style.get_color(style.get_state())
         }
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                alarm_enabled=bool(self.alarm),
+                on_change=self.on_change,
+                desc_fallback=bool(self.labelled and not self.label),
+                on_desc=self.on_label_change,
+            )
 
-            if not self.label:
-                self.label_pv = PV('{}.DESC'.format(self.channel))
-                self.label_pv.connect('changed', self.on_label_change)
-
-    def on_label_change(self, pv, value):
+    def on_label_change(self, value):
         self.props.label = value
         self.queue_draw()
 
-    def on_change(self, pv, value):
+    def on_change(self, value):
         self.value = value
         self.queue_draw()
 
@@ -2656,7 +2733,7 @@ class ShellMenuItem(Gtk.Bin):
                 self.proc = subprocess.Popen(self.command, shell=True, stdout=subprocess.DEVNULL)
 
 
-class MessageLog(FontMixin, ActiveMixin, Gtk.EventBox):
+class MessageLog(FontMixin, Gtk.EventBox):
     """
     A rolling log viewer displaying values from the process variable with optional time prefix and alarm colors.
     """
@@ -2671,8 +2748,10 @@ class MessageLog(FontMixin, ActiveMixin, Gtk.EventBox):
     monospace = GObject.Property(type=bool, default=False, nick='Monospace Font')
     bold = GObject.Property(type=bool, default=False, nick='Bold Font')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
+        self.binding: PVBinding | None = None
         self.view = Gtk.TextView()
         self.buffer = Gtk.TextBuffer()
         self.sw = Gtk.ScrolledWindow()
@@ -2686,24 +2765,26 @@ class MessageLog(FontMixin, ActiveMixin, Gtk.EventBox):
         self.add(self.sw)
         self.adj = self.sw.get_vadjustment()
         self.tags = {
-            Alarm.MAJOR: self.buffer.create_tag(foreground='Red', wrap_mode=Gtk.WrapMode.WORD),
-            Alarm.MINOR: self.buffer.create_tag(foreground='Orange', wrap_mode=Gtk.WrapMode.WORD),
-            Alarm.NORMAL: self.buffer.create_tag(wrap_mode=Gtk.WrapMode.WORD),
-            Alarm.INVALID: self.buffer.create_tag(foreground='Gray', wrap_mode=Gtk.WrapMode.WORD),
+            ChannelAlarm.MAJOR: self.buffer.create_tag(foreground='Red', wrap_mode=Gtk.WrapMode.WORD),
+            ChannelAlarm.MINOR: self.buffer.create_tag(foreground='Orange', wrap_mode=Gtk.WrapMode.WORD),
+            ChannelAlarm.NORMAL: self.buffer.create_tag(wrap_mode=Gtk.WrapMode.WORD),
+            ChannelAlarm.INVALID: self.buffer.create_tag(foreground='Gray', wrap_mode=Gtk.WrapMode.WORD),
         }
-        self.active_tag = self.tags[Alarm.NORMAL]
+        self.active_tag = self.tags[ChannelAlarm.NORMAL]
         self.connect('realize', self.on_realize)
 
     def on_realize(self, obj):
-        pv_name = self.channel
-        if pv_name:
-            self.pv = PV(pv_name)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                on_change=self.on_change,
+                on_alarm=self.on_alarm,
+            )
         super().on_realize(obj)
 
-    def on_change(self, pv, value):
+    def on_change(self, value):
         lines = self.buffer.get_line_count()
         if lines > self.buffer_size:
             start_iter = self.buffer.get_start_iter()
@@ -2719,7 +2800,7 @@ class MessageLog(FontMixin, ActiveMixin, Gtk.EventBox):
         self.buffer.insert_with_tags(_iter, text, self.active_tag)
         self.adj.set_value(self.adj.get_upper() - self.adj.get_page_size())
 
-    def on_alarm(self, pv, alarm):
+    def on_alarm(self, alarm):
         if self.alarm:
             self.active_tag = self.tags[alarm]
 

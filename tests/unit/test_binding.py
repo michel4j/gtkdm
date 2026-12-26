@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import inspect
-import sys
 import unittest
 
 from gtkdm.binding import (
@@ -36,7 +35,6 @@ class TestBindingHelpers(unittest.TestCase):
                 top_level.add(node.module.split('.')[0])
 
         self.assertEqual(top_level & {'gi', 'gepics', 'epics'}, set())
-        self.assertNotIn('gepics', sys.modules)
 
     def test_fake_scheduler_advance_and_cancel(self) -> None:
         """FakeScheduler fires callbacks in due order and respects cancel()."""
