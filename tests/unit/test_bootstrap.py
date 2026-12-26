@@ -1,0 +1,220 @@
+"""Unit tests for lazy package bootstrap and explicit entrypoint wiring."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+import gtkdm
+
+
+def _run_python(
+    test_case: unittest.TestCase,
+    code: str,
+    *,
+    env: dict[str, str] | None = None,
+    label: str,
+) -> None:
+    """Execute ``code`` in a fresh Python subprocess and assert a zero exit code."""
+    result = subprocess.run(
+        [sys.executable, '-c', code],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    test_case.assertEqual(
+        result.returncode,
+        0,
+        f'{label} failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}',
+    )
+
+
+class TestHeadlessBootstrap(unittest.TestCase):
+    """Verify pure-Python imports and idempotent ``gtkdm.load_css()``."""
+
+    def test_headless_subprocess_imports_without_gtk_or_side_effects(self) -> None:
+        """Importing gtkdm, channels, and scripts with no DISPLAY does not load GTK."""
+        code = (
+            'import signal, sys, threading\n'
+            'orig_usr1 = signal.getsignal(signal.SIGUSR1)\n'
+            'before_threads = {t.name for t in threading.enumerate()}\n'
+            'import gtkdm\n'
+            'import gtkdm.channels\n'
+            'import gtkdm.scripts\n'
+            'assert "gi" not in sys.modules, "gi was imported"\n'
+            'assert "gepics" not in sys.modules, "gepics was imported"\n'
+            'assert signal.getsignal(signal.SIGUSR1) == orig_usr1, "SIGUSR1 modified"\n'
+            'after_threads = {t.name for t in threading.enumerate()}\n'
+            'assert after_threads == before_threads, f"threads spawned: {after_threads - before_threads}"\n'
+            'assert gtkdm.PLUGIN_DIR.endswith("glade")\n'
+            'assert gtkdm.NAME == "gtkdm"\n'
+            'assert gtkdm.load_css() is False\n'
+        )
+        env = os.environ.copy()
+        env['DISPLAY'] = ''
+        env['WAYLAND_DISPLAY'] = ''
+        _run_python(self, code, env=env, label='Headless import')
+
+    def test_load_css_is_idempotent_when_screen_available(self) -> None:
+        """load_css() registers the stylesheet once and returns True on repeat calls."""
+        fake_provider = mock.Mock()
+        fake_screen = object()
+        fake_gtk = mock.Mock()
+        fake_gtk.CssProvider.return_value = fake_provider
+        fake_gtk.STYLE_PROVIDER_PRIORITY_APPLICATION = 600
+        fake_gdk = mock.Mock()
+        fake_gdk.Screen.get_default.return_value = fake_screen
+
+        with (
+            mock.patch.object(gtkdm, '_css_loaded', False),
+            mock.patch.object(gtkdm, '_import_gtk_gdk', return_value=(fake_gtk, fake_gdk)),
+        ):
+            self.assertTrue(gtkdm.load_css())
+            self.assertTrue(gtkdm.load_css())
+
+        fake_provider.load_from_data.assert_called_once()
+        fake_gtk.StyleContext.add_provider_for_screen.assert_called_once_with(
+            fake_screen,
+            fake_provider,
+            fake_gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
+
+
+class TestDisplayManagerLifecycle(unittest.TestCase):
+    """Verify DisplayManager has no import-time side effects and start() is idempotent."""
+
+    def test_widgets_import_is_side_effect_free_and_start_is_idempotent(self) -> None:
+        """Importing widgets neither registers SIGUSR1 nor starts threads; start() does once."""
+        code = (
+            'import signal, threading\n'
+            'orig_usr1 = signal.getsignal(signal.SIGUSR1)\n'
+            'before_threads = {t.ident for t in threading.enumerate()}\n'
+            'from gtkdm import widgets\n'
+            'assert not hasattr(widgets.Manager, "clipboard"), "Manager.clipboard should be removed"\n'
+            'assert signal.getsignal(signal.SIGUSR1) == orig_usr1, "SIGUSR1 registered on import"\n'
+            'after_import_threads = {t.ident for t in threading.enumerate()}\n'
+            'assert after_import_threads == before_threads, "thread spawned on import"\n'
+            'widgets.Manager.start()\n'
+            'assert signal.getsignal(signal.SIGUSR1) == widgets.Manager.present_handler\n'
+            'after_start_threads = {t.ident for t in threading.enumerate()}\n'
+            'new_threads = after_start_threads - before_threads\n'
+            'assert len(new_threads) == 1, f"expected 1 thread, got {len(new_threads)}"\n'
+            'widgets.Manager.start()  # idempotent\n'
+            'after_second_start = {t.ident for t in threading.enumerate()}\n'
+            'assert after_second_start == after_start_threads, "start() spawned duplicate thread"\n'
+            'widgets.Manager.stopped = True\n'
+        )
+        _run_python(self, code, label='DisplayManager lifecycle check')
+
+
+class TestEntrypointBootstrap(unittest.TestCase):
+    """Verify explicit bootstrap sequencing in CLI entrypoints and Glade plugin."""
+
+    def test_scripts_main_boots_css_provider_and_manager_before_show_display(self) -> None:
+        """scripts.main() calls load_css, activates GepicsChannelAdapter, and starts Manager."""
+        import gtkdm.channels as channels
+        import gtkdm.scripts as scripts
+
+        order: list[str] = []
+        fake_widgets = mock.Mock()
+        fake_widgets.Manager.start.side_effect = lambda: order.append('manager.start')
+        fake_widgets.Manager.show_display.side_effect = lambda *a, **kw: order.append('show_display')
+        fake_utils = mock.Mock()
+        fake_gtk = mock.Mock()
+        fake_gi = mock.Mock()
+
+        def _fake_load_css() -> bool:
+            order.append('load_css')
+            return True
+
+        def _fake_set_factory(factory: object) -> None:
+            order.append(f'set_factory:{getattr(factory, "__name__", factory)}')
+
+        fake_repo = mock.Mock(Gtk=fake_gtk)
+        with (
+            mock.patch.object(sys, 'argv', ['gtkdm', 'demo.ui']),
+            mock.patch.object(gtkdm, 'load_css', side_effect=_fake_load_css),
+            mock.patch.object(channels, 'set_channel_factory', side_effect=_fake_set_factory),
+            mock.patch.dict(
+                sys.modules,
+                {
+                    'gi': fake_gi,
+                    'gi.repository': fake_repo,
+                    'gtkdm.widgets': fake_widgets,
+                    'gtkdm.utils': fake_utils,
+                },
+            ),
+        ):
+            scripts.main()
+
+        self.assertEqual(
+            order,
+            [
+                'load_css',
+                'set_factory:GepicsChannelAdapter',
+                'manager.start',
+                'show_display',
+            ],
+        )
+        fake_gtk.main.assert_called_once()
+
+    def test_scripts_charting_main_loads_css_before_load_chart(self) -> None:
+        """scripts.charting_main() calls load_css before charting.Manager.load_chart."""
+        import gtkdm.scripts as scripts
+
+        order: list[str] = []
+        fake_charting = mock.Mock()
+        fake_charting.Manager.load_chart.side_effect = lambda *a, **kw: order.append('load_chart')
+        fake_utils = mock.Mock()
+        fake_gtk = mock.Mock()
+        fake_gi = mock.Mock()
+        fake_repo = mock.Mock(Gtk=fake_gtk)
+
+        with (
+            mock.patch.object(sys, 'argv', ['gtkdm-charting', 'trend.yml']),
+            mock.patch.object(gtkdm, 'load_css', side_effect=lambda: (order.append('load_css'), True)[1]),
+            mock.patch.dict(
+                sys.modules,
+                {
+                    'gi': fake_gi,
+                    'gi.repository': fake_repo,
+                    'gtkdm.charting': fake_charting,
+                    'gtkdm.utils': fake_utils,
+                },
+            ),
+        ):
+            scripts.charting_main()
+
+        self.assertEqual(order, ['load_css', 'load_chart'])
+        fake_gtk.main.assert_called_once()
+
+    def test_glade_plugin_loads_css_without_live_provider_or_manager_start(self) -> None:
+        """Glade plugin calls load_css(), keeps NoOpChannel default, and skips Manager.start()."""
+        code = (
+            'import signal, threading\n'
+            'from unittest import mock\n'
+            'import gtkdm\n'
+            'from gtkdm import channels\n'
+            'orig_usr1 = signal.getsignal(signal.SIGUSR1)\n'
+            'before_threads = {t.ident for t in threading.enumerate()}\n'
+            'called = []\n'
+            'orig_load_css = gtkdm.load_css\n'
+            'def spy_load_css():\n'
+            '    called.append(True)\n'
+            '    return False\n'
+            'with mock.patch.object(gtkdm, "load_css", side_effect=spy_load_css):\n'
+            '    import gtkdm.glade.gtkdmplugin as plugin\n'
+            'assert called == [True], f"load_css not called: {called}"\n'
+            'assert not channels.is_live_channel_factory(), "Glade plugin must stay on NoOpChannel"\n'
+            'assert signal.getsignal(signal.SIGUSR1) == orig_usr1, "Glade plugin must not start Manager"\n'
+            'assert {t.ident for t in threading.enumerate()} == before_threads\n'
+        )
+        _run_python(self, code, label='Glade plugin bootstrap check')
+
+
+if __name__ == '__main__':
+    unittest.main()

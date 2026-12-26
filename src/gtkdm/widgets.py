@@ -89,9 +89,19 @@ class DisplayManager(object):
         self.detach_queue = Queue()
         self.main_window = None
         self.stopped = False
+        self._started = False
         self.command = ['gtkdm']
-        self.clipboard = Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY)
         self.search_paths = [os.getcwd()] + os.environ.get('GTKDM_DISPLAY_PATH', '').split(':')
+
+    def start(self) -> None:
+        """Register the ``SIGUSR1`` handler and start the external-process monitor thread.
+
+        Idempotent: calling :meth:`start` more than once has no additional effect.
+        """
+        if self._started:
+            return
+        self._started = True
+        signal.signal(signal.SIGUSR1, self.present_handler)
         threading.Thread(target=self.manage_externals, daemon=True).start()
 
     def set_command(self, args: list[str]):
@@ -313,7 +323,6 @@ class DisplayManager(object):
 
 
 Manager = DisplayManager()
-signal.signal(signal.SIGUSR1, Manager.present_handler)  # Use USR1 Signal to present main window
 
 
 class ColorSequence(object):
@@ -457,7 +466,9 @@ class ActiveMixin(object):
                 button == 1 and event.type == Gdk.EventType._2BUTTON_PRESS
             )
             if any(valid):
-                Manager.clipboard.set_text(text, -1)
+                clipboard = widget.get_clipboard(Gdk.SELECTION_PRIMARY)
+                if clipboard is not None:
+                    clipboard.set_text(text, -1)
 
 
 class FontMixin(object):
