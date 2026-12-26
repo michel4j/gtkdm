@@ -40,9 +40,9 @@ from gepics import PV, Alarm
 import xml.etree.ElementTree as ET
 
 from . import utils, colors, version, PLUGIN_DIR
-from .binding import PVBinding
+from .binding import MultiPVBinding, PVBinding, format_value
 from .channels import Alarm as ChannelAlarm, is_live_channel_factory
-from .gtk_binding import attach_widget
+from .gtk_binding import apply_alarm_classes, attach_widget
 from .utils import logger, XYData, StripData
 
 
@@ -1149,7 +1149,7 @@ class Indicator(BlankWidget):
         self.queue_draw()
 
 
-class ScaleControl(FontMixin, ActiveMixin, AlarmMixin, Gtk.EventBox):
+class ScaleControl(FontMixin, Gtk.EventBox):
     __gtype_name__ = 'ScaleControl'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     minimum = GObject.Property(type=float, default=0., nick='Minimum')
@@ -1166,14 +1166,14 @@ class ScaleControl(FontMixin, ActiveMixin, AlarmMixin, Gtk.EventBox):
     monospace = GObject.Property(type=bool, default=False, nick='Monospace Font')
     bold = GObject.Property(type=bool, default=False, nick='Bold Font')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
-
-        self.pv = None
-        self.in_progress = False
+        self._channel_factory = channel_factory
+        self.binding: PVBinding | None = None
         self.adjustment = Gtk.Adjustment(50, 0, 100, 1, 0, 0)
         self.scale = Gtk.Scale()
         self.scale.set_adjustment(self.adjustment)
+        self.adjustment.connect('value-changed', self.on_value_set)
         self.connect('realize', self.on_realize)
         self.add(self.scale)
         self.bind_property(
@@ -1226,32 +1226,32 @@ class ScaleControl(FontMixin, ActiveMixin, AlarmMixin, Gtk.EventBox):
         value_pos = Gtk.PositionType.BOTTOM if self.orientation == Gtk.Orientation.HORIZONTAL else Gtk.PositionType.RIGHT
         self.scale.props.value_pos = value_pos
         self.update_marks()
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
-            self.adjustment.connect('value-changed', self.on_value_set)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                is_control=True,
+                alarm_enabled=bool(self.alarm),
+                on_change=self.on_change,
+            )
         else:
             self.adjustment.set_value(self.minimum)
         super().on_realize(obj)
 
-    def on_change(self, pv, value):
-        self.in_progress = True
-        self.adjustment.set_value(value)
-        self.in_progress = False
+    def on_change(self, value):
+        if self.binding is None:
+            return
+        with self.binding.applying_update():
+            self.adjustment.set_value(value)
 
     def on_value_set(self, obj):
-        if self.ready and not self.in_progress:
-            if self.pv.type in ['double', 'float', 'time_double', 'time_float', 'ctrl_double', 'ctrl_float']:
-                self.pv.put(self.adjustment.props.value)
-            else:
-                self.pv.put(int(round(self.adjustment.props.value)))
+        if self.binding is not None:
+            self.binding.write(self.adjustment.props.value)
 
 
-class TweakControl(ActiveMixin, AlarmMixin, Gtk.EventBox):
+class TweakControl(Gtk.EventBox):
     __gtype_name__ = 'TweakControl'
-    PV_COPY_BUTTON = 1
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
     minimum = GObject.Property(type=float, default=0., nick='Minimum')
@@ -1261,17 +1261,18 @@ class TweakControl(ActiveMixin, AlarmMixin, Gtk.EventBox):
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
     use_limits = GObject.Property(type=bool, default=False, nick='Use PV Limits')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
-
-        self.pv = None
-        self.in_progress = False
+        self._channel_factory = channel_factory
+        self.binding: PVBinding | None = None
 
         self.tweak = Gtk.SpinButton()
         self.adjustment = self.tweak.get_adjustment()
+        self.tweak.connect('value-changed', self.on_value_set)
 
         self.connect('realize', self.on_realize)
         self.add(self.tweak)
+        self.set_sensitive(False)
         self.bind_property(
             'maximum', self.adjustment, 'upper',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
@@ -1290,26 +1291,43 @@ class TweakControl(ActiveMixin, AlarmMixin, Gtk.EventBox):
             )
 
     def on_realize(self, obj):
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
-            self.tweak.connect('value-changed', self.on_value_set)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                is_control=True,
+                alarm_enabled=bool(self.alarm),
+                on_change=self.on_change,
+                on_active=self.on_active,
+            )
 
-    def on_change(self, pv, value):
-        self.in_progress = True
-        self.tweak.set_value(value)
-        self.in_progress = False
+    def on_active(self, connected):
+        """Apply control limits from :class:`ChannelMetadata` when ``use_limits`` is enabled."""
+        if (
+            connected
+            and self.use_limits
+            and self.binding is not None
+            and self.binding.metadata.ctrl_limits is not None
+        ):
+            lo, hi = self.binding.metadata.ctrl_limits
+            with self.binding.applying_update():
+                self.props.minimum = lo
+                self.props.maximum = hi
+
+    def on_change(self, value):
+        if self.binding is None:
+            return
+        with self.binding.applying_update():
+            self.tweak.set_value(value)
 
     def on_value_set(self, obj):
-        if self.ready and not self.in_progress:
-            self.pv.put(self.tweak.get_value())
+        if self.binding is not None:
+            self.binding.write(self.tweak.get_value())
 
 
-class TextControl(ActiveMixin, AlarmMixin, Gtk.EventBox):
+class TextControl(Gtk.EventBox):
     __gtype_name__ = 'TextControl'
-    PV_COPY_BUTTON = 1
     channel = GObject.Property(type=str, default='', nick='PV Name')
     xalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=0.5, nick='X-Alignment')
     editable = GObject.Property(type=bool, default=True, nick='Editable')
@@ -1318,9 +1336,11 @@ class TextControl(ActiveMixin, AlarmMixin, Gtk.EventBox):
     sci = GObject.Property(type=bool, default=False, nick='Sci. Format')
     restore = GObject.Property(type=bool, default=True, nick='Restore Value')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, scheduler=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.last_change = 0
+        self._channel_factory = channel_factory
+        self._scheduler = scheduler
+        self.binding: PVBinding | None = None
         self.connect('realize', self.on_realize)
         self.entry = Gtk.Entry(width_chars=5)
         self.bind_property(
@@ -1342,56 +1362,54 @@ class TextControl(ActiveMixin, AlarmMixin, Gtk.EventBox):
         self.entry.connect('activate', self.on_activate)
         self.entry.connect('focus-out-event', self.on_focus_out)
         self.entry.connect('focus-in-event', self.disable_restore)
-
-        self.in_progress = False
-        self.restore_src = None
-        self.pv = None
         self.add(self.entry)
         self.set_sensitive(False)
 
     def on_realize(self, obj):
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                is_control=True,
+                alarm_enabled=bool(self.alarm),
+                scheduler=self._scheduler,
+                on_change=self.on_change,
+                restore_delay_ms=5000,
+                on_restore=self.restore_value,
+            )
 
     def disable_restore(self, *args, **kwargs):
-        if self.restore_src:
-            GLib.source_remove(self.restore_src)  #
-        self.restore_src = None
+        if self.binding is not None:
+            self.binding.cancel_restore()
 
     def on_focus_out(self, obj, event):
-        # update value 5 seconds after losing focus
-        if self.restore:
-            self.restore_src = GLib.timeout_add(5000, self.restore_value)
+        if self.restore and self.binding is not None:
+            self.binding.schedule_restore()
 
     def restore_value(self):
-        if self.pv:
-            self.on_change(self.pv, self.pv.value)
-        self.disable_restore()
+        if self.binding is not None:
+            self.on_change(self.binding.channel.value)
 
-    def on_change(self, pv, value):
-        #if time.time() - self.last_change > UPDATE_INTERVAL and not self.in_progress:
-        self.in_progress = True
-        self.entry.set_text(format_pv_value(self, pv, value))
-        self.last_change = time.time()
-        self.in_progress = False
+    def on_change(self, value):
+        if self.binding is None:
+            return
+        with self.binding.applying_update():
+            self.entry.set_text(
+                self.binding.format_value(
+                    value,
+                    prec=self.prec,
+                    sci=self.sci,
+                    show_units=False,
+                )
+            )
 
     def on_activate(self, entry):
-        text = self.entry.get_text()
-        if self.pv.type in ['char', 'time_char', 'ctrl_char'] and self.pv.count > 1:
-            converter = str
-        else:
-            converter = ENTRY_CONVERTERS[self.pv.type]
-        try:
-            value = converter(text)
-            self.pv.put(value)
-        except ValueError as e:
-            logger.warn("Invalid Value: {}".format(e))
+        if self.binding is not None:
+            self.binding.write(self.entry.get_text())
 
 
-class TextEntryMonitor(ActiveMixin, Gtk.Box):
+class TextEntryMonitor(Gtk.Box):
     __gtype_name__ = 'TextEntryMonitor'
     tgt_channel = GObject.Property(type=str, default='', nick='Target PV')
     fbk_channel = GObject.Property(type=str, default='', nick='Feedback PV')
@@ -1404,8 +1422,13 @@ class TextEntryMonitor(ActiveMixin, Gtk.Box):
     restore = GObject.Property(type=bool, default=True, nick='Restore Value')
     show_units = GObject.Property(type=bool, default=True, nick='Show Units')
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
+    def __init__(self, *args, channel_factory=None, scheduler=None, copy_text=None, **kwargs):
+        kwargs.setdefault('orientation', Gtk.Orientation.HORIZONTAL)
+        super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
+        self._scheduler = scheduler
+        self._copy_text = copy_text
+        self.binding: MultiPVBinding | None = None
         self.connect('realize', self.on_realize)
         target = Gtk.Entry(width_chars=6)
         self.entries = {
@@ -1413,29 +1436,16 @@ class TextEntryMonitor(ActiveMixin, Gtk.Box):
             'feedback': Gtk.Entry(width_chars=6, editable=False, can_focus=False)
         }
 
-        for name, entry in self.entries.items():
+        for entry in self.entries.values():
             self.pack_start(entry, True, True, 0)
             self.bind_property(
                 'xalign', entry, 'xalign',
                 GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
                 )
 
-        self.last_change = {
-            'target': 0.0,
-            'feedback': 0.0,
-        }
         self.entries['target'].connect('activate', self.on_activate)
         self.entries['target'].connect('focus-out-event', self.on_focus_out)
         self.entries['target'].connect('focus-in-event', self.disable_restore)
-        self.pvs = {
-            'target': None,
-            'feedback': None,
-        }
-        self.progress = {
-            'target': False,
-            'feedback': False,
-        }
-        self.restore_src = None
 
         ctx = self.get_style_context()
         ctx.add_class('linked')
@@ -1443,97 +1453,103 @@ class TextEntryMonitor(ActiveMixin, Gtk.Box):
         self.show_all()
         self.set_sensitive(False)
 
-    def set_tooltips(self):
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-        for button, realm in [(1, 'target'), (2, 'feedback')]:
-            self.entries[realm].add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-            copy_text = self.pvs[realm].name
-            self.entries[realm].connect("button-press-event", self.on_mouse_press, copy_text, button)
-            self.entries[realm].set_tooltip_text(copy_text)
-
-    def on_alarm(self, pv, alarm, name):
+    def on_alarm(self, name, alarm):
         if self.alarm:
-            widget = self.entries[name]
-            if alarm == Alarm.MAJOR:
-                widget.get_style_context().remove_class('gtkdm-warning')
-                widget.get_style_context().add_class('gtkdm-critical')
-            elif alarm == Alarm.MINOR:
-                widget.get_style_context().add_class('gtkdm-warning')
-                widget.get_style_context().remove_class('gtkdm-critical')
-            else:
-                widget.get_style_context().remove_class('gtkdm-warning')
-                widget.get_style_context().remove_class('gtkdm-critical')
-            widget.queue_draw()
+            apply_alarm_classes(self.entries[name], alarm)
+
+    def _on_feedback_active(self, connected):
+        """Toggle ``gtkdm-inactive`` on the feedback entry when feedback connects/disconnects."""
+        ctx = self.entries['feedback'].get_style_context()
+        if connected:
+            ctx.remove_class('gtkdm-inactive')
+        else:
+            ctx.add_class('gtkdm-inactive')
+        self.entries['feedback'].queue_draw()
 
     def on_realize(self, obj):
-        if not EDITOR:
-            if self.tgt_channel and (not self.fbk_channel or self.tgt_channel == self.fbk_channel):
-                pv = PV(self.tgt_channel)
-                self.pvs['target'] = pv
-                self.pvs['feedback'] = pv
-            elif self.tgt_channel and self.fbk_channel:
-                self.pvs['target'] = PV(self.tgt_channel)
-                self.pvs['feedback'] = PV(self.fbk_channel)
-            else:
-                return
-
-            for name, pv in self.pvs.items():
-                pv.connect('changed', self.on_field_change, name)
-                pv.connect('alarm', self.on_alarm, name)
-
-            self.pvs['target'].connect('active', self.on_active)
+        if not self.tgt_channel:
+            return
+        fbk = self.fbk_channel or self.tgt_channel
+        if self.binding is not None:
+            self.binding.close()
+        throttle = int(UPDATE_INTERVAL * 1000)
+        self.binding = MultiPVBinding(
+            {'target': self.tgt_channel, 'feedback': fbk},
+            primary_role='target',
+            channel_factory=self._channel_factory,
+            scheduler=self._scheduler,
+            deduplicate=True,
+            on_change={
+                'target': lambda v: self.on_field_change('target', v),
+                'feedback': lambda v: self.on_field_change('feedback', v),
+            },
+            on_active={'feedback': self._on_feedback_active},
+            on_alarm={
+                'target': lambda a: self.on_alarm('target', a),
+                'feedback': lambda a: self.on_alarm('feedback', a),
+            },
+            throttle_ms={'target': throttle, 'feedback': throttle},
+            restore_delay_ms=5000,
+            on_restore=self.restore_value,
+        )
+        attach_widget(
+            self,
+            self.binding,
+            is_control=True,
+            alarm_enabled=False,
+            tooltip_targets=[
+                (self.entries['target'], self.tgt_channel),
+                (self.entries['feedback'], fbk),
+            ],
+            copy_text=self._copy_text,
+        )
 
     def disable_restore(self, *args, **kwargs):
-        if self.restore_src:
-            GLib.source_remove(self.restore_src)  #
-        self.restore_src = None
+        if self.binding is not None:
+            self.binding.cancel_restore()
 
     def on_focus_out(self, obj, event):
-        # update value 5 seconds after losing focus
-        if self.restore:
-            self.restore_src = GLib.timeout_add(5000, self.restore_value)
+        if self.restore and self.binding is not None:
+            self.binding.schedule_restore()
 
     def restore_value(self):
-        if self.pvs['target']:
-            self.on_field_change(self.pvs['target'], self.pvs['target'].value, 'target')
-        self.disable_restore()
+        if self.binding is not None:
+            self.on_field_change('target', self.binding.channel('target').value)
 
-    def on_field_change(self, pv, value, name):
-        if time.time() - self.last_change[name] > UPDATE_INTERVAL and not self.progress[name]:
-            self.progress[name] = True
-            self.last_change[name] = time.time()
-            show_units = (name == 'feedback' and self.show_units)
-            entry = self.entries[name]
-            entry.set_text(format_pv_value(self, pv, value, show_units=show_units))
-            self.progress[name] = False
-            self.last_change[name] = time.time()
+    def on_field_change(self, name, value):
+        if self.binding is None:
+            return
+        ch = self.binding.channel(name)
+        show_units = (name == 'feedback' and bool(self.show_units))
+        text = format_value(
+            value,
+            ch.metadata,
+            is_active=ch.is_active(),
+            char_value=ch.char_value,
+            prec=self.prec,
+            sci=self.sci,
+            show_units=show_units,
+        )
+        with self.binding.applying_update():
+            self.entries[name].set_text(text)
 
     def on_activate(self, entry):
-        text = self.entries['target'].get_text()
-        pv = self.pvs['target']
-        if pv.type in ['char', 'time_char', 'ctrl_char'] and pv.count > 1:
-            converter = str
-        else:
-            converter = ENTRY_CONVERTERS[pv.type]
-        try:
-            value = converter(text)
-            pv.put(value)
-        except ValueError as e:
-            logger.warn("Invalid Value: {}".format(e))
+        if self.binding is not None:
+            self.binding.write('target', self.entries['target'].get_text())
 
 
-class CommandButton(ActiveMixin, AlarmMixin, Gtk.EventBox):
+class CommandButton(Gtk.EventBox):
     __gtype_name__ = 'CommandButton'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     label = GObject.Property(type=str, default='', nick='Label')
     icon_name = GObject.Property(type=str, default='', nick='Icon Name')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
+        self.binding: PVBinding | None = None
         self.button = Gtk.Button()
-        self.pv = None
-        self.label_pv = None
         self.connect('realize', self.on_realize)
         self.button.connect('clicked', self.on_clicked)
         self.bind_property(
@@ -1546,32 +1562,35 @@ class CommandButton(ActiveMixin, AlarmMixin, Gtk.EventBox):
         self.button.get_style_context().add_class('button')
 
     def on_clicked(self, button):
-        if self.pv:
-            self.pv.put(1)
+        if self.binding is not None:
+            self.binding.write(1)
 
     def on_realize(self, obj):
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('active', self.on_active)
-
-            if not (self.label or self.icon_name):
-                self.label_pv = PV('{}.DESC'.format(self.channel))
-                self.label_pv.connect('changed', self.on_label_change)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                is_control=True,
+                alarm_enabled=False,
+                desc_fallback=not (self.label or self.icon_name),
+                on_desc=self.on_label_change,
+            )
 
         if self.icon_name:
             self.button.set_always_show_image(True)
             self.button.set_image(Gtk.Image.new_from_icon_name(self.icon_name, Gtk.IconSize.MENU))
 
-        label = '<label>' if EDITOR and not (self.label or self.icon_name) else self.label
+        label = '<label>' if not is_live_channel_factory() and not (self.label or self.icon_name) else self.label
         if label:
             self.button.set_label(label)
 
-    def on_label_change(self, pv, value):
+    def on_label_change(self, value):
         self.props.label = value
         self.queue_draw()
 
 
-class OnOffButton(ActiveMixin, AlarmMixin, Gtk.EventBox):
+class OnOffButton(Gtk.EventBox):
     __gtype_name__ = 'OnOffButton'
     # channels
     on_channel = GObject.Property(type=str, default='', nick='On PV')
@@ -1586,12 +1605,13 @@ class OnOffButton(ActiveMixin, AlarmMixin, Gtk.EventBox):
     on_label = GObject.Property(type=str, default='↑', nick='On Label')
     off_label = GObject.Property(type=str, default='↓', nick='Off Label')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
+        self.binding: MultiPVBinding | None = None
         ctx = self.get_style_context()
         ctx.add_class('tiny')
         self.button = Gtk.Button()
-        self.state_pv = None
         self.state = None
         self.registry = {}
 
@@ -1606,19 +1626,12 @@ class OnOffButton(ActiveMixin, AlarmMixin, Gtk.EventBox):
         self.get_style_context().add_class('gtkdm-button')
         self.button.get_style_context().add_class('button')
 
-    def set_tooltips(self):
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-        pv_names = set([entry['pv'].name for entry in self.registry.values()] + [self.state_pv.name])
-        copy_text = ',\n'.join(pv_names)
-        self.connect("button-press-event", self.on_mouse_press, copy_text.replace('\n', ''), self.PV_COPY_BUTTON)
-        self.set_tooltip_text(copy_text)
-
     def on_clicked(self, button):
-        if self.ready and self.state:
+        if self.binding is not None and self.binding.is_connected and self.state:
             spec = self.registry[self.state]
-            spec['pv'].put(spec['value'], wait=True)
+            self.binding.write(spec['role'], spec['value'])
 
-    def on_state_change(self, obj, value):
+    def on_state_change(self, value):
         self.state = None
         self.button.set_sensitive(False)
 
@@ -1636,28 +1649,37 @@ class OnOffButton(ActiveMixin, AlarmMixin, Gtk.EventBox):
     def on_realize(self, obj):
         self.registry = {
             'on': {
-                'channel': self.off_channel,
+                'role': 'off',
                 'value': self.off_value,
                 'state': self.on_state_value,
                 'label': self.off_label,
             },
             'off': {
-                'channel': self.on_channel,
+                'role': 'on',
                 'value': self.on_value,
                 'state': self.off_state_value,
-                'label': self.on_label
+                'label': self.on_label,
             },
         }
         self.button.set_label(self.on_label)
-        if not EDITOR:
-            self.state_pv = PV(self.state_channel)
-            self.state_pv.connect('changed', self.on_state_change)
-            self.state_pv.connect('active', self.on_active)
-            for state, spec in self.registry.items():
-                spec['pv'] = PV(spec['channel'])
+        if self.state_channel:
+            if self.binding is not None:
+                self.binding.close()
+            self.binding = MultiPVBinding(
+                {
+                    'state': self.state_channel,
+                    'on': self.on_channel,
+                    'off': self.off_channel,
+                },
+                primary_role='state',
+                channel_factory=self._channel_factory,
+                deduplicate=True,
+                on_change={'state': self.on_state_change},
+            )
+            attach_widget(self, self.binding, is_control=True, alarm_enabled=False)
 
 
-class OnOffSwitch(ActiveMixin, AlarmMixin, Gtk.Bin):
+class OnOffSwitch(Gtk.Bin):
     __gtype_name__ = 'OnOffSwitch'
     # channels
     on_channel = GObject.Property(type=str, default='', nick='On PV')
@@ -1669,15 +1691,15 @@ class OnOffSwitch(ActiveMixin, AlarmMixin, Gtk.Bin):
     on_state_value = GObject.Property(type=int, default=1, nick='On State')
     off_state_value = GObject.Property(type=int, default=0, nick='Off State')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
+        self.binding: MultiPVBinding | None = None
         self.set_css_name('on-off')
         self.get_style_context().add_class('on-off')
         self.button = Gtk.Switch()
         ctx = self.get_style_context()
         ctx.add_class('tiny')
-        self.state_pv = None
-        self.ready = False
 
         self.registry = {}
         self.connect('realize', self.on_realize)
@@ -1686,48 +1708,53 @@ class OnOffSwitch(ActiveMixin, AlarmMixin, Gtk.Bin):
         self.set_sensitive(False)
         self.show_all()
 
-    def set_tooltips(self):
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-        pv_names = set([entry['pv'].name for entry in self.registry.values()] + [self.state_pv.name])
-        copy_text = ',\n'.join(pv_names)
-        self.connect("button-press-event", self.on_mouse_press, copy_text.replace('\n', ''), self.PV_COPY_BUTTON)
-        self.set_tooltip_text(copy_text)
-
     def on_switch_change(self, button, value):
-        if self.ready:
-            for state, spec in self.registry.items():
+        if self.binding is not None and self.binding.is_connected:
+            for spec in self.registry.values():
                 if value == spec['active']:
-                    spec['pv'].put(spec['value'])
+                    self.binding.write(spec['role'], spec['value'])
                     break
         return True
 
-    def on_state_change(self, obj, value):
-        for state, spec in self.registry.items():
+    def on_state_change(self, value):
+        if self.binding is None:
+            return
+        for spec in self.registry.values():
             if value == spec['state']:
-                self.button.set_state(spec['active'])
+                with self.binding.applying_update():
+                    self.button.set_state(spec['active'])
                 break
 
     def on_realize(self, obj):
         self.registry = {
             'on': {
-                'channel': self.on_channel,
+                'role': 'on',
                 'value': self.on_value,
                 'state': self.on_state_value,
                 'active': True,
             },
             'off': {
-                'channel': self.off_channel,
+                'role': 'off',
                 'value': self.off_value,
                 'state': self.off_state_value,
                 'active': False,
             },
         }
-        if not EDITOR:
-            self.state_pv = PV(self.state_channel)
-            self.state_pv.connect('changed', self.on_state_change)
-            self.state_pv.connect('active', self.on_active)
-            for state, spec in self.registry.items():
-                spec['pv'] = PV(spec['channel'])
+        if self.state_channel:
+            if self.binding is not None:
+                self.binding.close()
+            self.binding = MultiPVBinding(
+                {
+                    'state': self.state_channel,
+                    'on': self.on_channel,
+                    'off': self.off_channel,
+                },
+                primary_role='state',
+                channel_factory=self._channel_factory,
+                deduplicate=True,
+                on_change={'state': self.on_state_change},
+            )
+            attach_widget(self, self.binding, is_control=True, alarm_enabled=False)
 
 
 class MessageButton(CommandButton):
@@ -1738,41 +1765,31 @@ class MessageButton(CommandButton):
         super().__init__(*args, **kwargs)
 
     def on_clicked(self, button):
-        if self.pv and self.value:
-            if self.pv.type in ['double', 'float', 'time_double', 'time_float', 'ctrl_double', 'ctrl_float']:
-                converter = float
-            elif self.pv.type in ['int', 'long', 'time_int', 'time_long', 'ctrl_int', 'ctrl_long']:
-                converter = int
-            else:
-                converter = str
-            try:
-                value = converter(self.value)
-                self.pv.put(value)
-            except ValueError as e:
-                logger.error(f'Invalid Value: {e}')
+        if self.binding is not None:
+            self.binding.write(self.value)
 
 
-class ChoiceButton(ActiveMixin, AlarmMixin, Gtk.EventBox):
+class ChoiceButton(Gtk.EventBox):
     __gtype_name__ = 'ChoiceButton'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     orientation = GObject.Property(type=Gtk.Orientation, default=Gtk.Orientation.VERTICAL, nick='Orientation')
     labels = GObject.Property(type=str, default='', nick='Labels')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.pv = None
-        self.label_pv = None
+        self._channel_factory = channel_factory
+        self.binding: PVBinding | None = None
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.connect('realize', self.on_realize)
-        self.in_progress = False
         self.menu_labels = []
         self.bind_property(
             'orientation', self.box, 'orientation',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
             )
-        self.buttons = [Gtk.ToggleButton(label='One'), Gtk.ToggleButton(label='Two'), ]
-        for i, btn in enumerate(self.buttons):
+        self.buttons = [Gtk.ToggleButton(label='One'), Gtk.ToggleButton(label='Two')]
+        self._button_entries = list(enumerate(self.buttons))
+        for i, btn in self._button_entries:
             self.box.pack_start(btn, False, False, 0)
             btn.connect('toggled', self.on_toggled, i)
         self.add(self.box)
@@ -1780,99 +1797,107 @@ class ChoiceButton(ActiveMixin, AlarmMixin, Gtk.EventBox):
         self.box.get_style_context().add_class('linked')
 
     def on_toggled(self, button, i):
-        if not self.in_progress:
-            self.pv.put(i)
+        if self.binding is not None and button.get_active():
+            self.binding.write(i)
 
     def on_realize(self, obj):
         if self.labels.strip():
             self.menu_labels = [v.strip() for v in re.split(r'[,|;]', self.labels)]
 
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('active', self.on_active)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('changed', self.on_change)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                is_control=True,
+                alarm_enabled=bool(self.alarm),
+                on_active=self.on_active,
+                on_change=self.on_change,
+            )
 
-    def on_active(self, pv, connected):
-        ActiveMixin.on_active(self, pv, connected)
-        if connected:
-            if pv.enum_strs and not self.menu_labels:  # if menu labels are provided, ignore enum strings
-                labels = pv.enum_strs
-            else:
-                labels = self.menu_labels
+    def on_active(self, connected):
+        if not connected or self.binding is None:
+            return
+        enum_strs = self.binding.metadata.enum_strs
+        labels = enum_strs if (enum_strs and not self.menu_labels) else self.menu_labels
+        if not labels:
+            return
 
-            count = 0
-            for i, label in enumerate(labels):
-                if label:  # only add entry if label is not blank
-                    if count < len(self.buttons):
-                        self.buttons[count].props.label = label
-                    else:
-                        btn = Gtk.ToggleButton(label=label)
-                        btn.connect('toggled', self.on_toggled, i)
-                        self.buttons.append(btn)
-                        self.box.pack_start(btn, False, False, 0)
-                        btn.show()
-                    count += 1
-
-            for btn in self.buttons[count + 1:]:
+        with self.binding.applying_update():
+            for btn in self.buttons:
                 btn.destroy()
+            self.buttons = []
+            self._button_entries = []
+            for i, label in enumerate(labels):
+                if label:
+                    btn = Gtk.ToggleButton(label=label)
+                    btn.connect('toggled', self.on_toggled, i)
+                    self.buttons.append(btn)
+                    self._button_entries.append((i, btn))
+                    self.box.pack_start(btn, False, False, 0)
+                    btn.show()
 
-    def on_change(self, pv, value):
-        self.in_progress = True
-        for i, btn in enumerate(self.buttons):
-            btn.set_active(i == value)
-        self.in_progress = False
+    def on_change(self, value):
+        if self.binding is None:
+            return
+        with self.binding.applying_update():
+            for idx, btn in self._button_entries:
+                btn.set_active(idx == value)
 
 
-class ChoiceMenu(ActiveMixin, Gtk.EventBox):
+class ChoiceMenu(Gtk.EventBox):
     __gtype_name__ = 'ChoiceMenu'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     labels = GObject.Property(type=str, default='', nick='Labels')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.pv = None
+        self._channel_factory = channel_factory
+        self.binding: PVBinding | None = None
         self.box = Gtk.ComboBoxText()
         self.connect('realize', self.on_realize)
         self.box.connect('changed', self.on_toggled)
-        self.in_progress = False
         self.menu_labels = []
         self.add(self.box)
         self.box.get_style_context().add_class('linked')
-
         self.set_sensitive(False)
 
     def on_toggled(self, box):
-        if not self.in_progress:
+        if self.binding is not None:
             active = self.box.get_active()
             if active >= 0:
-                self.pv.put(active)
+                self.binding.write(active)
 
     def on_realize(self, obj):
         if self.labels.strip():
             self.menu_labels = [v.strip() for v in re.split(r'[,|;]', self.labels)]
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect_after('active', self.on_active)
-            self.pv.connect('changed', self.on_change)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                is_control=True,
+                alarm_enabled=False,
+                on_active=self.on_active,
+                on_change=self.on_change,
+            )
 
-    def on_active(self, pv, connected):
-        super().on_active(pv, connected)
-        if connected:
+    def on_active(self, connected):
+        if not connected or self.binding is None:
+            return
+        enum_strs = self.binding.metadata.enum_strs
+        labels = enum_strs if (enum_strs and not self.menu_labels) else self.menu_labels
+        with self.binding.applying_update():
             self.box.remove_all()
-            if pv.enum_strs and not self.menu_labels:  # if menu labels are provided, ignore enum strings
-                labels = pv.enum_strs
-            else:
-                labels = self.menu_labels
-
-            for i, label in enumerate(labels):
-                if label:  # only add entry if label is not blank
+            for label in labels:
+                if label:
                     self.box.append_text(label)
 
-    def on_change(self, pv, value):
-        self.in_progress = True
-        self.box.set_active(value)
-        self.in_progress = False
+    def on_change(self, value):
+        if self.binding is None:
+            return
+        with self.binding.applying_update():
+            self.box.set_active(int(value))
 
 
 class ShellButton(Gtk.Bin):
@@ -2478,47 +2503,51 @@ class Vessel(BlankWidget):
         self.draw_level(cr)
 
 
-class CheckControl(ActiveMixin, AlarmMixin, Gtk.EventBox):
+class CheckControl(Gtk.EventBox):
     __gtype_name__ = 'CheckControl'
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
     label = GObject.Property(type=str, default='', nick='Label')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self._channel_factory = channel_factory
+        self.binding: PVBinding | None = None
         self.btn = Gtk.CheckButton(label=self.label)
-        self.in_progress = False
         self.add(self.btn)
-        self.pv = None
+        self.set_sensitive(False)
 
         self.btn.connect('toggled', self.on_toggle)
         self.bind_property('label', self.btn, 'label', GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE)
         self.connect('realize', self.on_realize)
 
     def on_toggle(self, obj):
-        if not self.in_progress:
-            self.pv.put(int(obj.get_active()))
+        if self.binding is not None:
+            self.binding.write(int(obj.get_active()))
 
     def on_realize(self, obj):
-        if self.channel and not EDITOR:
-            self.pv = PV(self.channel)
-            self.pv.connect('changed', self.on_change)
-            self.pv.connect('alarm', self.on_alarm)
-            self.pv.connect('active', self.on_active)
+        if self.channel:
+            _bind_single_pv(
+                self,
+                self.channel,
+                channel_factory=self._channel_factory,
+                is_control=True,
+                alarm_enabled=bool(self.alarm),
+                on_change=self.on_change,
+                desc_fallback=not self.label,
+                on_desc=self.on_label_change,
+            )
 
-            if not self.label:
-                self.label_pv = PV('{}.DESC'.format(self.channel))
-                self.label_pv.connect('changed', self.on_label_change)
-
-    def on_label_change(self, pv, value):
+    def on_label_change(self, value):
         self.props.label = value
         self.queue_draw()
 
-    def on_change(self, pv, value):
-        self.in_progress = True
-        self.btn.set_active(bool(value))
-        self.in_progress = False
+    def on_change(self, value):
+        if self.binding is None:
+            return
+        with self.binding.applying_update():
+            self.btn.set_active(bool(value))
 
 
 class DisplayButton(Gtk.Bin):
