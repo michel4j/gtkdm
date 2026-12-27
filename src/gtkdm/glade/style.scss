@@ -1,8 +1,9 @@
-$base-font: "Fira Sans Condensed";
-$base-monospace-font: "Fira Code";
+$base-font: "Fira Sans Condensed", "Liberation Sans Narrow", "Arial Narrow", "Roboto Condensed", sans-serif;
+$base-monospace-font: "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
 $border-radius: 3px;
-$btn-size: 12px;
-$tiny-btn-size: 8px;
+$btn-size: 14px;
+$tiny-btn-size: 10px;
+
 
 $colors: (
 	"blue": (rgba(153, 193, 241, 0.25), rgba(98, 160, 234, 0.25), rgba(53, 132, 228, 0.25), rgba(28, 113, 216, 0.25), rgba(26, 95, 180, 0.25)),
@@ -17,7 +18,7 @@ $colors: (
 );
 
 window.gtkdm, glade-design-layout > window {
-	font-family: $base-font, sans-serif;
+	font-family: $base-font;
 	font-size: 0.95rem;
 }
 
@@ -67,7 +68,7 @@ glade-design-layout .display-frame {
 	}
 	
 	entry {
-		font-family: $base-monospace-font, monospace;
+		font-family: $base-monospace-font;
 		font-size: 0.9em;
 		min-height: $btn-size;
 		border-radius: $border-radius;
@@ -77,7 +78,7 @@ glade-design-layout .display-frame {
 		}
 	}
 	entry.combo {
-		font-family: $base-monospace-font, monospace;
+		font-family: $base-monospace-font;
 		font-size: 0.9em;
 		min-height: $btn-size;
 		border-radius: $border-radius;
@@ -114,7 +115,7 @@ glade-design-layout .display-frame {
 	textview {
 		font-size: 0.9em;
 		margin: 2px;
-		font-family: $base-monospace-font, monospace;
+		font-family: $base-monospace-font;
 	}
 
 	.linked {
@@ -230,10 +231,10 @@ glade-design-layout .display-frame {
 		font-size: 1.5em;
 	}
 	.monospace {
-		font-family: $base-monospace-font, monospace;
+		font-family: $base-monospace-font;
 	}
 	.mono-font {
-		font-family: $base-monospace-font, monospace;
+		font-family: $base-monospace-font;
 	}
 	.bold-font {
 		font-weight: bold;

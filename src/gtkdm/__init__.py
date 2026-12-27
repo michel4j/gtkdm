@@ -7,10 +7,10 @@ Tier 1 unit tests can import submodules without a display server. Call
 
 from __future__ import annotations
 
-import os
+from pathlib import Path
 from typing import Any
 
-PLUGIN_DIR = os.path.join(os.path.dirname(__file__), 'glade')
+PLUGIN_DIR = Path(__file__).parent / 'glade'
 NAME = __name__
 
 _css_loaded = False
@@ -47,7 +47,7 @@ def load_css() -> bool:
         return False
 
     css = Gtk.CssProvider()
-    with open(os.path.join(PLUGIN_DIR, 'style.css'), 'rb') as handle:
+    with open(PLUGIN_DIR / 'style.css', 'rb') as handle:
         css.load_from_data(handle.read())
     Gtk.StyleContext.add_provider_for_screen(
         screen,
