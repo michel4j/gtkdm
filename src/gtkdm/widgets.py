@@ -96,7 +96,9 @@ class DisplayManager(object):
         self.stopped = False
         self._started = False
         self.command = ['gtkdm']
-        self.search_paths = [os.getcwd()] + os.environ.get('GTKDM_DISPLAY_PATH', '').split(':')
+        self.search_paths = [os.getcwd()] + [
+            p for p in os.environ.get('GTKDM_DISPLAY_PATH', '').split(os.pathsep) if p
+        ]
 
     def start(self) -> None:
         """Register the ``SIGUSR1`` handler and start the external-process monitor thread.
@@ -141,23 +143,70 @@ class DisplayManager(object):
     def reset(self, macro_spec):
         self.macros = utils.parse_macro_spec(macro_spec)
 
-    def find_display(self, path, root_path=None):
-        """
-        Search for the display file and return the full path
-        :param path: relative or absolute path to find
-        :param root_path: top-level path of display frame to search first.
-        :return: Full path to display file, or None if not found
+    @staticmethod
+    def get_display_dirs(widget) -> list[str]:
+        """Return enclosing display directories for ``widget``, innermost first.
 
+        Walks up the widget hierarchy (following :meth:`Gtk.Popover.get_relative_to`
+        for popover menus) and collects the directory of every enclosing embedded
+        display or :class:`DisplayWindow` that has a recorded display path.
+
+        :param widget: GTK widget whose enclosing display directories should be found.
+        :returns: Ordered, deduplicated list of absolute directory paths.
         """
-        search_locations = self.search_paths if not root_path else [root_path] + self.search_paths
+        dirs: list[str] = []
+        seen: set[str] = set()
+        current = widget
+        visited: set[int] = set()
+        while current is not None and id(current) not in visited:
+            visited.add(id(current))
+            display_path = getattr(current, '_display_path', None)
+            if not display_path and isinstance(current, DisplayWindow):
+                display_path = current.props.path
+            if display_path:
+                directory = os.path.dirname(os.path.abspath(display_path))
+                if directory and directory not in seen:
+                    seen.add(directory)
+                    dirs.append(directory)
+            parent = current.get_parent() if hasattr(current, 'get_parent') else None
+            if parent is None and isinstance(current, Gtk.Popover):
+                parent = current.get_relative_to()
+            current = parent
+        return dirs
+
+    def find_display(self, path, root_path=None):
+        """Search for a display or child asset file and return its full path.
+
+        :param path: Relative or absolute path to find.
+        :param root_path: Optional parent display directory or sequence of
+            directories to search before :attr:`search_paths`.
+        :returns: Absolute path to the file, or ``None`` if not found.
+        """
+        if not path:
+            return None
+
+        extra_paths: list[str] = []
+        if root_path:
+            if isinstance(root_path, (str, os.PathLike)):
+                extra_paths = [os.fspath(root_path)]
+            else:
+                extra_paths = [os.fspath(p) for p in root_path if p]
+
+        search_locations: list[str] = []
+        seen: set[str] = set()
+        for loc in [*extra_paths, *self.search_paths]:
+            if loc and loc not in seen:
+                seen.add(loc)
+                search_locations.append(loc)
 
         is_abs = os.path.isabs(path)
         if is_abs and os.path.exists(path):
-            full_path = path
+            full_path = os.path.abspath(path)
         elif not is_abs:
             for display_path in search_locations:
-                full_path = os.path.join(display_path, path)
-                if os.path.exists(full_path):
+                candidate = os.path.join(display_path, path)
+                if os.path.exists(candidate):
+                    full_path = os.path.abspath(candidate)
                     break
             else:
                 full_path = None
@@ -192,22 +241,23 @@ class DisplayManager(object):
         """
         self.present()
 
-    def show_display(self, path, macros_spec="", main=False, multiple=False, detach=False):
-        """
-        Show a display file
+    def show_display(self, path, macros_spec="", main=False, multiple=False, detach=False, root_path=None):
+        """Show a display file.
 
-        :param path: absolute or relative path to display file
-        :param macros_spec: macro specification
-        :param main: Whether this is a main window or a related display
-        :param multiple: Whether multiple instances are allowed or not
-        :param detach:  Run in a subprocess if True
+        :param path: Absolute or relative path to display file.
+        :param macros_spec: Macro specification.
+        :param main: Whether this is a main window or a related display.
+        :param multiple: Whether multiple instances are allowed or not.
+        :param detach: Run in a subprocess if ``True``.
+        :param root_path: Optional parent display directory or sequence of
+            directories to search first.
         """
         global EDITOR
         if main:
             EDITOR = False
 
         # Resolve display path name
-        full_path = self.find_display(path)
+        full_path = self.find_display(path, root_path=root_path)
         if not full_path:
             logger.error(f'Display File {path} not found')
             return
@@ -270,18 +320,23 @@ class DisplayManager(object):
     def new_display(self, path, macros_spec=""):
         pass
 
-    def embed_display(self, frame, path, macros_spec=""):
-        """
-        Embed a display in a target frame
+    def embed_display(self, frame, path, macros_spec="", root_path=None):
+        """Embed a display in a target frame.
 
-        :param frame: Target DisplayFrame to embed display in
-        :param path: relative or absolute path to the display file to embed
-        :param macros_spec: Macro specification
+        :param frame: Target :class:`DisplayFrame` or :class:`DisplayWindow` to embed display in.
+        :param path: Relative or absolute path to the display file to embed.
+        :param macros_spec: Macro specification.
+        :param root_path: Optional parent display directory or sequence of
+            directories to search first.
         """
-
-        top_level = frame.get_toplevel()
-        root_path = os.path.dirname(top_level.path) if isinstance(top_level, DisplayWindow) else None
-        full_path = self.find_display(path, root_path=root_path)
+        search_roots: list[str] = []
+        if root_path:
+            if isinstance(root_path, (str, os.PathLike)):
+                search_roots.append(os.fspath(root_path))
+            else:
+                search_roots.extend(os.fspath(p) for p in root_path if p)
+        search_roots.extend(self.get_display_dirs(frame))
+        full_path = self.find_display(path, root_path=search_roots)
         if not full_path:
             logger.error('Display File {} not found'.format(path))
             return
@@ -316,6 +371,7 @@ class DisplayManager(object):
             builder = Gtk.Builder()
             builder.add_objects_from_string(data, top_levels)
             display = builder.get_object('embedded_display')
+            display._display_path = full_path
             child = frame.get_child()
             if child:
                 child.destroy()
@@ -2095,7 +2151,7 @@ class Symbol(BlankWidget):
             )
 
         if self.file:
-            symbol_path = Manager.find_display(self.file)
+            symbol_path = Manager.find_display(self.file, root_path=Manager.get_display_dirs(self))
             if symbol_path:
                 self.frames = SymbolFrames.new_from_file(symbol_path)
                 self.image = self.frames(-1)
@@ -2457,14 +2513,16 @@ class DisplayButton(Gtk.Bin):
 
     def on_clicked(self, button):
         if self.display and not EDITOR:
+            root_path = Manager.get_display_dirs(self)
             if self.frame:
-                Manager.embed_display(self.frame, self.display, macros_spec=self.macros)
+                Manager.embed_display(self.frame, self.display, macros_spec=self.macros, root_path=root_path)
             else:
                 Manager.show_display(
                     self.display,
                     macros_spec=self.macros,
                     multiple=self.multiple,
                     detach=self.detach,
+                    root_path=root_path,
                 )
 
 
@@ -2610,7 +2668,8 @@ class DisplayMenuItem(Gtk.Bin):
                 self.file,
                 macros_spec=self.macros,
                 multiple=self.multiple,
-                detach=self.detach
+                detach=self.detach,
+                root_path=Manager.get_display_dirs(self),
             )
 
 
@@ -2787,7 +2846,10 @@ class Plot(Gtk.Bin):
         if not self.specs.strip():
             return {}
 
-        full_spec_path = Manager.find_display(self.specs)
+        full_spec_path = Manager.find_display(self.specs, root_path=Manager.get_display_dirs(self))
+        if not full_spec_path:
+            logger.error(f'Plot specification file not found: {self.specs}')
+            return {}
         spec_file = Path(full_spec_path)
         if spec_file.exists():
             with open(spec_file, 'r') as fobj:
@@ -2844,7 +2906,7 @@ class Plot(Gtk.Bin):
     def on_realize(self, obj):
         self.info['specs'] = self.load_specs()
         specs = self.info['specs']
-        y_axes = {item.get('axis', 'y') for group in specs['series'] for item in group['y-data']}
+        y_axes = {item.get('axis', 'y') for group in specs.get('series', []) for item in group['y-data']}
 
         # with plt.xkcd():
         with style_context(self.scheme):
