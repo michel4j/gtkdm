@@ -1,0 +1,506 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $MainWindow: Adw.ApplicationWindow {
+  default-width: 1500;
+  default-height: 950;
+  title: _("UI Designer");
+
+  styles [
+    "devel",
+  ]
+
+  content: Adw.NavigationSplitView {
+    min-sidebar-width: 250;
+    sidebar: Adw.NavigationPage {
+      title: _("Utilities");
+
+      child: Adw.ToolbarView {
+        [top]
+        Adw.HeaderBar {
+          show-title: false;
+
+          [start]
+          Adw.SplitButton open_menu {
+            icon-name: "document-open-symbolic";
+            action-name: "app.open";
+            menu-model: recent_menu;
+          }
+
+          [end]
+          StackSwitcher {
+            stack: utility_stack;
+            halign: center;
+            valign: center;
+            hexpand: false;
+          }
+        }
+
+        content: Stack utility_stack {
+          margin-end: 1;
+
+          StackPage widgets_view {
+            icon-name: "view-list-symbolic";
+            title: _("Widget Hierarchy");
+
+            child: Box{
+               orientation: vertical;
+
+               Box {
+                 margin-start: 3;
+                 margin-end: 3;
+                 margin-top: 3;
+                 margin-bottom: 3;
+                 spacing: 3;
+                 orientation: horizontal;
+                 vexpand: false;
+                 hexpand: true;
+                 halign: fill;
+
+                 Button doc_settings {
+                   halign: start;
+                   hexpand: true;
+                   icon-name: "app-settings-symbolic";
+                   tooltip-text: "Document Settings";
+                   styles ["flat"]
+                 }
+
+                 Button toggle_expand {
+                   halign: end;
+                   hexpand: true;
+                   icon-name: "chevrons-in-vertical-symbolic";
+                   tooltip-text: "Toggle Collapse";
+                   styles ["flat"]
+                 }
+               }
+
+               ScrolledWindow {
+                 hexpand: true;
+                 vexpand: true;
+
+                 ColumnView objects_view {
+                   show-row-separators: false;
+                   hexpand: true;
+                   vexpand: true;
+                   styles [
+                     "object-tree",
+                     "list",
+                  ]
+                 }
+               }
+            };
+          }
+
+          StackPage projects_view {
+            icon-name: "folder-drag-accept-symbolic";
+            title: _("Projects");
+
+            child: Label {
+              label: _("Projects");
+            };
+          }
+
+          StackPage {
+            icon-name: "view-grid-symbolic";
+            title: _("Widget Gallery");
+
+            child: Box gallery_view {
+            };
+          }
+        };
+      };
+    };
+
+    content: Adw.NavigationPage {
+      title: _("Document");
+
+      child: Adw.OverlaySplitView main_panel {
+        collapsed: false;
+        sidebar-position: end;
+
+        sidebar: Adw.ToolbarView {
+          top-bar-style: flat;
+
+          [top]
+          Adw.HeaderBar {
+            show-title: false;
+
+            [start]
+            Box {
+              Button {
+                receives-default: false;
+                tooltip-text: _("Undo");
+                action-name: "app.edit-undo";
+                icon-name: "edit-undo-symbolic";
+
+                styles [
+                  "flat",
+                ]
+              }
+
+              Button {
+                receives-default: false;
+                tooltip-text: _("Redo");
+                action-name: "app.edit-redo";
+                icon-name: "edit-redo-symbolic";
+
+                styles [
+                  "flat",
+                ]
+              }
+            }
+
+            [end]
+            Box {
+              orientation: horizontal;
+
+              Button {
+                receives-default: false;
+                tooltip-text: _("Save Design");
+                action-name: "app.save";
+                icon-name: "document-save-symbolic";
+                margin-end: 12;
+                margin-start: 12;
+              }
+
+              MenuButton menu_button {
+                menu-model: app_menu;
+                icon-name: "open-menu-symbolic";
+                tooltip-text: _("Main Menu");
+                primary: true;
+              }
+            }
+          }
+
+          content: Box editor {
+            width-request: 400;
+            orientation: vertical;
+
+            styles [
+              "editor-viewport",
+            ]
+
+            Adw.EntryRow object_id {
+              title: "Object ID";
+              input-purpose: alpha;
+
+              [prefix]
+              ToggleButton template_toggle {
+                icon-name: "folder-documents-symbolic";
+                tooltip-text: _("Toggle Template/Object");
+                valign: center;
+                halign: center;
+                hexpand: false;
+                vexpand: false;
+
+                styles [
+                  "flat"
+                ]
+              }
+            }
+
+            Stack editor_stack {
+              margin-start: 1;
+
+              StackPage {
+                icon-name: "document-properties-symbolic";
+                title: "Properties";
+
+                child: ScrolledWindow {
+                  hexpand: true;
+                  vexpand: true;
+
+                  ColumnView property_view {
+                    show-row-separators: true;
+                    hexpand: true;
+
+                    styles [
+                      "editor",
+                      "data-table",
+                      "list",
+                    ]
+                  }
+                };
+              }
+
+              StackPage {
+                icon-name: "edit-select-all-symbolic";
+                title: "Layout";
+
+                child: ScrolledWindow {
+                  hexpand: true;
+                  vexpand: true;
+
+                  ColumnView layout_view {
+                    show-row-separators: true;
+                    hexpand: true;
+
+                    styles [
+                      "editor",
+                      "data-table",
+                      "list",
+                    ]
+                  }
+                };
+              }
+
+              StackPage {
+                icon-name: "insert-link-symbolic";
+                title: "Signals";
+
+                child: ScrolledWindow {
+                  hexpand: true;
+                  vexpand: true;
+
+                  ColumnView signals_view {
+                    show-row-separators: true;
+                    hexpand: true;
+
+                    styles [
+                      "editor",
+                      "data-table",
+                      "list",
+                    ]
+                  }
+                };
+              }
+
+              StackPage {
+                icon-name: "preferences-desktop-accessibility-symbolic";
+                title: "Accessibility";
+                child: ScrolledWindow {
+                  hexpand: true;
+                  vexpand: true;
+
+                  ColumnView a11y_view {
+                    show-row-separators: true;
+                    hexpand: true;
+
+                    styles [
+                      "editor",
+                      "data-table",
+                      "list",
+                    ]
+                  }
+                };
+              }
+
+              StackPage {
+                icon-name: "app-code-symbolic";
+                title: "Extra";
+                child: ScrolledWindow {
+                  hexpand: true;
+                  vexpand: true;
+
+                  Box code_view {
+                    hexpand: true;
+
+                    styles [
+                      "editor",
+                      "data-table",
+                      "list",
+                    ]
+                  }
+                };
+              }
+            }
+
+            Separator {
+              orientation: horizontal;
+            }
+
+            StackSwitcher switcher {
+              stack: editor_stack;
+              halign: center;
+              valign: center;
+              margin-top: 6;
+              margin-bottom: 6;
+              hexpand: false;
+
+              styles [
+                "editor-switcher",
+                "flat",
+              ]
+            }
+          };
+        };
+
+        content: Adw.ToolbarView {
+          top-bar-style: raised;
+
+          [top]
+          Adw.TabBar doc_tabs {
+            view: doc_view;
+            expand-tabs: false;
+
+            end-action-widget: Button {
+              receives-default: false;
+              tooltip-text: _("New Design");
+              action-name: "app.new";
+              icon-name: "list-add-symbolic";
+              margin-end: 12;
+              margin-start: 12;
+
+              styles [
+                "flat",
+              ]
+            };
+          }
+
+          content: Adw.TabView doc_view {
+            Adw.TabPage {
+              title: _("example4.ui");
+
+              child: ScrolledWindow {
+                width-request: 1000;
+                hexpand: true;
+                vexpand: true;
+
+                Fixed canvas{
+                  halign: fill;
+                  valign: fill;
+                  width-request: 1024;
+
+                  styles [
+                    "design-canvas",
+                  ]
+                }
+              };
+            }
+
+            Adw.TabPage {
+              title: _("example3.ui");
+
+              child: Box {
+                orientation: vertical;
+                valign: center;
+                spacing: 18;
+
+                LinkButton {
+                  label: _("Example 3 API Reference");
+                  uri: "https://gnome.pages.gitlab.gnome.org/libadwaita/doc/1.6/class.OverlaySplitView.html";
+                  margin-top: 24;
+                }
+              };
+            }
+          };
+        };
+      };
+    };
+  };
+}
+
+menu app_menu {
+  section {
+    item {
+      custom: "theme_switcher";
+    }
+  }
+
+  section {
+    item {
+      label: _("_New Design…");
+      action: "app.new";
+      accel: "<control><shift>n";
+    }
+  }
+
+  section {
+    item {
+      label: _("_Open Design…");
+      action: "app.open";
+      accel: "<control>o";
+    }
+  }
+
+  section {
+    item {
+      label: _("_Save");
+      action: "app.save";
+    }
+
+    item {
+      label: _("Save _As");
+      action: "app.save-as";
+    }
+  }
+
+  section {
+    item {
+      label: _("Undo");
+      action: "app.edit-undo";
+      accel: "<control>z";
+    }
+
+    item {
+      label: _("Redo");
+      action: "app.edit-redo";
+      accel: "<control><shift>z";
+    }
+  }
+
+  section {
+    item {
+      label: _("_Keyboard Shortcuts");
+      action: "app.show-help-overlay";
+    }
+
+    item {
+      label: _("Help");
+      action: "app.help";
+    }
+
+    item {
+      label: _("About Designer");
+      action: "app.about";
+    }
+  }
+
+  section {
+    item {
+      label: _("Quit");
+      action: "app.quit";
+      accel: "<control>q";
+    }
+  }
+}
+
+menu recent_menu {}
+
+menu context_menu {
+  section {
+    item {
+      label: _("Add Widget");
+      action: "app.edit-add";
+    }
+  }
+
+  section {
+    item {
+      label: _("Cut");
+      action: "app.edit-cut";
+    }
+
+    item {
+      label: _("Copy");
+      action: "app.edit-copy";
+    }
+
+    item {
+      label: _("Paste");
+      action: "app.edit-paste";
+    }
+
+    item {
+      label: _("Delete");
+      action: "app.edit-delete";
+    }
+  }
+
+  section {
+    item {
+      label: _("Reset Properties");
+      action: "app.edit-reset";
+    }
+  }
+}

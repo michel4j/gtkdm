@@ -106,14 +106,15 @@ def _build_editor_env() -> dict[str, str]:
 
 
 def editor():
-    """Launch Glade with GtkDM widget catalogs and Python module search paths."""
-    parser = argparse.ArgumentParser(description='Gtk Display Manager for EPICS.')
+    """Launch the in-process GTK 4 GtkDM Display Designer."""
+    parser = argparse.ArgumentParser(description='GtkDM Display Designer for EPICS.')
     parser.add_argument('display', metavar='display', nargs='?', type=str, help='Display File Name')
     args = parser.parse_args()
 
-    env = _build_editor_env()
-    cmd = ['glade', args.display] if args.display else ['glade']
-    subprocess.check_call(cmd, env=env)
+    from gtkdm.editor import Application
+
+    app = Application(display_path=args.display)
+    app.run(None)
 
 
 def migrate_file(filename):

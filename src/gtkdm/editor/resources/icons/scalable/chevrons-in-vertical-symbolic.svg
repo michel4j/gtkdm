@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+tags: [move, top]
+category: Arrows
+version: "1.0"
+unicode: "ea66"
+-->
+<svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" version="1.1" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+    <path d="m7 4 5 5 5-5"/>
+    <path d="m7 19 5-5 5 5"/>
+</svg>
