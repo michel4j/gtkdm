@@ -136,7 +136,7 @@ def charting_main():
     gi.require_version('Gtk', '4.0')
     gi.require_version('Adw', '1')
     from gi.repository import Adw, Gio
-    from gtkdm import charting, utils
+    from gtkdm import channels, charting, utils
 
     if args.verbose:
         utils.log_to_console(level=logging.DEBUG)
@@ -150,6 +150,7 @@ def charting_main():
 
     def _on_activate(_app) -> None:
         gtkdm.load_css()
+        channels.set_channel_factory(channels.GepicsChannelAdapter)
         charting.Manager.set_application(app)
         charting.Manager.load_chart(args.chart)
 

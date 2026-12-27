@@ -46,7 +46,7 @@ class TestPlotAlignmentAndCleanup(GtkTestCase):
         self.assertEqual(top_level & {'gepics', 'epics'}, set())
 
     def test_plot_gates_live_data_on_is_live_channel_factory(self) -> None:
-        """Plot skips XYData/StripData under NoOpChannel and creates it under a live provider."""
+        """Plot skips samplers under NoOpChannel and streams live FakeChannelFactory data."""
         import gtkdm.widgets as widgets_mod
         from gtkdm.widgets import Plot
 
@@ -62,29 +62,48 @@ class TestPlotAlignmentAndCleanup(GtkTestCase):
             with open(spec_path, 'w', encoding='utf-8') as handle:
                 handle.write(spec_yaml)
 
-            # 1. Default NoOpChannel -> no XYData instantiated even if EDITOR is False
+            # 1. Default NoOpChannel -> no XYSampler instantiated even if EDITOR is False
             reset_channel_factory()
             with (
                 mock.patch.object(widgets_mod, 'EDITOR', False),
-                mock.patch.object(widgets_mod, 'XYData') as xy_mock,
+                mock.patch.object(widgets_mod, 'XYSampler') as xy_mock,
             ):
                 plot = Plot()
                 plot.props.specs = spec_path
                 self.mount_widget(plot)
                 xy_mock.assert_not_called()
 
-            # 2. Live Channel factory -> XYData instantiated even if EDITOR is True
-            fake_data = mock.Mock()
+            # 2. Live Channel factory -> real event-driven XYSampler streams data & tears down cleanly
+            factory = FakeChannelFactory()
+            pv_x = factory.pv('DEV:X')
+            pv_y = factory.pv('DEV:Y')
             with (
                 mock.patch.object(widgets_mod, 'EDITOR', True),
-                use_channel_factory(FakeChannelFactory()),
-                mock.patch.object(widgets_mod, 'XYData', return_value=fake_data) as xy_mock,
+                use_channel_factory(factory),
             ):
                 plot = Plot()
                 plot.props.specs = spec_path
-                self.mount_widget(plot)
-                xy_mock.assert_called_once()
-                fake_data.connect.assert_called_once()
+                plot.props.sample = 0.0
+                win = self.mount_widget(plot)
+                self.assertEqual(len(plot.info['data']), 1)
+                sampler = plot.info['data'][0]
+                self.assertIsNone(sampler._thread)
+
+                pv_x.emit_active(True)
+                pv_y.emit_active(True)
+                pv_x.emit_change(2.0)
+                pv_y.emit_change(8.5)
+                self.pump_events()
+
+                line = plot.info['plots'][0][0]
+                self.assertEqual(list(line.get_xdata()), [2.0])
+                self.assertEqual(list(line.get_ydata()), [8.5])
+
+                win.destroy()
+                self.pump_events()
+                self.assertTrue(sampler.closed)
+                self.assertEqual(len(pv_x._handles), 0)
+                self.assertEqual(len(pv_y._handles), 0)
 
     def test_non_pv_navigation_and_shell_widgets_remain_functional(self) -> None:
         """DisplayButton, DisplayMenuItem, and ShellMenuItem remain intact."""

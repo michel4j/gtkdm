@@ -16,7 +16,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
 gi.require_version('Adw', '1')
 gi.require_version('PangoCairo', "1.0")
-from gi.repository import Adw, Gtk, GObject, Gio, Pango, Gdk
+from gi.repository import Adw, Gtk, GObject, Gio, GLib, Pango, Gdk
 
 from matplotlib.backends.backend_gtk4agg import FigureCanvasGTK4Agg as FigureCanvas
 from matplotlib.backends.backend_gtk4 import NavigationToolbar2GTK4 as NavigationToolbar
@@ -27,7 +27,8 @@ from matplotlib import pyplot
 from matplotlib.markers import MarkerStyle
 
 from . import version, colors
-from .utils import logger, StripData
+from .timeseries import StripSampler
+from .utils import logger
 from .gui import Column, ColumnType, Table, Validator, FormField, Form
 
 STP_CONVERTERS = {
@@ -494,6 +495,20 @@ class ChartWindow(Adw.ApplicationWindow):
             'dark', self.settings, 'gtk_application_prefer_dark_theme',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
         )
+        self.connect('unrealize', self._on_unrealize)
+
+    def _teardown_data(self) -> None:
+        """Stop and close the active :class:`StripSampler` if present."""
+        old_data = self.info.get('data')
+        if old_data is not None:
+            old_data.close()
+            self.info['data'] = None
+        self.data_src = None
+        self.activated = False
+
+    def _on_unrealize(self, *_args) -> None:
+        """Ensure sampler worker thread and channels are closed on unrealize."""
+        self._teardown_data()
 
     def _build_file_dialog(self, title: str, filters=()) -> Gtk.FileDialog:
         """Create a GTK 4 :class:`Gtk.FileDialog` populated with ``filters``."""
@@ -785,16 +800,17 @@ class ChartWindow(Adw.ApplicationWindow):
             del old_data
 
         if specs:
-            data = StripData(
+            data = StripSampler(
                 *data_names,
                 period=specs['options']['period'],
                 samples=specs['options']['samples'],
                 sample_freq=specs['options']['sample_freq'],
                 refresh_freq=specs['options']['refresh_freq'],
-                data=existing
+                data=existing,
+                dispatch=GLib.idle_add,
             )
 
-            self.data_src = data.connect('changed', self.on_data_changed)
+            self.data_src = data.add_listener(self.on_data_changed)
             self.info['data'] = data
 
     def on_data_changed(self, plot):
@@ -891,6 +907,7 @@ class ChartWindow(Adw.ApplicationWindow):
         about_dialog.present()
 
     def on_close(self, btn):
+        self._teardown_data()
         self.destroy()
 
 

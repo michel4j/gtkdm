@@ -41,7 +41,8 @@ from . import utils, colors, version, PLUGIN_DIR
 from .binding import MultiPVBinding, PVBinding, format_value
 from .channels import Alarm as ChannelAlarm, is_live_channel_factory
 from .gtk_binding import apply_alarm_classes, attach_widget
-from .utils import logger, XYData, StripData
+from .timeseries import StripSampler, XYSampler
+from .utils import logger
 
 
 def _bind_single_pv(
@@ -3021,10 +3022,10 @@ class Plot(Gtk.Box):
 
         if specs:
             if self.strip_plot:
-                data_class = StripData
+                data_class = StripSampler
                 data_args = {'period': self.period}
             else:
-                data_class = XYData
+                data_class = XYSampler
                 data_args = {'buffer': self.buffer}
 
             handles = []
@@ -3049,9 +3050,15 @@ class Plot(Gtk.Box):
                 self.info['selectors'].append(numpy.array(selectors))
                 handles.extend(artists)
                 if is_live_channel_factory():
-                    data = data_class(*data_names, **data_args, sample_freq=self.sample, refresh_freq=self.refresh)
+                    data = data_class(
+                        *data_names,
+                        **data_args,
+                        sample_freq=self.sample,
+                        refresh_freq=self.refresh,
+                        dispatch=GLib.idle_add,
+                    )
                     self.info['data'].append(data)
-                    data.connect('changed', self.on_data_changed, i)
+                    data.add_listener(lambda sampler, idx=i: self.on_data_changed(sampler, idx))
 
         if self.legend:
             self.figure.legend(loc="outside upper right", frameon=False, mode="expand", ncol=4, borderaxespad=0)

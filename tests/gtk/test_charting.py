@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import os
 import unittest
-from unittest import mock
 
+from gtkdm.channels import FakeChannelFactory, reset_channel_factory, use_channel_factory
 from tests.gtk.harness import GtkTestCase
 
 
@@ -80,30 +80,51 @@ class TestChartingAndGuiGtk4(GtkTestCase):
         self.assertEqual(copied, ['SIM:CUR'])
 
     def test_chart_window_loads_stp_spec_and_opens_configure(self) -> None:
-        """ChartWindow renders examples/strip.stp with GTK4Agg and opens ChartConfig."""
+        """ChartWindow renders examples/strip.stp with live StripSampler and tears down cleanly."""
         from gtkdm import charting
 
         stp_path = os.path.abspath('examples/strip.stp')
         specs = charting.stp_to_spec(stp_path)
         self.assertGreater(len(specs['plots']), 0)
 
-        fake_data = mock.Mock()
-        fake_data.get_structured.return_value = None
-        with mock.patch.object(charting, 'StripData', return_value=fake_data):
-            win = charting.ChartWindow(title='strip.stp')
-            self._windows.append(win)
-            win.setup_chart(specs)
-            win.present()
-            self.pump_events()
+        factory = FakeChannelFactory()
+        first_pv_name = specs['plots'][0]['name']
+        first_pv = factory.pv(first_pv_name)
+        first_pv.emit_active(True)
+        first_pv.emit_change(42.5)
 
-            self.assertEqual(len(win.info['plots']), len(specs['plots']))
-            self.assertEqual(len(win.info['labels']), len(specs['plots']))
-            self.assertIn('Pause', win.toolbar.widgets)
+        try:
+            with use_channel_factory(factory):
+                win = charting.ChartWindow(title='strip.stp')
+                self._windows.append(win)
+                win.setup_chart(specs)
+                win.present()
+                self.pump_events()
 
-            cfg_win, cfg_table, _cfg_form = win.configure()
-            self._windows.append(cfg_win)
-            self.pump_events()
-            self.assertEqual(cfg_table.size(), len(specs['plots']))
+                self.assertEqual(len(win.info['plots']), len(specs['plots']))
+                self.assertEqual(len(win.info['labels']), len(specs['plots']))
+                self.assertIn('Pause', win.toolbar.widgets)
+
+                sampler = win.info['data']
+                self.assertIsNotNone(sampler)
+                sampler.sample_data()
+                sampler.request_refresh()
+                self.pump_events()
+
+                self.assertTrue(win.activated)
+                self.assertIn('42.5', win.info['labels'][0].value.get_text())
+
+                cfg_win, cfg_table, _cfg_form = win.configure()
+                self._windows.append(cfg_win)
+                self.pump_events()
+                self.assertEqual(cfg_table.size(), len(specs['plots']))
+
+                win.on_close(None)
+                self.pump_events()
+                self.assertTrue(sampler.closed)
+                self.assertEqual(len(first_pv._handles), 0)
+        finally:
+            reset_channel_factory()
 
 
 if __name__ == '__main__':

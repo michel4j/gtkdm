@@ -45,6 +45,8 @@ class TestHeadlessBootstrap(unittest.TestCase):
             'import gtkdm\n'
             'import gtkdm.channels\n'
             'import gtkdm.binding\n'
+            'import gtkdm.timeseries\n'
+            'import gtkdm.utils\n'
             'import gtkdm.scripts\n'
             'assert "gi" not in sys.modules, "gi was imported"\n'
             'assert "gepics" not in sys.modules, "gepics was imported"\n'
@@ -181,7 +183,8 @@ class TestEntrypointBootstrap(unittest.TestCase):
         fake_app.run.assert_called_once_with(None)
 
     def test_scripts_charting_main_loads_css_before_load_chart(self) -> None:
-        """scripts.charting_main() boots Adw.Application, loads CSS, and calls load_chart."""
+        """scripts.charting_main() boots Adw.Application, loads CSS, sets GepicsChannelAdapter, and loads chart."""
+        import gtkdm.channels as channels
         import gtkdm.scripts as scripts
 
         order: list[str] = []
@@ -200,11 +203,15 @@ class TestEntrypointBootstrap(unittest.TestCase):
         fake_gi = mock.Mock()
         fake_repo = mock.Mock(Adw=fake_adw, Gio=fake_gio)
 
+        def _fake_set_factory(factory: object) -> None:
+            order.append(f'set_factory:{getattr(factory, "__name__", factory)}')
+
         with (
             mock.patch.object(sys, 'argv', ['gtkdm-charting', 'trend.yml']),
             mock.patch.object(gtkdm, 'load_css', side_effect=lambda: (order.append('load_css'), True)[1]),
             mock.patch.object(gtkdm, 'charting', fake_charting, create=True),
             mock.patch.object(gtkdm, 'utils', fake_utils, create=True),
+            mock.patch.object(channels, 'set_channel_factory', side_effect=_fake_set_factory),
             mock.patch.dict(
                 sys.modules,
                 {
@@ -217,7 +224,10 @@ class TestEntrypointBootstrap(unittest.TestCase):
         ):
             scripts.charting_main()
 
-        self.assertEqual(order, ['load_css', 'set_application', 'load_chart'])
+        self.assertEqual(
+            order,
+            ['load_css', 'set_factory:GepicsChannelAdapter', 'set_application', 'load_chart'],
+        )
         fake_adw.Application.assert_called_once_with(
             application_id='ca.lightsource.gtkdm.charting',
             flags=fake_gio.ApplicationFlags.NON_UNIQUE,
