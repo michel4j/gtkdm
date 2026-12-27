@@ -23,15 +23,15 @@ classifiers = [
 dependencies = [
     "pandas",
     "gepics",
-    "pygobject",
+    "pygobject>=3.50",
     "PyYAML",
     "tables",
     "matplotlib",
     "numpy",
-    "pygobject-stubs",
+    "pygobject-stubs>=2.12",
     "pyparsing",
 ]
-requires-python = ">=3.9,<4.0"
+requires-python = ">=3.11,<4.0"
 
 
 [project.urls]

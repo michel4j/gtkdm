@@ -10,31 +10,31 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-PLUGIN_DIR = Path(__file__).parent / 'glade'
+PLUGIN_DIR = str(Path(__file__).parent / 'glade')
 NAME = __name__
 
 _css_loaded = False
 
 
 def _import_gtk_gdk() -> tuple[Any, Any]:
-    """Lazily import GTK 3 and GDK."""
+    """Lazily import GTK 4 and GDK."""
     import gi
 
-    gi.require_version('Gtk', '3.0')
-    gi.require_version('Gdk', '3.0')
+    gi.require_version('Gtk', '4.0')
+    gi.require_version('Gdk', '4.0')
     from gi.repository import Gdk, Gtk
 
     return Gtk, Gdk
 
 
 def load_css() -> bool:
-    """Load and register the GtkDM CSS stylesheet on the default GDK screen.
+    """Load and register the GtkDM CSS stylesheet on the default GDK display.
 
     Idempotent: subsequent calls after a successful registration return
     ``True`` without re-registering. Safely no-ops and returns ``False`` when
-    no default GDK screen is available (for example, in headless runs).
+    no default GDK display is available (for example, in headless runs).
 
-    :returns: ``True`` if the stylesheet is registered on a screen, ``False``
+    :returns: ``True`` if the stylesheet is registered on a display, ``False``
         otherwise.
     """
     global _css_loaded
@@ -42,15 +42,14 @@ def load_css() -> bool:
         return True
 
     Gtk, Gdk = _import_gtk_gdk()
-    screen = Gdk.Screen.get_default()
-    if screen is None:
+    display = Gdk.Display.get_default()
+    if display is None:
         return False
 
     css = Gtk.CssProvider()
-    with open(PLUGIN_DIR / 'style.css', 'rb') as handle:
-        css.load_from_data(handle.read())
-    Gtk.StyleContext.add_provider_for_screen(
-        screen,
+    css.load_from_path(str(Path(PLUGIN_DIR) / 'style.css'))
+    Gtk.StyleContext.add_provider_for_display(
+        display,
         css,
         Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
     )

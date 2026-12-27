@@ -11,8 +11,7 @@ import math
 import numpy
 from numpy.lib import recfunctions
 
-gi.require_version('Gtk', '3.0')
-from gi.repository import GObject, GLib, GObject
+from gi.repository import GObject, GLib
 from . import colors
 from gepics import PV, threads_init
 

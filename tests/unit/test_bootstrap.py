@@ -51,7 +51,7 @@ class TestHeadlessBootstrap(unittest.TestCase):
             'assert signal.getsignal(signal.SIGUSR1) == orig_usr1, "SIGUSR1 modified"\n'
             'after_threads = {t.name for t in threading.enumerate()}\n'
             'assert after_threads == before_threads, f"threads spawned: {after_threads - before_threads}"\n'
-            'assert gtkdm.PLUGIN_DIR.endswith("glade")\n'
+            'assert str(gtkdm.PLUGIN_DIR).endswith("glade")\n'
             'assert gtkdm.NAME == "gtkdm"\n'
             'assert gtkdm.load_css() is False\n'
         )
@@ -60,15 +60,15 @@ class TestHeadlessBootstrap(unittest.TestCase):
         env['WAYLAND_DISPLAY'] = ''
         _run_python(self, code, env=env, label='Headless import')
 
-    def test_load_css_is_idempotent_when_screen_available(self) -> None:
+    def test_load_css_is_idempotent_when_display_available(self) -> None:
         """load_css() registers the stylesheet once and returns True on repeat calls."""
         fake_provider = mock.Mock()
-        fake_screen = object()
+        fake_display = object()
         fake_gtk = mock.Mock()
         fake_gtk.CssProvider.return_value = fake_provider
         fake_gtk.STYLE_PROVIDER_PRIORITY_APPLICATION = 600
         fake_gdk = mock.Mock()
-        fake_gdk.Screen.get_default.return_value = fake_screen
+        fake_gdk.Display.get_default.return_value = fake_display
 
         with (
             mock.patch.object(gtkdm, '_css_loaded', False),
@@ -77,9 +77,11 @@ class TestHeadlessBootstrap(unittest.TestCase):
             self.assertTrue(gtkdm.load_css())
             self.assertTrue(gtkdm.load_css())
 
-        fake_provider.load_from_data.assert_called_once()
-        fake_gtk.StyleContext.add_provider_for_screen.assert_called_once_with(
-            fake_screen,
+        fake_provider.load_from_path.assert_called_once_with(
+            os.path.join(gtkdm.PLUGIN_DIR, 'style.css')
+        )
+        fake_gtk.StyleContext.add_provider_for_display.assert_called_once_with(
+            fake_display,
             fake_provider,
             fake_gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )

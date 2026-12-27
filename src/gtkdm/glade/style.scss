@@ -1,3 +1,6 @@
+@use "sass:list";
+@use "sass:math";
+
 $base-font: "Fira Sans Condensed", "Liberation Sans Narrow", "Arial Narrow", "Roboto Condensed", sans-serif;
 $base-monospace-font: "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
 $border-radius: 3px;
@@ -17,17 +20,17 @@ $colors: (
 	"dark": (rgba(119, 118, 123, 0.25), rgba(94, 92, 100, 0.25), rgba(61, 56, 70, 0.25), rgba(36, 31, 49, 0.25), rgba(0, 0, 0, 0.25)),
 );
 
-window.gtkdm, glade-design-layout > window {
+window.gtkdm, .design-root {
 	font-family: $base-font;
 	font-size: 0.95rem;
 }
 
-glade-design-layout .display-frame {
+.design-root .display-frame {
 	border: 1px solid rgba(0, 0, 0, 0.15);
 	background: rgba(0, 0, 0, 0.15);
 }
 
-.gtkdm, glade-design-layout  {
+.gtkdm, .design-root {
 
 	text-monitor.dark > label {
 		padding-left: 4px;
@@ -59,7 +62,7 @@ glade-design-layout .display-frame {
 			padding: 1px;
 			font-size: 0.9em;
 		}
-		button.combo {
+		button.combo, dropdown > button {
 			min-height: $tiny-btn-size;
 			min-width: $tiny-btn-size;
 			padding: 1px 4px;
@@ -90,11 +93,11 @@ glade-design-layout .display-frame {
 		min-height: $btn-size;
 		border-radius: $border-radius;
 	}
-	button.combo {
+	button.combo, dropdown > button {
 		min-height: $btn-size;
 		border-radius: $border-radius;
-		padding-left: $btn-size/2;
-		padding-right: $btn-size/2;
+		padding-left: math.div($btn-size, 2);
+		padding-right: math.div($btn-size, 2);
 	}
 	button.toggle {
 		min-height: $btn-size;
@@ -286,8 +289,8 @@ glade-design-layout .display-frame {
 
 	@each $name, $items in $colors {
 		@each $item in $items {
-			$i: index($items, $item);
-			.bg-#{$name}-#{$i}, .bg-#{$name}-#{$i} > .button {
+			$i: list.index($items, $item);
+			.bg-#{$name}-#{$i}, .bg-#{$name}-#{$i} > button {
 				background: $item;
 			}
 		}

@@ -1,4 +1,4 @@
-"""Shared Tier 2 GTK3 widget test harness gated on X11/Xvfb display availability."""
+"""Shared Tier 2 GTK 4 widget test harness gated on display server availability."""
 
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ _DISPLAY_AVAILABLE: bool | None = None
 
 
 def has_gtk_display() -> bool:
-    """Return ``True`` when a GTK 3 display server is available for widget tests.
+    """Return ``True`` when a GTK 4 display server is available for widget tests.
 
-    :returns: ``True`` if ``DISPLAY`` or ``WAYLAND_DISPLAY`` is set and GTK 3
-        initializes with a default GDK screen, ``False`` otherwise.
+    :returns: ``True`` if ``DISPLAY`` or ``WAYLAND_DISPLAY`` is set and GTK 4
+        initializes with a default GDK display, ``False`` otherwise.
     """
     global _DISPLAY_AVAILABLE
     if _DISPLAY_AVAILABLE is not None:
@@ -26,25 +26,25 @@ def has_gtk_display() -> bool:
     try:
         import gi
 
-        gi.require_version('Gtk', '3.0')
-        gi.require_version('Gdk', '3.0')
+        gi.require_version('Gtk', '4.0')
+        gi.require_version('Gdk', '4.0')
         from gi.repository import Gdk, Gtk
 
-        ok, _ = Gtk.init_check([])
-        _DISPLAY_AVAILABLE = bool(ok and Gdk.Screen.get_default() is not None)
+        ok = Gtk.init_check()
+        _DISPLAY_AVAILABLE = bool(ok and Gdk.Display.get_default() is not None)
     except Exception:
         _DISPLAY_AVAILABLE = False
     return _DISPLAY_AVAILABLE
 
 
 class GtkTestCase(unittest.TestCase):
-    """Base ``TestCase`` for Tier 2 GTK3 widget tests running under Xvfb."""
+    """Base ``TestCase`` for Tier 2 GTK 4 widget tests running under Xvfb."""
 
     @classmethod
     def setUpClass(cls) -> None:
         """Skip the entire test class cleanly when no display server is present."""
         if not has_gtk_display():
-            raise unittest.SkipTest('requires X11/Xvfb display (run with xvfb-run)')
+            raise unittest.SkipTest('requires X11/Xvfb or Wayland display (run with xvfb-run)')
         super().setUpClass()
 
     def setUp(self) -> None:
@@ -53,7 +53,7 @@ class GtkTestCase(unittest.TestCase):
         self._windows: list[Any] = []
 
     def tearDown(self) -> None:
-        """Destroy all mounted windows and flush pending GTK events."""
+        """Destroy all mounted windows and flush pending GLib events."""
         for window in self._windows:
             window.destroy()
         self._windows.clear()
@@ -61,37 +61,30 @@ class GtkTestCase(unittest.TestCase):
         super().tearDown()
 
     def mount_widget(self, widget: Any) -> Any:
-        """Mount ``widget`` in an offscreen window, realize it, and pump events.
+        """Mount ``widget`` in a top-level ``Gtk.Window``, realize it, and pump events.
 
-        :param widget: GTK widget instance to mount and realize.
-        :returns: Hosting ``Gtk.OffscreenWindow`` instance.
+        :param widget: GTK 4 widget instance to mount and realize.
+        :returns: Hosting ``Gtk.Window`` instance.
         """
         from gi.repository import Gtk
 
-        window = Gtk.OffscreenWindow()
-        window.add(widget)
+        window = Gtk.Window()
+        window.set_child(widget)
         window.realize()
-        window.show_all()
+        window.set_visible(True)
         self._windows.append(window)
         self.pump_events()
         return window
 
-    def pump_events(self) -> None:
-        """Drain all currently pending GTK main-loop iterations."""
-        from gi.repository import Gtk
+    def pump_events(self, max_iterations: int = 100) -> None:
+        """Drain pending GLib main-context iterations up to ``max_iterations``.
 
-        while Gtk.events_pending():
-            Gtk.main_iteration_do(False)
-
-    @staticmethod
-    def make_button_press(button: int) -> Any:
-        """Construct a ``Gdk.Event`` button-press event for ``button``.
-
-        :param button: Mouse button number (e.g. ``1`` left, ``2`` middle).
-        :returns: ``Gdk.Event`` suitable for ``widget.emit('button-press-event', event)``.
+        :param max_iterations: Safety cap to prevent infinite pumping on active timers.
         """
-        from gi.repository import Gdk
+        from gi.repository import GLib
 
-        event = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
-        event.button = button
-        return event
+        ctx = GLib.MainContext.default()
+        for _ in range(max_iterations):
+            if not ctx.pending():
+                break
+            ctx.iteration(False)
