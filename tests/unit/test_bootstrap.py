@@ -118,16 +118,24 @@ class TestEntrypointBootstrap(unittest.TestCase):
     """Verify explicit bootstrap sequencing in CLI entrypoints and Glade plugin."""
 
     def test_scripts_main_boots_css_provider_and_manager_before_show_display(self) -> None:
-        """scripts.main() calls load_css, activates GepicsChannelAdapter, and starts Manager."""
+        """scripts.main() boots Gtk.Application, load_css, GepicsChannelAdapter, and Manager."""
         import gtkdm.channels as channels
         import gtkdm.scripts as scripts
 
         order: list[str] = []
         fake_widgets = mock.Mock()
+        fake_widgets.Manager.set_application.side_effect = lambda _a: order.append('set_application')
         fake_widgets.Manager.start.side_effect = lambda: order.append('manager.start')
         fake_widgets.Manager.show_display.side_effect = lambda *a, **kw: order.append('show_display')
         fake_utils = mock.Mock()
+        fake_app = mock.Mock()
+        activate_callbacks: list[object] = []
+        fake_app.connect.side_effect = lambda sig, fn: activate_callbacks.append(fn) if sig == 'activate' else None
+        fake_app.run.side_effect = lambda _argv: [fn(fake_app) for fn in activate_callbacks]
         fake_gtk = mock.Mock()
+        fake_gtk.Application.return_value = fake_app
+        fake_gio = mock.Mock()
+        fake_gio.ApplicationFlags.NON_UNIQUE = 1
         fake_gi = mock.Mock()
 
         def _fake_load_css() -> bool:
@@ -137,7 +145,7 @@ class TestEntrypointBootstrap(unittest.TestCase):
         def _fake_set_factory(factory: object) -> None:
             order.append(f'set_factory:{getattr(factory, "__name__", factory)}')
 
-        fake_repo = mock.Mock(Gtk=fake_gtk)
+        fake_repo = mock.Mock(Gtk=fake_gtk, Gio=fake_gio)
         with (
             mock.patch.object(sys, 'argv', ['gtkdm', 'demo.ui']),
             mock.patch.object(gtkdm, 'load_css', side_effect=_fake_load_css),
@@ -161,11 +169,16 @@ class TestEntrypointBootstrap(unittest.TestCase):
             [
                 'load_css',
                 'set_factory:GepicsChannelAdapter',
+                'set_application',
                 'manager.start',
                 'show_display',
             ],
         )
-        fake_gtk.main.assert_called_once()
+        fake_gtk.Application.assert_called_once_with(
+            application_id='ca.lightsource.gtkdm',
+            flags=fake_gio.ApplicationFlags.NON_UNIQUE,
+        )
+        fake_app.run.assert_called_once_with(None)
 
     def test_scripts_charting_main_loads_css_before_load_chart(self) -> None:
         """scripts.charting_main() calls load_css before charting.Manager.load_chart."""

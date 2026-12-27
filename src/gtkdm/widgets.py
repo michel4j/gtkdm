@@ -25,13 +25,13 @@ import yaml
 
 from math import atan2, pi, cos, sin, ceil
 
-gi.require_version('Gtk', '3.0')
+gi.require_version('Gtk', '4.0')
 gi.require_version('PangoCairo', "1.0")
 from gi.repository import Gtk, GObject, Gdk, Gio, GdkPixbuf, GLib, PangoCairo, Pango
 
-matplotlib.use('Gtk3Agg')
+matplotlib.use('Gtk4Agg')
 
-from matplotlib.backends.backend_gtk3agg import FigureCanvasGTK3Agg as FigureCanvas
+from matplotlib.backends.backend_gtk4agg import FigureCanvasGTK4Agg as FigureCanvas
 from matplotlib.figure import Figure
 from matplotlib.style import context as style_context
 
@@ -93,6 +93,7 @@ class DisplayManager(object):
         self.detached = {}
         self.detach_queue = Queue()
         self.main_window = None
+        self.application = None
         self.stopped = False
         self._started = False
         self.command = ['gtkdm']
@@ -110,6 +111,13 @@ class DisplayManager(object):
         self._started = True
         signal.signal(signal.SIGUSR1, self.present_handler)
         threading.Thread(target=self.manage_externals, daemon=True).start()
+
+    def set_application(self, app) -> None:
+        """Associate a :class:`Gtk.Application` with managed display windows.
+
+        :param app: Active ``Gtk.Application`` instance, or ``None``.
+        """
+        self.application = app
 
     def set_command(self, args: list[str]):
         """
@@ -169,8 +177,6 @@ class DisplayManager(object):
                     seen.add(directory)
                     dirs.append(directory)
             parent = current.get_parent() if hasattr(current, 'get_parent') else None
-            if parent is None and isinstance(current, Gtk.Popover):
-                parent = current.get_relative_to()
             current = parent
         return dirs
 
@@ -216,16 +222,11 @@ class DisplayManager(object):
         return full_path
 
     def destroy_window(self, key):
-        """
-        Destroy all objects in the Window
+        """Remove a closed window from the deduplication registry.
 
-        :param key: registry key
+        :param key: Registry key.
         """
-        window = self.registry.pop(key)
-        self.stopped = True
-        # for obj in window.builder.get_objects():
-        #     if hasattr(obj, 'destroy'):
-        #         obj.destroy()
+        self.registry.pop(key, None)
 
     def present(self):
         """
@@ -303,15 +304,16 @@ class DisplayManager(object):
                 window = builder.get_object('related_display')
                 window.builder = builder
                 window.macros = new_macro_spec
-                window.header.set_subtitle(filename)
+                window.set_subtitle(filename)
                 window.props.path = full_path
+                if self.application is not None:
+                    window.set_application(self.application)
                 if main:
                     self.main_window = window
-                    window.connect('destroy', lambda x: Gtk.main_quit())
                 elif not multiple:
                     self.registry[key] = window
-                    window.connect('destroy', lambda x: self.destroy_window(key))
-                window.show_all()
+                    window.connect('unrealize', lambda _w: self.destroy_window(key))
+                window.present()
         else:
             # Show existing window
             window = self.registry[key]
@@ -372,15 +374,11 @@ class DisplayManager(object):
             builder.add_objects_from_string(data, top_levels)
             display = builder.get_object('embedded_display')
             display._display_path = full_path
-            child = frame.get_child()
-            if child:
-                child.destroy()
-            frame.add(display)
+            frame.set_child(display)
             # If reloading main window, frame will be a DisplayWindow, keep reference to builder
             if isinstance(frame, DisplayWindow):
                 frame.builder = builder
                 frame.macros = new_macro_spec
-            display.show_all()
 
 
 Manager = DisplayManager()
@@ -440,7 +438,7 @@ def tick_points(vmin, vmax, vstep, vticks):
     return minimum, maximum, major, minor
 
 
-Direction = Gdk.WindowEdge
+Direction = Gdk.SurfaceEdge
 
 
 class BlankWidget(Gtk.Widget):
@@ -482,17 +480,16 @@ class FontMixin(object):
 
     def on_realize(self, *args):
         # adjust style classes
-        style = self.get_style_context()
         for k, v in FONT_SIZES.items():
             if k == self.font_size:
-                style.add_class(v)
+                self.add_css_class(v)
             else:
-                style.remove_class(v)
+                self.remove_css_class(v)
 
         if self.monospace:
-            style.add_class('mono-font')
+            self.add_css_class('mono-font')
         if self.bold:
-            style.add_class('bold-font')
+            self.add_css_class('bold-font')
 
 
 class Layout(Gtk.Fixed):
@@ -503,6 +500,8 @@ class Layout(Gtk.Fixed):
 
 
 class DisplayWindow(Gtk.Window):
+    """Top-level GTK 4 operator Display window with header bar and menu."""
+
     __gtype_name__ = 'DisplayWindow'
     path = GObject.Property(type=str, default='')
     builder = GObject.Property(type=Gtk.Builder)
@@ -511,55 +510,65 @@ class DisplayWindow(Gtk.Window):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.header = Gtk.HeaderBar()
-        self.header.set_show_close_button(True)
+        self.header.set_show_title_buttons(True)
         self.set_titlebar(self.header)
-        self.set_icon_name('applications-engineering')
-        button = Gtk.MenuButton()
-        icon = Gio.ThemedIcon(name="open-menu-symbolic")
-        image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.BUTTON)
-        button.add(image)
+
+        self._title_label = Gtk.Label(label='GtkDM')
+        self._title_label.add_css_class('title')
+        self._subtitle_label = Gtk.Label(label='')
+        self._subtitle_label.add_css_class('subtitle')
+        self._subtitle_label.set_visible(False)
+        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        title_box.append(self._title_label)
+        title_box.append(self._subtitle_label)
+        self.header.set_title_widget(title_box)
+
+        button = Gtk.MenuButton(icon_name='open-menu-symbolic')
         self.header.pack_end(button)
 
-        icon = Gio.ThemedIcon(name="applications-engineering")
-        image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR)
-        self.header.pack_start(image)
-        self.get_style_context().add_class('gtkdm')
+        logo = Gtk.Image.new_from_icon_name('applications-engineering')
+        self.header.pack_start(logo)
+        self.add_css_class('gtkdm')
 
         # prepare application menu
-        popover = Gtk.Popover()
-        popover.set_border_width(3)
-        button.set_popover(popover)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        popover.add(box)
+        self._popover = Gtk.Popover()
+        button.set_popover(self._popover)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.set_margin_top(3)
+        box.set_margin_bottom(3)
+        box.set_margin_start(3)
+        box.set_margin_end(3)
+        self._popover.set_child(box)
 
-        # register menu items
-        btn = Gtk.ModelButton(text='  Edit ...')
-        btn.connect("clicked", self.on_edit)
-        btn.set_size_request(100, -1)
-        box.pack_start(btn, False, False, 0)
+        def _add_menu_item(label: str, callback) -> None:
+            btn = Gtk.Button(label=label)
+            btn.add_css_class('flat')
+            btn.set_size_request(100, -1)
+            btn.connect('clicked', lambda b: (self._popover.popdown(), callback(b)))
+            box.append(btn)
 
-        btn = Gtk.ModelButton(text='  Reload')
-        btn.connect("clicked", self.on_reload)
-        btn.set_size_request(100, -1)
-        box.pack_start(btn, False, False, 0)
-        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+        _add_menu_item('Edit ...', self.on_edit)
+        _add_menu_item('Reload', self.on_reload)
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        _add_menu_item('About GtkDM', self.on_about)
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        _add_menu_item('Close', self.on_close)
 
-        btn = Gtk.ModelButton(text='  About GtkDM')
-        btn.connect("clicked", self.on_about)
-        btn.set_size_request(100, -1)
-        box.pack_start(btn, False, False, 0)
-        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+        self.connect('notify::title', self._sync_title)
+        self._sync_title()
 
-        btn = Gtk.ModelButton(text='  Close')
-        btn.connect("clicked", self.on_close)
-        btn.set_size_request(100, -1)
-        box.pack_start(btn, False, False, 0)
-        popover.show_all()
-        title = self.header.get_title()
-        if title:
-            self.header.props.title = "GtkDM - {}".format(title)
-        else:
-            self.header.props.title = "GtkDM"
+    def _sync_title(self, *_args) -> None:
+        """Synchronize the window title property into the header title label."""
+        title = self.get_title()
+        self._title_label.set_label(f'GtkDM - {title}' if title else 'GtkDM')
+
+    def set_subtitle(self, text: str) -> None:
+        """Set the header bar subtitle (typically the Display filename).
+
+        :param text: Subtitle text to display.
+        """
+        self._subtitle_label.set_label(text or '')
+        self._subtitle_label.set_visible(bool(text))
 
     def on_edit(self, btn):
         try:
@@ -568,7 +577,7 @@ class DisplayWindow(Gtk.Window):
             environ['GLADE_MODULE_SEARCH_PATH'] = PLUGIN_DIR
 
             subprocess.Popen(['glade', self.path], env=environ)
-        except FileNotFoundError as e:
+        except FileNotFoundError:
             logger.warn("GtkDM Editor not available")
 
     def on_reload(self, btn):
@@ -589,7 +598,20 @@ class DisplayWindow(Gtk.Window):
         self.destroy()
 
 
-class DisplayFrame(Gtk.EventBox):
+def _align_from_float(val: float, scale: float) -> Gtk.Align:
+    """Map legacy GTK 3 ``Gtk.Alignment`` align/scale floats to ``Gtk.Align``."""
+    if scale >= 1.0:
+        return Gtk.Align.FILL
+    if val <= 0.25:
+        return Gtk.Align.START
+    if val >= 0.75:
+        return Gtk.Align.END
+    return Gtk.Align.CENTER
+
+
+class DisplayFrame(Gtk.Box):
+    """Container hosting an Embedded Display inside a parent Display."""
+
     __gtype_name__ = 'DisplayFrame'
     xalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=0.5, nick='X-Alignment')
     yalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=0.5, nick='Y-Alignment')
@@ -600,26 +622,50 @@ class DisplayFrame(Gtk.EventBox):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.set_css_name('display-frame')
-        self.get_style_context().add_class('display-frame')
-        self.frame = Gtk.Alignment()
-        self.add(self.frame)
-        for prop in ['xalign', 'yalign', 'xscale', 'yscale']:
-            self.bind_property(prop, self.frame, prop, GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE)
+        self.add_css_class('display-frame')
+        self._embedded_child: Gtk.Widget | None = None
+        for prop in ('xalign', 'yalign', 'xscale', 'yscale'):
+            self.connect(f'notify::{prop}', lambda *_a: self._apply_child_alignment())
         self.connect('realize', self.on_realize)
 
+    def get_child(self) -> Gtk.Widget | None:
+        """Return the currently embedded child widget, or ``None``."""
+        return self._embedded_child
+
+    def set_child(self, child: Gtk.Widget | None) -> None:
+        """Replace the embedded child widget hosted inside this frame.
+
+        :param child: New child widget to embed, or ``None`` to clear.
+        """
+        if self._embedded_child is not None:
+            self.remove(self._embedded_child)
+            self._embedded_child = None
+        if child is not None:
+            self._embedded_child = child
+            self._apply_child_alignment()
+            self.append(child)
+
+    def _apply_child_alignment(self) -> None:
+        """Apply ``xalign``/``yalign``/``xscale``/``yscale`` to the embedded child."""
+        child = self._embedded_child
+        if child is None:
+            return
+        child.set_halign(_align_from_float(self.xalign, self.xscale))
+        child.set_valign(_align_from_float(self.yalign, self.yscale))
+        child.set_hexpand(self.xscale > 0)
+        child.set_vexpand(self.yscale > 0)
+
     def on_realize(self, obj):
-        top_level = self.get_toplevel()
+        top_level = self.get_root()
         if self.display and isinstance(top_level, DisplayWindow):
             try:
                 self.display = self.display.format(**utils.parse_macro_spec(self.macros))
             except KeyError as e:
-
                 logger.warn('Macro {} not specified for display "{}": {}'.format(e, self.display, self.macros))
             Manager.embed_display(self, self.display, macros_spec=self.macros)
 
 
-class TextMonitor(FontMixin, Gtk.EventBox):
+class TextMonitor(FontMixin, Gtk.Box):
     __gtype_name__ = 'TextMonitor'
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
@@ -698,7 +744,7 @@ class ArrayMonitor(TextMonitor):
         super().on_change(value)
 
 
-class TextPanel(FontMixin, Gtk.EventBox):
+class TextPanel(FontMixin, Gtk.Box):
     __gtype_name__ = 'TextPanel'
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
@@ -775,7 +821,7 @@ class TextPanel(FontMixin, Gtk.EventBox):
         )
         self.value_label.set_markup(text)
 
-class TextLabel(FontMixin, Gtk.Bin):
+class TextLabel(FontMixin, Gtk.Box):
     __gtype_name__ = 'TextLabel'
 
     text = GObject.Property(type=str, default='Label', nick='Label')
@@ -802,7 +848,7 @@ class TextLabel(FontMixin, Gtk.Bin):
         super().on_realize(obj)
 
 
-class DateLabel(FontMixin, Gtk.Bin):
+class DateLabel(FontMixin, Gtk.Box):
     __gtype_name__ = 'DateLabel'
 
     format = GObject.Property(type=str, default='%a %b %d, %X', nick='Date/Time Format')
@@ -1084,7 +1130,7 @@ class Indicator(BlankWidget):
         self.queue_draw()
 
 
-class ScaleControl(FontMixin, Gtk.EventBox):
+class ScaleControl(FontMixin, Gtk.Box):
     __gtype_name__ = 'ScaleControl'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     minimum = GObject.Property(type=float, default=0., nick='Minimum')
@@ -1185,7 +1231,7 @@ class ScaleControl(FontMixin, Gtk.EventBox):
             self.binding.write(self.adjustment.props.value)
 
 
-class TweakControl(Gtk.EventBox):
+class TweakControl(Gtk.Box):
     __gtype_name__ = 'TweakControl'
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
@@ -1261,7 +1307,7 @@ class TweakControl(Gtk.EventBox):
             self.binding.write(self.tweak.get_value())
 
 
-class TextControl(Gtk.EventBox):
+class TextControl(Gtk.Box):
     __gtype_name__ = 'TextControl'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     xalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=0.5, nick='X-Alignment')
@@ -1473,7 +1519,7 @@ class TextEntryMonitor(Gtk.Box):
             self.binding.write('target', self.entries['target'].get_text())
 
 
-class CommandButton(Gtk.EventBox):
+class CommandButton(Gtk.Box):
     __gtype_name__ = 'CommandButton'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     label = GObject.Property(type=str, default='', nick='Label')
@@ -1525,7 +1571,7 @@ class CommandButton(Gtk.EventBox):
         self.queue_draw()
 
 
-class OnOffButton(Gtk.EventBox):
+class OnOffButton(Gtk.Box):
     __gtype_name__ = 'OnOffButton'
     # channels
     on_channel = GObject.Property(type=str, default='', nick='On PV')
@@ -1614,7 +1660,7 @@ class OnOffButton(Gtk.EventBox):
             attach_widget(self, self.binding, is_control=True, alarm_enabled=False)
 
 
-class OnOffSwitch(Gtk.Bin):
+class OnOffSwitch(Gtk.Box):
     __gtype_name__ = 'OnOffSwitch'
     # channels
     on_channel = GObject.Property(type=str, default='', nick='On PV')
@@ -1704,7 +1750,7 @@ class MessageButton(CommandButton):
             self.binding.write(self.value)
 
 
-class ChoiceButton(Gtk.EventBox):
+class ChoiceButton(Gtk.Box):
     __gtype_name__ = 'ChoiceButton'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     orientation = GObject.Property(type=Gtk.Orientation, default=Gtk.Orientation.VERTICAL, nick='Orientation')
@@ -1780,7 +1826,7 @@ class ChoiceButton(Gtk.EventBox):
                 btn.set_active(idx == value)
 
 
-class ChoiceMenu(Gtk.EventBox):
+class ChoiceMenu(Gtk.Box):
     __gtype_name__ = 'ChoiceMenu'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     labels = GObject.Property(type=str, default='', nick='Labels')
@@ -1835,7 +1881,7 @@ class ChoiceMenu(Gtk.EventBox):
             self.box.set_active(int(value))
 
 
-class ShellButton(Gtk.Bin):
+class ShellButton(Gtk.Box):
     __gtype_name__ = 'ShellButton'
     command = GObject.Property(type=str, default='', nick='Shell Command')
     label = GObject.Property(type=str, default='', nick='Label')
@@ -2438,7 +2484,7 @@ class Vessel(BlankWidget):
         self.draw_level(cr)
 
 
-class CheckControl(Gtk.EventBox):
+class CheckControl(Gtk.Box):
     __gtype_name__ = 'CheckControl'
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
@@ -2485,7 +2531,7 @@ class CheckControl(Gtk.EventBox):
             self.btn.set_active(bool(value))
 
 
-class DisplayButton(Gtk.Bin):
+class DisplayButton(Gtk.Box):
     """
     A button for launching single related displays
     """
@@ -2607,7 +2653,7 @@ class Shape(BlankWidget):
         self.queue_draw()
 
 
-class MenuButton(Gtk.Bin):
+class MenuButton(Gtk.Box):
     """
     A Menu Button for launching DisplayMenu popovers
     """
@@ -2641,7 +2687,7 @@ class DisplayMenu(Gtk.Popover):
         self.set_border_width(3)
 
 
-class DisplayMenuItem(Gtk.Bin):
+class DisplayMenuItem(Gtk.Box):
     """
     A menu item for a display menu linking to a related display.
     """
@@ -2673,7 +2719,7 @@ class DisplayMenuItem(Gtk.Bin):
             )
 
 
-class ShellMenuItem(Gtk.Bin):
+class ShellMenuItem(Gtk.Box):
     """
     A menu item for a display menu linking to a shell command.
     """
@@ -2700,7 +2746,7 @@ class ShellMenuItem(Gtk.Bin):
                 self.proc = subprocess.Popen(self.command, shell=True, stdout=subprocess.DEVNULL)
 
 
-class MessageLog(FontMixin, Gtk.EventBox):
+class MessageLog(FontMixin, Gtk.Box):
     """
     A rolling log viewer displaying values from the process variable with optional time prefix and alarm colors.
     """
@@ -2772,7 +2818,7 @@ class MessageLog(FontMixin, Gtk.EventBox):
             self.active_tag = self.tags[alarm]
 
 
-class HideSwitch(Gtk.Bin):
+class HideSwitch(Gtk.Box):
     """
     A Switch to which widgets are attached. The visibility of attached widgets follows the active state of the switch.
     """
@@ -2804,7 +2850,7 @@ Y_AXIS_OFFSET = 60
 AXIS_SPACE = 0.92
 
 
-class Plot(Gtk.Bin):
+class Plot(Gtk.Box):
     __gtype_name__ = 'Plot'
 
     scheme = GObject.Property(type=str, default="default", nick='Plot Style')

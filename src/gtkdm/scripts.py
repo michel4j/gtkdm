@@ -29,8 +29,8 @@ def main():
 
     import gi
 
-    gi.require_version('Gtk', '3.0')
-    from gi.repository import Gtk
+    gi.require_version('Gtk', '4.0')
+    from gi.repository import Gio, Gtk
     from gtkdm import channels, utils, widgets
 
     if args.verbose or args.debug:
@@ -38,14 +38,22 @@ def main():
     else:
         utils.log_to_console(level=logging.INFO)
 
-    gtkdm.load_css()
-    channels.set_channel_factory(channels.GepicsChannelAdapter)
-    widgets.Manager.start()
-    widgets.Manager.reset(args.macros)
-    widgets.Manager.set_command(command_args)
-    widgets.Manager.show_display(args.display, main=True)
+    app = Gtk.Application(
+        application_id='ca.lightsource.gtkdm',
+        flags=Gio.ApplicationFlags.NON_UNIQUE,
+    )
 
-    Gtk.main()
+    def _on_activate(_app) -> None:
+        gtkdm.load_css()
+        channels.set_channel_factory(channels.GepicsChannelAdapter)
+        widgets.Manager.set_application(app)
+        widgets.Manager.start()
+        widgets.Manager.reset(args.macros)
+        widgets.Manager.set_command(command_args)
+        widgets.Manager.show_display(args.display, main=True)
+
+    app.connect('activate', _on_activate)
+    app.run(None)
 
 
 def _build_editor_env() -> dict[str, str]:

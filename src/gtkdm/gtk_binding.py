@@ -1,4 +1,4 @@
-"""Thin GTK 3 bridge connecting :mod:`gtkdm.binding` to GTK widgets.
+"""Thin GTK 4 bridge connecting :mod:`gtkdm.binding` to GTK widgets.
 
 Keeps all GTK, GDK, and GLib dependencies out of the pure-Python
 :mod:`gtkdm.binding` module while providing a single reusable wiring point
@@ -11,9 +11,9 @@ from typing import Any, Callable, Sequence
 
 import gi
 
-gi.require_version('Gtk', '3.0')
-gi.require_version('Gdk', '3.0')
-from gi.repository import Gdk, GLib  # noqa: E402
+gi.require_version('Gtk', '4.0')
+gi.require_version('Gdk', '4.0')
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from .binding import MultiPVBinding, PVBinding  # noqa: E402
 from .channels import Alarm  # noqa: E402
@@ -47,28 +47,27 @@ class GLibScheduler:
 def apply_alarm_classes(target: Any, alarm: Alarm) -> None:
     """Update ``gtkdm-warning`` / ``gtkdm-critical`` CSS classes on ``target``.
 
-    :param target: GTK widget whose style context should be updated.
+    :param target: GTK 4 widget whose CSS classes should be updated.
     :param alarm: Current :class:`Alarm` severity.
     """
-    ctx = target.get_style_context()
     if alarm == Alarm.MAJOR:
-        ctx.remove_class('gtkdm-warning')
-        ctx.add_class('gtkdm-critical')
+        target.remove_css_class('gtkdm-warning')
+        target.add_css_class('gtkdm-critical')
     elif alarm == Alarm.MINOR:
-        ctx.add_class('gtkdm-warning')
-        ctx.remove_class('gtkdm-critical')
+        target.add_css_class('gtkdm-warning')
+        target.remove_css_class('gtkdm-critical')
     else:
-        ctx.remove_class('gtkdm-warning')
-        ctx.remove_class('gtkdm-critical')
+        target.remove_css_class('gtkdm-warning')
+        target.remove_css_class('gtkdm-critical')
     target.queue_draw()
 
 
 def _default_copy_text(widget: Any) -> Callable[[str], None]:
     """Build the default primary-selection clipboard writer for ``widget``."""
     def _copy(text: str) -> None:
-        clipboard = widget.get_clipboard(Gdk.SELECTION_PRIMARY)
+        clipboard = widget.get_primary_clipboard()
         if clipboard is not None:
-            clipboard.set_text(text, -1)
+            clipboard.set(text)
 
     return _copy
 
@@ -78,19 +77,21 @@ def _wire_tooltip_and_copy(
     tooltip: str,
     copy_text: Callable[[str], None],
 ) -> None:
-    """Attach tooltip text and middle-click copy handler once to ``target``."""
+    """Attach tooltip text and middle-click copy gesture once to ``target``."""
     if not tooltip:
         return
     copy_value = tooltip.replace('\n', '')
     target.set_tooltip_text(tooltip)
-    target.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
 
-    def _on_button_press(_w: Any, event: Any) -> bool:
-        if getattr(event, 'button', None) == Gdk.BUTTON_MIDDLE:
-            copy_text(copy_value)
-        return False
+    gesture = Gtk.GestureClick()
+    gesture.set_button(Gdk.BUTTON_MIDDLE)
 
-    target.connect('button-press-event', _on_button_press)
+    def _on_pressed(_gesture: Any, _n_press: int, _x: float, _y: float) -> None:
+        copy_text(copy_value)
+
+    gesture.connect('pressed', _on_pressed)
+    target.add_controller(gesture)
+    target._gtkdm_copy_gesture = gesture
 
 
 def attach_widget(
@@ -103,7 +104,7 @@ def attach_widget(
     tooltip_targets: Sequence[tuple[Any, str]] | None = None,
     copy_text: Callable[[str], None] | None = None,
 ) -> None:
-    """Wire a GTK ``widget`` to ``binding`` for active/alarm CSS, sensitivity, copy, and teardown.
+    """Wire a GTK 4 ``widget`` to ``binding`` for active/alarm CSS, sensitivity, copy, and teardown.
 
     :param widget: Primary GTK widget owning ``binding``.
     :param binding: :class:`PVBinding` or :class:`MultiPVBinding` instance.
@@ -116,7 +117,7 @@ def attach_widget(
         for independent tooltip and middle-click copy wiring; defaults to
         ``[(widget, binding.tooltip_text)]``.
     :param copy_text: Optional injectable clipboard sink; defaults to writing to
-        ``Gdk.SELECTION_PRIMARY``.
+        ``widget.get_primary_clipboard()``.
     """
     binding.ensure_scheduler(GLibScheduler())
 
@@ -124,11 +125,10 @@ def attach_widget(
         widget.set_sensitive(False)
 
     def _on_active(connected: bool) -> None:
-        ctx = widget.get_style_context()
         if connected:
-            ctx.remove_class('gtkdm-inactive')
+            widget.remove_css_class('gtkdm-inactive')
         else:
-            ctx.add_class('gtkdm-inactive')
+            widget.add_css_class('gtkdm-inactive')
         if is_control:
             widget.set_sensitive(connected)
         widget.queue_draw()
@@ -148,4 +148,4 @@ def attach_widget(
         sink = _default_copy_text(sub_widget) if copy_text is None else copy_text
         _wire_tooltip_and_copy(sub_widget, text, sink)
 
-    widget.connect('destroy', lambda _w: binding.close())
+    widget.connect('unrealize', lambda _w: binding.close())
