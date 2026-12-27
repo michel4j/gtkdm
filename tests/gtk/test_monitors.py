@@ -284,6 +284,32 @@ class TestMonitorSmokeMatrix(GtkTestCase):
                 self.pump_events()
                 self.assertTrue(widget.binding.channel.closed)
 
+    def test_cairo_monitors_draw_cleanly_under_gtk4(self) -> None:
+        """All 7 Cairo-drawn Monitor widgets execute do_draw cleanly under GTK 4."""
+        import cairo
+        from gtkdm.widgets import Byte, Gauge, Indicator, LineMonitor, Shape, Symbol, Vessel
+
+        factory = FakeChannelFactory()
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 120, 100)
+        cr = cairo.Context(surf)
+        cases = [
+            LineMonitor(channel='P:L', arrow=True, channel_factory=factory),
+            Byte(channel='P:B', labels='A,B,C,D', channel_factory=factory),
+            Indicator(channel='P:I', label='OK', channel_factory=factory),
+            Gauge(channel='P:G', levels=True, channel_factory=factory),
+            Symbol(channel='P:S', channel_factory=factory),
+            Vessel(channel='P:V', kind='rectangle', channel_factory=factory),
+            Vessel(channel='P:VC', kind='column', channel_factory=factory),
+            Shape(channel='P:SH', filled=True, labelled=True, label='S', channel_factory=factory),
+        ]
+        for widget in cases:
+            with self.subTest(widget=widget.__class__.__name__):
+                widget.set_size_request(120, 100)
+                win = self.mount_widget(widget)
+                widget.do_draw(cr)
+                win.destroy()
+                self.pump_events()
+
 
 if __name__ == '__main__':
     unittest.main()

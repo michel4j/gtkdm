@@ -411,9 +411,8 @@ class ColorSequence(object):
 
 
 def alpha(rgba, a):
-    col = rgba.copy()
-    col.alpha = a
-    return col
+    r, g, b, _ = _rgba_tuple(rgba)
+    return (r, g, b, a)
 
 
 def pix(v):
@@ -441,9 +440,11 @@ def tick_points(vmin, vmax, vstep, vticks):
 Direction = Gdk.SurfaceEdge
 
 
-def _rgba_tuple(rgba: Gdk.RGBA) -> tuple[float, float, float, float]:
-    """Convert a ``Gdk.RGBA`` into a ``(r, g, b, a)`` tuple for Cairo."""
-    return (rgba.red, rgba.green, rgba.blue, rgba.alpha)
+def _rgba_tuple(rgba) -> tuple[float, float, float, float]:
+    """Convert a ``Gdk.RGBA`` or 4-tuple into a ``(r, g, b, a)`` tuple for Cairo."""
+    if isinstance(rgba, Gdk.RGBA):
+        return (rgba.red, rgba.green, rgba.blue, rgba.alpha)
+    return tuple(rgba)
 
 
 def _pixbuf_to_cairo_surface(pixbuf: GdkPixbuf.Pixbuf) -> cairo.ImageSurface:
@@ -713,11 +714,10 @@ class TextMonitor(FontMixin, Gtk.Box):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
         self._scheduler = scheduler
-        self.set_css_name('text-monitor')
-        self.get_style_context().add_class('text-monitor')
-        self.label = Gtk.Label(label='...')
+        self.add_css_class('text-monitor')
+        self.label = Gtk.Label(label='...', hexpand=True)
         self.label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        self.add(self.label)
+        self.append(self.label)
         self.binding: PVBinding | None = None
         self.connect('realize', self.on_realize)
         self.bind_property(
@@ -793,14 +793,13 @@ class TextPanel(FontMixin, Gtk.Box):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
         self._scheduler = scheduler
-        self.set_css_name('text-panel')
-        self.get_style_context().add_class('text-panel')
-        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.desc_label = Gtk.Label('<descr>', xalign=0.0)
-        self.value_label = Gtk.Label('<value>')
-        self.box.pack_start(self.desc_label, False, False, 0)
-        self.box.pack_end(self.value_label, True, True, 0)
-        self.add(self.box)
+        self.add_css_class('text-panel')
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
+        self.desc_label = Gtk.Label(label='<descr>', xalign=0.0, hexpand=True)
+        self.value_label = Gtk.Label(label='<value>', hexpand=True, vexpand=True)
+        self.box.append(self.desc_label)
+        self.box.append(self.value_label)
+        self.append(self.box)
         self.binding: PVBinding | None = None
         self.connect('realize', self.on_realize)
         self.bind_property(
@@ -813,8 +812,8 @@ class TextPanel(FontMixin, Gtk.Box):
             )
         self.palette = ColorSequence(self.colors)
 
-        self.value_label.get_style_context().add_class('value')
-        self.desc_label.get_style_context().add_class('desc')
+        self.value_label.add_css_class('value')
+        self.desc_label.add_css_class('desc')
 
     def on_realize(self, obj):
         self.palette = ColorSequence(self.colors)
@@ -932,28 +931,29 @@ class LineMonitor(BlankWidget):
     def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
-        self.get_style_context().add_class('line')
+        self.add_css_class('line')
         self.set_size_request(40, 40)
         self.binding: PVBinding | None = None
         self.palette = ColorSequence(self.colors)
         self.connect('realize', self.on_realize)
 
     def get_coords(self):
-        allocation = self.get_allocation()
+        width = self.get_width()
+        height = self.get_height()
         x1 = x2 = y1 = y2 = 0
         if self.direction in [Direction.NORTH, Direction.SOUTH]:
-            x1 = x2 = allocation.width / 2
+            x1 = x2 = width / 2
         elif self.direction in [Direction.WEST, Direction.NORTH_WEST, Direction.SOUTH_WEST]:
-            x1 = allocation.width
+            x1 = width
         elif self.direction in [Direction.EAST, Direction.NORTH_EAST, Direction.SOUTH_EAST]:
-            x2 = allocation.width
+            x2 = width
 
         if self.direction in [Direction.NORTH, Direction.NORTH_WEST, Direction.NORTH_EAST]:
-            y1 = allocation.height
+            y1 = height
         elif self.direction in [Direction.SOUTH, Direction.SOUTH_WEST, Direction.SOUTH_EAST]:
-            y2 = allocation.height
+            y2 = height
         elif self.direction in [Direction.EAST, Direction.WEST]:
-            y1 = y2 = allocation.height / 2
+            y1 = y2 = height / 2
 
         return pix(x1), pix(y1), pix(x2), pix(y2)
 
@@ -962,9 +962,9 @@ class LineMonitor(BlankWidget):
         x1, y1, x2, y2 = self.get_coords()
 
         if not self.color:
-            self.props.color = self.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+            self.props.color = self.get_color()
 
-        cr.set_source_rgba(*self.color)
+        cr.set_source_rgba(*_rgba_tuple(self.color))
         cr.set_line_width(self.line_width)
 
         cr.move_to(x1, y1)  # top left of the widget
@@ -1021,8 +1021,7 @@ class Byte(BlankWidget):
     def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
-        self.set_css_name('byte')
-        self.get_style_context().add_class('byte')
+        self.add_css_class('byte')
         self.binding: PVBinding | None = None
         self._view_bits = '0' * self.count
         self._view_labels = [''] * self.count
@@ -1035,14 +1034,15 @@ class Byte(BlankWidget):
         self.palette = ColorSequence(self.colors)
 
     def do_draw(self, cr):
-        allocation = self.get_allocation()
+        width = self.get_width()
         actual_count = len([l for l in self._view_labels if l.strip()])
+        if actual_count <= 0:
+            return
         stride = ceil(actual_count / self.columns)
-        col_width = allocation.width / self.columns
+        col_width = width / self.columns
 
         # draw boxes
-        style = self.get_style_context()
-        self.theme['label'] = style.get_color(style.get_state())
+        self.theme['label'] = self.get_color()
 
         cr.set_line_width(0.75)
         pos = 0
@@ -1053,13 +1053,13 @@ class Byte(BlankWidget):
             cr.rectangle(x, y, self.size, self.size)
             if i < len(self._view_bits):
                 color = self.palette(int(self._view_bits[i]))
-                cr.set_source_rgba(*color)
+                cr.set_source_rgba(*_rgba_tuple(color))
                 cr.fill_preserve()
-            cr.set_source_rgba(*self.theme['border'])
+            cr.set_source_rgba(*_rgba_tuple(self.theme['border']))
             cr.stroke()
 
             if i < len(self._view_labels):
-                cr.set_source_rgba(*self.theme['label'])
+                cr.set_source_rgba(*_rgba_tuple(self.theme['label']))
                 label = self._view_labels[i]
                 layout = self.create_pango_layout(label)
                 ink, logical = layout.get_pixel_extents()
@@ -1075,7 +1075,7 @@ class Byte(BlankWidget):
 
         stride = ceil(actual_count / self.columns)
         height = stride * self.size + (stride + 1) * self.spacing
-        self.set_size_request(self.get_allocation().width, int(height))
+        self.set_size_request(self.get_width() or -1, int(height))
         if self.channel:
             _bind_single_pv(
                 self,
@@ -1113,8 +1113,7 @@ class Indicator(BlankWidget):
     def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
-        self.set_css_name('indicator')
-        self.get_style_context().add_class('indicator')
+        self.add_css_class('indicator')
         self.binding: PVBinding | None = None
         self.palette = ColorSequence(self.colors)
         self.theme = {
@@ -1124,20 +1123,19 @@ class Indicator(BlankWidget):
         self.connect('realize', self.on_realize)
 
     def do_draw(self, cr):
-        style = self.get_style_context()
-        self.theme['label'] = style.get_color(style.get_state())
+        self.theme['label'] = self.get_color()
 
         cr.set_line_width(0.75)
-        cr.set_source_rgba(*self.theme['fill'])
+        cr.set_source_rgba(*_rgba_tuple(self.theme['fill']))
         x = pix(self.spacing)
         y = pix(self.spacing / 2)
 
         cr.rectangle(x, y, self.size, self.size)
         cr.fill_preserve()
-        cr.set_source_rgba(*self.theme['border'])
+        cr.set_source_rgba(*_rgba_tuple(self.theme['border']))
         cr.stroke()
 
-        cr.set_source_rgba(*self.theme['label'])
+        cr.set_source_rgba(*_rgba_tuple(self.theme['label']))
         label = '<label>' if not is_live_channel_factory() and not self.label else self.label
         layout = self.create_pango_layout(label)
         ink, logical = layout.get_pixel_extents()
@@ -1146,7 +1144,7 @@ class Indicator(BlankWidget):
 
     def on_realize(self, widget):
         self.palette = ColorSequence(self.colors)
-        self.set_size_request(self.get_allocation().width, self.size + self.spacing)
+        self.set_size_request(self.get_width() or -1, self.size + self.spacing)
         if self.channel:
             _bind_single_pv(
                 self,
@@ -1969,8 +1967,7 @@ class Gauge(BlankWidget):
     def __init__(self, *args, channel_factory=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
-        self.set_css_name('gauge')
-        self.get_style_context().add_class('gauge')
+        self.add_css_class('gauge')
         self.set_size_request(120, 100)
         self.binding: PVBinding | None = None
         self.value = 0
@@ -1980,13 +1977,11 @@ class Gauge(BlankWidget):
         self.alarm_limits: tuple[float, float, float, float] | None = None
 
     def do_draw(self, cr):
-        allocation = self.get_allocation()
-        x = allocation.width / 2
-        y = allocation.height / 2
+        x = self.get_width() / 2
+        y = self.get_height() / 2
         r = 4 * x / 6
 
-        style = self.get_style_context()
-        color = style.get_color(style.get_state())
+        color = _rgba_tuple(self.get_color())
         cr.set_source_rgba(*color)
         cr.set_line_width(0.75)
 
@@ -2021,23 +2016,23 @@ class Gauge(BlankWidget):
             hihi = hihi_val * angle_scale + start_angle
 
             if lolo > start_angle:
-                cr.set_source_rgba(*self.palette(2, alpha=0.6))
+                cr.set_source_rgba(*_rgba_tuple(self.palette(2, alpha=0.6)))
                 cr.arc(x, y, rl, start_angle, lolo)
                 cr.stroke()
             if lo > lolo:
-                cr.set_source_rgba(*self.palette(1, alpha=0.6))
+                cr.set_source_rgba(*_rgba_tuple(self.palette(1, alpha=0.6)))
                 cr.arc(x, y, rl, lolo, lo)
                 cr.stroke()
             if hi > lo:
-                cr.set_source_rgba(*self.palette(0, alpha=0.6))
+                cr.set_source_rgba(*_rgba_tuple(self.palette(0, alpha=0.6)))
                 cr.arc(x, y, rl, lo, hi)
                 cr.stroke()
             if hihi > hi:
-                cr.set_source_rgba(*self.palette(1, alpha=0.6))
+                cr.set_source_rgba(*_rgba_tuple(self.palette(1, alpha=0.6)))
                 cr.arc(x, y, rl, hi, hihi)
                 cr.stroke()
             if end_angle > hihi:
-                cr.set_source_rgba(*self.palette(2, alpha=0.6))
+                cr.set_source_rgba(*_rgba_tuple(self.palette(2, alpha=0.6)))
                 cr.arc(x, y, rl, hihi, end_angle)
                 cr.stroke()
 
@@ -2201,27 +2196,30 @@ class Symbol(BlankWidget):
         self.connect('realize', self.on_realize)
 
     def do_draw(self, cr):
-        allocation = self.get_allocation()
-        x = allocation.width / 2
-        y = allocation.height / 2
+        vw = self.get_width()
+        vh = self.get_height()
+        if vw <= 0 or vh <= 0:
+            return
+        x = vw / 2
+        y = vh / 2
         if self.image:
-            scale = min(allocation.width / self.frames.width, allocation.height / self.frames.height)
-            w = self.image.get_width() * scale
-            h = self.image.get_height() * scale
+            scale = min(vw / self.frames.width, vh / self.frames.height)
+            w = max(1, int(self.image.get_width() * scale))
+            h = max(1, int(self.image.get_height() * scale))
             pixbuf = self.image.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR)
+            surface = _pixbuf_to_cairo_surface(pixbuf)
+            cr.save()
             if self.angle != 0:
                 cr.translate(x, y)
                 cr.rotate(self.angle * pi / 180.0)
                 cr.translate(-x, -y)
-            Gdk.cairo_set_source_pixbuf(cr, pixbuf, x - w / 2, y - h / 2)
+            cr.set_source_surface(surface, x - w / 2, y - h / 2)
             cr.paint()
+            cr.restore()
         else:
-            # draw boxes
-            style = self.get_style_context()
-            color = style.get_color(style.get_state())
-            cr.set_source_rgba(*color)
+            cr.set_source_rgba(*_rgba_tuple(self.get_color()))
             cr.set_line_width(.25)
-            cr.rectangle(1.5, 1.5, allocation.width - 3, allocation.height - 3)
+            cr.rectangle(1.5, 1.5, vw - 3, vh - 3)
             cr.stroke()
 
     def on_realize(self, widget):
@@ -2314,11 +2312,11 @@ class Vessel(BlankWidget):
             'liquid': (1.0, 1.0, 1.0, 0.5)
         }
         self.config = {}
-        self.connect('size-allocate', self.setup)
-        self.connect('destroy', self._on_destroy)
+        self.connect('realize', self._on_realize)
+        self.connect('resize', self._on_resize)
+        self.connect('unrealize', self._on_destroy)
 
-    def do_realize(self, *args):
-        super().do_realize(*args)
+    def _on_realize(self, *_args):
         if self.channel:
             _bind_single_pv(
                 self,
@@ -2327,8 +2325,11 @@ class Vessel(BlankWidget):
                 on_change=self.on_change,
                 on_active=self.on_active,
             )
-        style = self.get_style_context()
-        self.colors['vessel'] = self.get_style_context().get_color(style.get_state())
+        self.colors['vessel'] = _rgba_tuple(self.get_color())
+        self._update_geometry(self.get_width(), self.get_height())
+
+    def _on_resize(self, _area, width: int, height: int):
+        self._update_geometry(width, height)
 
     def _stop_animation(self):
         if self._animate_source is not None:
@@ -2339,7 +2340,7 @@ class Vessel(BlankWidget):
         self._stop_animation()
 
     def do_notify(self, *args):
-        self.setup(self, self.get_allocation())
+        self._update_geometry(self.get_width(), self.get_height())
         super().do_notify(*args)
 
     def on_active(self, connected):
@@ -2355,11 +2356,11 @@ class Vessel(BlankWidget):
         self.value = (value - self.offset) * self.scale
         self.queue_draw()
 
-    def setup(self, widget, alloc):
-        x_margin = pix(self.props.margin * alloc.width)
-        y_margin = pix(self.props.margin * alloc.height)
-        width = alloc.width - 2 * x_margin
-        height = alloc.height - 2 * y_margin
+    def _update_geometry(self, alloc_width: int, alloc_height: int):
+        x_margin = pix(self.props.margin * alloc_width)
+        y_margin = pix(self.props.margin * alloc_height)
+        width = alloc_width - 2 * x_margin
+        height = alloc_height - 2 * y_margin
         full = self.props.body * height
 
         self.config = {
@@ -2370,7 +2371,7 @@ class Vessel(BlankWidget):
             'full': full,
             'base': (height - full) / 2,
             'label_pos': (x_margin + width * self.props.xalign, y_margin + height * self.props.yalign),
-            'matrix': cairo.Matrix(1.0, 0.0, 0.0, -1.0, 0.0, alloc.height),
+            'matrix': cairo.Matrix(1.0, 0.0, 0.0, -1.0, 0.0, alloc_height),
         }
         self.ready = True
 
@@ -2626,23 +2627,24 @@ class Shape(BlankWidget):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
         self.binding: PVBinding | None = None
-        style = self.get_style_context()
         self.theme = {
-            'border': style.get_color(style.get_state())
+            'border': _rgba_tuple(self.get_color())
         }
         self.value = 0
         self.connect('realize', self.on_realize)
         self.palette = ColorSequence(self.colors)
 
     def do_draw(self, cr):
-        # draw boxes
-        allocation = self.get_allocation()
+        vw = self.get_width()
+        vh = self.get_height()
+        if vw <= 0 or vh <= 0:
+            return
 
         cr.set_line_width(0.75)
-        width = min(allocation.width - 2, allocation.height - 2)
+        width = min(vw - 2, vh - 2)
         cr.set_font_size(min(2 * width // 5, 12))
-        x = pix(allocation.width / 2)
-        y = pix(allocation.height / 2)
+        x = pix(vw / 2)
+        y = pix(vh / 2)
 
         if self.oval:
             cr.arc(x, y, width / 2, 0, 2 * pi)
@@ -2654,9 +2656,9 @@ class Shape(BlankWidget):
                 color = self.palette(int(self.value))
             except ValueError:
                 color = self.palette(0)
-            cr.set_source_rgba(*color)
+            cr.set_source_rgba(*_rgba_tuple(color))
             cr.fill_preserve()
-        cr.set_source_rgba(*self.theme['border'])
+        cr.set_source_rgba(*_rgba_tuple(self.theme['border']))
         cr.stroke()
         if self.labelled:
             xb, yb, w, h = cr.text_extents(self.label)[:4]
@@ -2666,9 +2668,8 @@ class Shape(BlankWidget):
 
     def on_realize(self, widget):
         self.palette = ColorSequence(self.colors)
-        style = self.get_style_context()
         self.theme = {
-            'border': style.get_color(style.get_state())
+            'border': _rgba_tuple(self.get_color())
         }
         if self.channel:
             _bind_single_pv(
@@ -2804,15 +2805,18 @@ class MessageLog(FontMixin, Gtk.Box):
         self.binding: PVBinding | None = None
         self.view = Gtk.TextView()
         self.buffer = Gtk.TextBuffer()
-        self.sw = Gtk.ScrolledWindow()
-        self.sw.set_shadow_type(Gtk.ShadowType.IN)
+        self.sw = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+        self.sw.set_has_frame(True)
         self.sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.ALWAYS)
         self.view.set_buffer(self.buffer)
         self.view.set_editable(False)
-        self.view.set_border_width(3)
+        self.view.set_top_margin(3)
+        self.view.set_bottom_margin(3)
+        self.view.set_left_margin(3)
+        self.view.set_right_margin(3)
         self.wrap_mode = Gtk.WrapMode.WORD
-        self.sw.add(self.view)
-        self.add(self.sw)
+        self.sw.set_child(self.view)
+        self.append(self.sw)
         self.adj = self.sw.get_vadjustment()
         self.tags = {
             ChannelAlarm.MAJOR: self.buffer.create_tag(foreground='Red', wrap_mode=Gtk.WrapMode.WORD),
@@ -2919,9 +2923,10 @@ class Plot(Gtk.Box):
     y_margin = GObject.Property(type=float, default=2, minimum=0, maximum=5, nick='Y-margin (std)')
     waterfall = GObject.Property(type=bool, default=False, nick='Waterfall')
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         self.connect('realize', self.on_realize)
+        self.connect('unrealize', self._on_unrealize)
         self.figure = None
         self.canvas = None
         self.info = {
@@ -2931,12 +2936,11 @@ class Plot(Gtk.Box):
             'axes': {},
             'selectors': []
         }
-        self.show_all()
 
-    def destroy(self):
+    def _on_unrealize(self, *_args):
         for data in self.info['data']:
             data.destroy()
-        super().destroy()
+        self.info['data'].clear()
 
     def load_specs(self):
         if not self.specs.strip():
@@ -3011,8 +3015,9 @@ class Plot(Gtk.Box):
             self.canvas = FigureCanvas(self.figure)
             self.setup_axes(len(y_axes))
 
-        self.add(self.canvas)
-        self.show_all()
+        self.canvas.set_hexpand(True)
+        self.canvas.set_vexpand(True)
+        self.append(self.canvas)
 
         if specs:
             if self.strip_plot:
