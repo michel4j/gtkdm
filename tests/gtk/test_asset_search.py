@@ -38,7 +38,7 @@ def _write_ui(path: str, body_xml: str, extra_objects_xml: str = '') -> None:
     content = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<interface>\n'
-        '  <requires lib="gtk+" version="3.20"/>\n'
+        '  <requires lib="gtk" version="4.0"/>\n'
         f'{extra_objects_xml}'
         '  <object class="GtkWindow">\n'
         '    <child>\n'
@@ -316,7 +316,7 @@ class TestDisplayAssetSearch(GtkTestCase):
 
             frame = main_win.builder.get_object('frame1')
             embedded_box = frame.get_child()
-            children = embedded_box.get_children()
+            children = list(embedded_box.observe_children())
             sub_sym, sub_btn, outer_btn = children
 
             self.assertIsNotNone(sub_sym.frames)

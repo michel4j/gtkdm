@@ -207,10 +207,10 @@ class TestSinglePVControls(GtkTestCase):
             metadata=ChannelMetadata(data_type='enum', enum_strs=('A', 'B', 'C')),
         )
         pv.emit_change(1)
-        self.assertEqual(ctrl.box.get_active(), 1)
+        self.assertEqual(ctrl.box.get_selected(), 1)
         self.assertEqual(pv.puts, [])
 
-        ctrl.box.set_active(2)
+        ctrl.box.set_selected(2)
         self.assertEqual(pv.puts, [2])
 
     def test_check_control_starts_insensitive_and_guards_writes(self) -> None:
@@ -281,12 +281,12 @@ class TestMultiPVControls(GtkTestCase):
 
         # Independent alarm styling on feedback entry
         rbv.emit_alarm(Alarm.MINOR)
-        self.assertTrue(ctrl.entries['feedback'].get_style_context().has_class('gtkdm-warning'))
-        self.assertFalse(ctrl.entries['target'].get_style_context().has_class('gtkdm-warning'))
+        self.assertTrue(ctrl.entries['feedback'].has_css_class('gtkdm-warning'))
+        self.assertFalse(ctrl.entries['target'].has_css_class('gtkdm-warning'))
 
         # Independent middle-click copy on target and feedback
-        ctrl.entries['target'].emit('button-press-event', self.make_button_press(2))
-        ctrl.entries['feedback'].emit('button-press-event', self.make_button_press(2))
+        ctrl.entries['target']._gtkdm_copy_gesture.emit('pressed', 1, 0.0, 0.0)
+        ctrl.entries['feedback']._gtkdm_copy_gesture.emit('pressed', 1, 0.0, 0.0)
         self.assertEqual(copied, ['DEV:SP', 'DEV:RBV'])
 
         # Target write + 5s focus-out restore
@@ -325,7 +325,7 @@ class TestMultiPVControls(GtkTestCase):
         # State == 0 (off) -> button shows 'Open' and clicks write DEV:ON = 1
         factory.pv('DEV:ST').emit_change(0)
         self.assertEqual(ctrl.button.get_label(), 'Open')
-        self.assertTrue(ctrl.get_style_context().has_class('off-btn'))
+        self.assertTrue(ctrl.has_css_class('off-btn'))
         ctrl.button.emit('clicked')
         self.assertEqual(factory.pv('DEV:ON').puts, [1])
 

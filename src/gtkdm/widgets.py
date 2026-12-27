@@ -165,9 +165,9 @@ class DisplayManager(object):
         dirs: list[str] = []
         seen: set[str] = set()
         current = widget
-        visited: set[int] = set()
-        while current is not None and id(current) not in visited:
-            visited.add(id(current))
+        visited: set[object] = set()
+        while current is not None and current not in visited:
+            visited.add(current)
             display_path = getattr(current, '_display_path', None)
             if not display_path and isinstance(current, DisplayWindow):
                 display_path = current.props.path
@@ -1186,12 +1186,12 @@ class ScaleControl(FontMixin, Gtk.Box):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
         self.binding: PVBinding | None = None
-        self.adjustment = Gtk.Adjustment(50, 0, 100, 1, 0, 0)
-        self.scale = Gtk.Scale()
+        self.adjustment = Gtk.Adjustment(value=50, lower=0, upper=100, step_increment=1, page_increment=0, page_size=0)
+        self.scale = Gtk.Scale(hexpand=True, vexpand=True)
         self.scale.set_adjustment(self.adjustment)
         self.adjustment.connect('value-changed', self.on_value_set)
         self.connect('realize', self.on_realize)
-        self.add(self.scale)
+        self.append(self.scale)
         self.bind_property(
             'orientation', self.scale, 'orientation',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
@@ -1282,12 +1282,12 @@ class TweakControl(Gtk.Box):
         self._channel_factory = channel_factory
         self.binding: PVBinding | None = None
 
-        self.tweak = Gtk.SpinButton()
+        self.tweak = Gtk.SpinButton(hexpand=True)
         self.adjustment = self.tweak.get_adjustment()
         self.tweak.connect('value-changed', self.on_value_set)
 
         self.connect('realize', self.on_realize)
-        self.add(self.tweak)
+        self.append(self.tweak)
         self.set_sensitive(False)
         self.bind_property(
             'maximum', self.adjustment, 'upper',
@@ -1358,7 +1358,7 @@ class TextControl(Gtk.Box):
         self._scheduler = scheduler
         self.binding: PVBinding | None = None
         self.connect('realize', self.on_realize)
-        self.entry = Gtk.Entry(width_chars=5)
+        self.entry = Gtk.Entry(width_chars=5, hexpand=True)
         self.bind_property(
             'xalign', self.entry, 'xalign',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
@@ -1376,9 +1376,11 @@ class TextControl(Gtk.Box):
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
             )
         self.entry.connect('activate', self.on_activate)
-        self.entry.connect('focus-out-event', self.on_focus_out)
-        self.entry.connect('focus-in-event', self.disable_restore)
-        self.add(self.entry)
+        focus_ctrl = Gtk.EventControllerFocus()
+        focus_ctrl.connect('leave', self.on_focus_out)
+        focus_ctrl.connect('enter', self.disable_restore)
+        self.entry.add_controller(focus_ctrl)
+        self.append(self.entry)
         self.set_sensitive(False)
 
     def on_realize(self, obj):
@@ -1399,7 +1401,7 @@ class TextControl(Gtk.Box):
         if self.binding is not None:
             self.binding.cancel_restore()
 
-    def on_focus_out(self, obj, event):
+    def on_focus_out(self, *args):
         if self.restore and self.binding is not None:
             self.binding.schedule_restore()
 
@@ -1446,27 +1448,27 @@ class TextEntryMonitor(Gtk.Box):
         self._copy_text = copy_text
         self.binding: MultiPVBinding | None = None
         self.connect('realize', self.on_realize)
-        target = Gtk.Entry(width_chars=6)
+        target = Gtk.Entry(width_chars=6, hexpand=True)
         self.entries = {
             'target': target,
-            'feedback': Gtk.Entry(width_chars=6, editable=False, can_focus=False)
+            'feedback': Gtk.Entry(width_chars=6, editable=False, can_focus=False, hexpand=True)
         }
 
         for entry in self.entries.values():
-            self.pack_start(entry, True, True, 0)
+            self.append(entry)
             self.bind_property(
                 'xalign', entry, 'xalign',
                 GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
                 )
 
         self.entries['target'].connect('activate', self.on_activate)
-        self.entries['target'].connect('focus-out-event', self.on_focus_out)
-        self.entries['target'].connect('focus-in-event', self.disable_restore)
+        focus_ctrl = Gtk.EventControllerFocus()
+        focus_ctrl.connect('leave', self.on_focus_out)
+        focus_ctrl.connect('enter', self.disable_restore)
+        self.entries['target'].add_controller(focus_ctrl)
 
-        ctx = self.get_style_context()
-        ctx.add_class('linked')
-        self.entries['feedback'].get_style_context().add_class('feedback')
-        self.show_all()
+        self.add_css_class('linked')
+        self.entries['feedback'].add_css_class('feedback')
         self.set_sensitive(False)
 
     def on_alarm(self, name, alarm):
@@ -1475,11 +1477,10 @@ class TextEntryMonitor(Gtk.Box):
 
     def _on_feedback_active(self, connected):
         """Toggle ``gtkdm-inactive`` on the feedback entry when feedback connects/disconnects."""
-        ctx = self.entries['feedback'].get_style_context()
         if connected:
-            ctx.remove_class('gtkdm-inactive')
+            self.entries['feedback'].remove_css_class('gtkdm-inactive')
         else:
-            ctx.add_class('gtkdm-inactive')
+            self.entries['feedback'].add_css_class('gtkdm-inactive')
         self.entries['feedback'].queue_draw()
 
     def on_realize(self, obj):
@@ -1524,7 +1525,7 @@ class TextEntryMonitor(Gtk.Box):
         if self.binding is not None:
             self.binding.cancel_restore()
 
-    def on_focus_out(self, obj, event):
+    def on_focus_out(self, *args):
         if self.restore and self.binding is not None:
             self.binding.schedule_restore()
 
@@ -1572,10 +1573,11 @@ class CommandButton(Gtk.Box):
             'label', self.button, 'label',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
             )
-        self.add(self.button)
+        self.button.set_hexpand(True)
+        self.append(self.button)
         self.set_sensitive(False)
-        self.get_style_context().add_class('gtkdm-button')
-        self.button.get_style_context().add_class('button')
+        self.add_css_class('gtkdm-button')
+        self.button.add_css_class('button')
 
     def on_clicked(self, button):
         if self.binding is not None:
@@ -1593,12 +1595,15 @@ class CommandButton(Gtk.Box):
                 on_desc=self.on_label_change,
             )
 
-        if self.icon_name:
-            self.button.set_always_show_image(True)
-            self.button.set_image(Gtk.Image.new_from_icon_name(self.icon_name, Gtk.IconSize.MENU))
-
         label = '<label>' if not is_live_channel_factory() and not (self.label or self.icon_name) else self.label
-        if label:
+        if self.icon_name and label:
+            content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            content.append(Gtk.Image.new_from_icon_name(self.icon_name))
+            content.append(Gtk.Label(label=label))
+            self.button.set_child(content)
+        elif self.icon_name:
+            self.button.set_icon_name(self.icon_name)
+        elif label:
             self.button.set_label(label)
 
     def on_label_change(self, value):
@@ -1625,9 +1630,8 @@ class OnOffButton(Gtk.Box):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
         self.binding: MultiPVBinding | None = None
-        ctx = self.get_style_context()
-        ctx.add_class('tiny')
-        self.button = Gtk.Button()
+        self.add_css_class('tiny')
+        self.button = Gtk.Button(hexpand=True)
         self.state = None
         self.registry = {}
 
@@ -1637,10 +1641,10 @@ class OnOffButton(Gtk.Box):
             'on_label', self.button, 'label',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
             )
-        self.add(self.button)
+        self.append(self.button)
         self.set_sensitive(False)
-        self.get_style_context().add_class('gtkdm-button')
-        self.button.get_style_context().add_class('button')
+        self.add_css_class('gtkdm-button')
+        self.button.add_css_class('button')
 
     def on_clicked(self, button):
         if self.binding is not None and self.binding.is_connected and self.state:
@@ -1651,16 +1655,15 @@ class OnOffButton(Gtk.Box):
         self.state = None
         self.button.set_sensitive(False)
 
-        ctx = self.get_style_context()
         for cls in ['on-btn', 'off-btn']:
-            ctx.remove_class(cls)
+            self.remove_css_class(cls)
 
         for state, spec in self.registry.items():
             if value == spec['state']:
                 self.state = state
                 self.button.set_label(spec['label'])
                 self.button.set_sensitive(True)
-                ctx.add_class(f'{self.state}-btn')
+                self.add_css_class(f'{self.state}-btn')
 
     def on_realize(self, obj):
         self.registry = {
@@ -1711,18 +1714,15 @@ class OnOffSwitch(Gtk.Box):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
         self.binding: MultiPVBinding | None = None
-        self.set_css_name('on-off')
-        self.get_style_context().add_class('on-off')
+        self.add_css_class('on-off')
+        self.add_css_class('tiny')
         self.button = Gtk.Switch()
-        ctx = self.get_style_context()
-        ctx.add_class('tiny')
 
         self.registry = {}
         self.connect('realize', self.on_realize)
         self.button.connect('state-set', self.on_switch_change)
-        self.add(self.button)
+        self.append(self.button)
         self.set_sensitive(False)
-        self.show_all()
 
     def on_switch_change(self, button, value):
         if self.binding is not None and self.binding.is_connected:
@@ -1788,15 +1788,15 @@ class MessageButton(CommandButton):
 class ChoiceButton(Gtk.Box):
     __gtype_name__ = 'ChoiceButton'
     channel = GObject.Property(type=str, default='', nick='PV Name')
-    orientation = GObject.Property(type=Gtk.Orientation, default=Gtk.Orientation.VERTICAL, nick='Orientation')
     labels = GObject.Property(type=str, default='', nick='Labels')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
 
     def __init__(self, *args, channel_factory=None, **kwargs):
+        kwargs.setdefault('orientation', Gtk.Orientation.VERTICAL)
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
         self.binding: PVBinding | None = None
-        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.box = Gtk.Box(orientation=self.get_orientation(), hexpand=True)
         self.connect('realize', self.on_realize)
         self.menu_labels = []
         self.bind_property(
@@ -1806,11 +1806,11 @@ class ChoiceButton(Gtk.Box):
         self.buttons = [Gtk.ToggleButton(label='One'), Gtk.ToggleButton(label='Two')]
         self._button_entries = list(enumerate(self.buttons))
         for i, btn in self._button_entries:
-            self.box.pack_start(btn, False, False, 0)
+            self.box.append(btn)
             btn.connect('toggled', self.on_toggled, i)
-        self.add(self.box)
+        self.append(self.box)
         self.set_sensitive(False)
-        self.box.get_style_context().add_class('linked')
+        self.box.add_css_class('linked')
 
     def on_toggled(self, button, i):
         if self.binding is not None and button.get_active():
@@ -1841,7 +1841,7 @@ class ChoiceButton(Gtk.Box):
 
         with self.binding.applying_update():
             for btn in self.buttons:
-                btn.destroy()
+                self.box.remove(btn)
             self.buttons = []
             self._button_entries = []
             for i, label in enumerate(labels):
@@ -1850,8 +1850,7 @@ class ChoiceButton(Gtk.Box):
                     btn.connect('toggled', self.on_toggled, i)
                     self.buttons.append(btn)
                     self._button_entries.append((i, btn))
-                    self.box.pack_start(btn, False, False, 0)
-                    btn.show()
+                    self.box.append(btn)
 
     def on_change(self, value):
         if self.binding is None:
@@ -1870,19 +1869,20 @@ class ChoiceMenu(Gtk.Box):
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
         self.binding: PVBinding | None = None
-        self.box = Gtk.ComboBoxText()
+        self.model = Gtk.StringList()
+        self.box = Gtk.DropDown(model=self.model, hexpand=True)
         self.connect('realize', self.on_realize)
-        self.box.connect('changed', self.on_toggled)
+        self.box.connect('notify::selected', self.on_toggled)
         self.menu_labels = []
-        self.add(self.box)
-        self.box.get_style_context().add_class('linked')
+        self.append(self.box)
+        self.box.add_css_class('linked')
         self.set_sensitive(False)
 
-    def on_toggled(self, box):
+    def on_toggled(self, *_args):
         if self.binding is not None:
-            active = self.box.get_active()
-            if active >= 0:
-                self.binding.write(active)
+            active = self.box.get_selected()
+            if active != Gtk.INVALID_LIST_POSITION:
+                self.binding.write(int(active))
 
     def on_realize(self, obj):
         if self.labels.strip():
@@ -1903,17 +1903,15 @@ class ChoiceMenu(Gtk.Box):
             return
         enum_strs = self.binding.metadata.enum_strs
         labels = enum_strs if (enum_strs and not self.menu_labels) else self.menu_labels
+        items = [label for label in labels if label]
         with self.binding.applying_update():
-            self.box.remove_all()
-            for label in labels:
-                if label:
-                    self.box.append_text(label)
+            self.model.splice(0, self.model.get_n_items(), items)
 
     def on_change(self, value):
         if self.binding is None:
             return
         with self.binding.applying_update():
-            self.box.set_active(int(value))
+            self.box.set_selected(int(value))
 
 
 class ShellButton(Gtk.Box):
@@ -1925,19 +1923,17 @@ class ShellButton(Gtk.Box):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        ctx = self.get_style_context()
-        ctx.add_class('tiny')
-        self.button = Gtk.Button()
+        self.add_css_class('tiny')
+        self.button = Gtk.Button(hexpand=True)
         self.button.connect('clicked', self.on_clicked)
-        self.add(self.button)
+        self.append(self.button)
         self.proc = None
         self.bind_property(
             'label', self.button, 'label',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
             )
-        self.show_all()
-        self.get_style_context().add_class('gtkdm-button')
-        self.button.get_style_context().add_class('button')
+        self.add_css_class('gtkdm-button')
+        self.button.add_css_class('button')
 
     def on_clicked(self, button):
         if self.command:
@@ -2534,7 +2530,7 @@ class CheckControl(Gtk.Box):
         self._channel_factory = channel_factory
         self.binding: PVBinding | None = None
         self.btn = Gtk.CheckButton(label=self.label)
-        self.add(self.btn)
+        self.append(self.btn)
         self.set_sensitive(False)
 
         self.btn.connect('toggled', self.on_toggle)
@@ -2583,17 +2579,16 @@ class DisplayButton(Gtk.Box):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.button = Gtk.Button(label=self.label)
+        self.button = Gtk.Button(label=self.label, hexpand=True)
         self.button.connect('clicked', self.on_clicked)
         self.bind_property(
             'label', self.button, 'label',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
             )
-        self.add(self.button)
-        ctx = self.get_style_context()
-        ctx.add_class('tiny')
-        self.get_style_context().add_class('gtkdm-button')
-        self.button.get_style_context().add_class('button')
+        self.append(self.button)
+        self.add_css_class('tiny')
+        self.add_css_class('gtkdm-button')
+        self.button.add_css_class('button')
 
     def on_clicked(self, button):
         if self.display and not EDITOR:
@@ -2691,6 +2686,16 @@ class Shape(BlankWidget):
         self.queue_draw()
 
 
+def _popdown_enclosing_popover(widget: Gtk.Widget) -> None:
+    """Close the nearest enclosing :class:`Gtk.Popover` ancestor, if any."""
+    parent = widget.get_parent()
+    while parent is not None:
+        if isinstance(parent, Gtk.Popover):
+            parent.popdown()
+            return
+        parent = parent.get_parent()
+
+
 class MenuButton(Gtk.Box):
     """
     A Menu Button for launching DisplayMenu popovers
@@ -2701,15 +2706,14 @@ class MenuButton(Gtk.Box):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        ctx = self.get_style_context()
-        self.btn = Gtk.MenuButton(use_popover=True)
-        self.icon = Gtk.Image.new_from_icon_name('pan-down-symbolic', Gtk.IconSize.MENU)
-        self.text = Gtk.Label(label=self.label)
-        child = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        child.pack_start(self.icon, False, False, 0)
-        child.pack_start(self.text, True, True, 0)
-        self.btn.add(child)
-        self.add(self.btn)
+        self.btn = Gtk.MenuButton(hexpand=True)
+        self.icon = Gtk.Image.new_from_icon_name('pan-down-symbolic')
+        self.text = Gtk.Label(label=self.label, hexpand=True)
+        child = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        child.append(self.icon)
+        child.append(self.text)
+        self.btn.set_child(child)
+        self.append(self.btn)
         self.bind_property('label', self.text, 'label', GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE)
         self.bind_property('menu', self.btn, 'popover', GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE)
 
@@ -2722,7 +2726,6 @@ class DisplayMenu(Gtk.Popover):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.set_border_width(3)
 
 
 class DisplayMenuItem(Gtk.Box):
@@ -2738,15 +2741,15 @@ class DisplayMenuItem(Gtk.Box):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.entry = Gtk.ModelButton(text=self.label)
+        self.entry = Gtk.Button(label=self.label, hexpand=True)
+        self.entry.add_css_class('flat')
         self.entry.set_size_request(100, -1)
-        self.bind_property('label', self.entry, 'text', GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE)
-        self.add(self.entry)
+        self.bind_property('label', self.entry, 'label', GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE)
+        self.append(self.entry)
         self.entry.connect('clicked', self.on_clicked)
 
-        self.show_all()
-
     def on_clicked(self, obj):
+        _popdown_enclosing_popover(self)
         if self.file and not EDITOR:
             Manager.show_display(
                 self.file,
@@ -2768,15 +2771,16 @@ class ShellMenuItem(Gtk.Box):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.entry = Gtk.ModelButton(text=self.label)
+        self.entry = Gtk.Button(label=self.label, hexpand=True)
+        self.entry.add_css_class('flat')
         self.entry.set_size_request(100, -1)
-        self.bind_property('label', self.entry, 'text', GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE)
-        self.add(self.entry)
+        self.bind_property('label', self.entry, 'label', GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE)
+        self.append(self.entry)
         self.proc = None
         self.entry.connect('clicked', self.on_clicked)
-        self.show_all()
 
     def on_clicked(self, button):
+        _popdown_enclosing_popover(self)
         if self.command and not EDITOR:
             if self.proc:
                 self.proc.poll()
