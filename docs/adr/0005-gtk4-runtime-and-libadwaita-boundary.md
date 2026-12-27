@@ -1,10 +1,10 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # GTK4 Runtime with Libadwaita Scoped to Editor and Charting
 
-GtkDM will port its runtime from GTK 3 to GTK 4 (PyGObject, `Gtk.Application`, `Gtk.DrawingArea`/`Gtk.Widget.do_snapshot` with Cairo, `Gtk.EventController`, `Gtk.ColumnView`, and Matplotlib `GTK4Agg`), evolving ADR-0002 while keeping the pure-Python `Channel` seam and `PVBinding` layer unchanged. Libadwaita (`Adw`) is adopted for the Display Designer and Strip Chart application chrome, while operator Display widgets remain plain GTK 4.
+GtkDM will port its runtime from GTK 3 to GTK 4 (PyGObject, `Gtk.Application`, `Gtk.DrawingArea` with Cairo for `BlankWidget`, `Gtk.EventController`, `Gtk.ColumnView`, and Matplotlib `GTK4Agg`), evolving ADR-0002 while keeping the pure-Python `Channel` seam and `PVBinding` layer unchanged. Libadwaita (`Adw`) is adopted for the Display Designer and Strip Chart application chrome, while operator Display widgets remain plain GTK 4. Runtime assets (`style.css`, `dark.mplstyle`, `chart-config.ui`) move from `src/gtkdm/glade/` to `src/gtkdm/resources/`.
 
 ## Considered Options
 

@@ -1,10 +1,10 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # In-Process `gtk-wright` Display Designer Over Cambalache
 
-GtkDM will evolve `gtk-wright` into an in-process, GTK 4 Display Designer (`gtkdm-editor`), replacing Glade (ADR-0001) instead of targeting Cambalache or a code-only Blueprint workflow. Running in-process in Python lets all 35 custom GtkDM widgets render live on the design canvas via the existing `NoOpChannel` default without `.gir` typelibs or C shims.
+GtkDM will absorb and evolve `gtk-wright` into `src/gtkdm/editor/` as an in-process, GTK 4 Display Designer (`gtkdm-editor`), replacing Glade (ADR-0001) instead of targeting Cambalache or a code-only Blueprint workflow. Running in-process in Python lets all 35 custom GtkDM widgets render live on the design canvas via the existing `NoOpChannel` default without `.gir` typelibs or C shims.
 
 ## Considered Options
 

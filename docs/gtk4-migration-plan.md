@@ -51,7 +51,7 @@ Architectural decisions governing this plan:
 **Goal**: Port all 35 GtkDM widgets in `widgets.py` with full Tier 2 test coverage.
 
 ### 2a. Base Drawing & Static Layout Widgets
-- Replace `BlankWidget` (`do_realize` + `Gdk.Window` + `do_draw`) with `Gtk.DrawingArea` (`set_draw_func`) or `Gtk.Widget.do_snapshot` + `snapshot.append_cairo(...)`.
+- Replace `BlankWidget` (`do_realize` + `Gdk.Window` + `do_draw`) with `Gtk.DrawingArea` (`set_draw_func` delegating to existing `do_draw(cr)`).
 - Port `TextLabel`, `DateLabel`, `Diagram`, `HideSwitch`.
 
 ### 2b. Monitor Widgets
@@ -65,7 +65,7 @@ Architectural decisions governing this plan:
 - Buttons/switches: `CommandButton`, `MessageButton`, `OnOffButton`, `OnOffSwitch`, `ShellButton`, `ChoiceButton`.
 - Menus/dropdowns:
   - `ChoiceMenu`: `Gtk.ComboBoxText` → `Gtk.DropDown` (`Gtk.StringList`).
-  - `DisplayButton`, `MenuButton`, `DisplayMenu`, `DisplayMenuItem`, `ShellMenuItem`: `Gtk.Popover` + `Gtk.Box` / `Gtk.Button` (or `Gio.Menu` + `Gtk.PopoverMenu`).
+  - `DisplayButton`, `MenuButton`, `DisplayMenu`, `DisplayMenuItem`, `ShellMenuItem`: keep `DisplayMenu(Gtk.Popover)` + `MenuButton.menu` (zero `.ui` schema break), replacing internal `Gtk.ModelButton` with flat `Gtk.Button` (+ `popdown()` on click).
 - Port `tests/gtk/test_controls.py`.
 
 **Exit criteria**: All 35 widgets instantiate, render, bind PVs, and pass `tests/gtk/`.
@@ -92,8 +92,7 @@ Architectural decisions governing this plan:
 
 **Goal**: Provide a reliable automated upgrade path for existing GTK 3 beamline Displays.
 
-- Extend `gtkdm-migrate` (`scripts.py` + `migrations.py`):
-  - Run `gtk4-builder-tool simplify --3to4` (when available) + deterministic Python XML pass for GtkDM-specific changes:
+- Extend `gtkdm-migrate` (`scripts.py` + `migrations.py`) with a self-contained pure-Python XML migrator (no runtime `gtk4-builder-tool` dependency):
     - `<packing>` → `<layout>` (including `GtkFixed`/`Layout` `x`/`y` properties).
     - Drop removed GTK 3 properties (`can-focus` defaults, `visible=True` noise, `shadow-type`, `expand`/`fill` packing → `hexpand`/`vexpand`).
     - Update `DisplayMenu` / `MenuButton` / `ChoiceMenu` structure where needed.
@@ -110,7 +109,7 @@ Architectural decisions governing this plan:
 **Goal**: Replace legacy Glade (`src/gtkdm/glade/gtkdmplugin.py`) with an in-process GTK 4 Display Designer.
 
 ### 5a. Integration & Palette
-- Vendor/absorb `gtk-wright` into `src/gtkdm/editor/` (or maintain as a tight sibling package consumed by `gtkdm-editor` — decide before starting Phase 5).
+- Absorb `gtk-wright` into `src/gtkdm/editor/` (sharing GTK 4 `ColumnView` `Table` via `gtkdm.gui`).
 - Register GtkDM's 35 widgets (grouped as Display/Layout, Monitor, Control) alongside a curated set of core GTK 4 containers (`Box`, `Grid`, `Fixed`, `Frame`, `Notebook`, `Paned`, `ScrolledWindow`, `Overlay`, `Label`, `Button`).
 - Load `gtkdm.load_css()` with `NoOpChannel` active so every widget renders live with alarm/theme styling and zero EPICS traffic.
 
@@ -131,7 +130,10 @@ Architectural decisions governing this plan:
 
 ---
 
-## Open Decisions to Confirm Before Phase 5
+## Resolved Decisions (#20)
 
-1. **Repo layout for `gtk-wright`**: Merge into `src/gtkdm/editor/` (single repo, shared `Table`/versioning) vs. keep `gtk-wright` as an independent package with a GtkDM plugin entrypoint?
-2. **Legacy GTK 3 Glade support**: Drop `src/gtkdm/glade/catalog.xml` & `gtkdmplugin.py` once Phase 5 lands, or keep them frozen on a `gtk3` maintenance branch?
+1. **Repo layout**: Absorb `gtk-wright` into `src/gtkdm/editor/` (single repo, shared `ColumnView` `Table`).
+2. **`BlankWidget` base**: `Gtk.DrawingArea` (`set_draw_func` delegating to `do_draw(cr)`).
+3. **Menus & dropdowns**: Keep `DisplayMenu(Gtk.Popover)` + `MenuButton.menu`, flat `Gtk.Button` in `DisplayMenuItem`/`ShellMenuItem`, `Gtk.DropDown` for `ChoiceMenu`.
+4. **`gtkdm-migrate`**: Self-contained pure-Python XML migrator (no `gtk4-builder-tool` runtime dependency).
+5. **Legacy Glade**: Remove `catalog.xml`, `gtkdmplugin.py`, and Glade launcher on `gtk4-port` (GTK 3 frozen on `master`); move runtime assets to `src/gtkdm/resources/`.
