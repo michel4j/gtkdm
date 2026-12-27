@@ -5,3 +5,8 @@
 ## Consequences
 
 - Detached Displays isolate heavy or failing screens from the parent GTK main loop and Channel Access context, at the cost of separate processes and OS signal coordination (`SIGUSR1`).
+
+## Addendum (Display Loader Consolidation)
+
+- Deduplication keys hash the normalized absolute Display path (`os.path.abspath`) plus sorted Macro specification rather than basename alone, avoiding collisions between identically named Displays in different directories.
+- The `SIGUSR1` handler marshals `present()` onto the GLib main loop (`GLib.idle_add`) rather than calling GTK window methods directly from POSIX signal context.
