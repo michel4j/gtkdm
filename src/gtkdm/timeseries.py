@@ -9,10 +9,14 @@ from __future__ import annotations
 
 from datetime import datetime
 import threading
+import time
 from typing import Any, Callable, Sequence
 
 import numpy
 from numpy.lib import recfunctions
+
+from . import channels
+from .channels import Channel, ChannelFactory
 
 
 def _compute_display_size(size: int, sample_freq: float) -> int:
@@ -296,3 +300,361 @@ class XYBuffer(TimeSeriesBuffer):
         with self._lock:
             for i, values in enumerate(columns[: len(self.pv_names)]):
                 self.update_column(i, values)
+
+
+class TimeSeriesSampler:
+    """Throttled, Channel-backed sampler driving a :class:`TimeSeriesBuffer`.
+
+    Separates background polling and ``time.monotonic()`` refresh throttling
+    from GTK/GLib via an injectable ``dispatch`` callable. Subclasses must
+    finish initializing channels and state before calling :meth:`start`.
+    """
+
+    def __init__(
+        self,
+        buffer: TimeSeriesBuffer,
+        pv_names: Sequence[str],
+        *,
+        sample_freq: float = 1.0,
+        refresh_freq: float = 1.0,
+        channel_factory: ChannelFactory | None = None,
+        dispatch: Callable[[Callable[[], Any]], Any] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
+        wait_fn: Callable[[float], bool] | None = None,
+    ) -> None:
+        """Initialize channels and scheduling state without starting a thread.
+
+        :param buffer: Backing :class:`TimeSeriesBuffer` instance.
+        :param pv_names: Ordered Process Variable names to open via the
+            :class:`~gtkdm.channels.Channel` factory.
+        :param sample_freq: Sampling frequency in Hz (``0`` disables polling).
+        :param refresh_freq: UI refresh notification frequency in Hz.
+        :param channel_factory: Optional factory overriding the active
+            process-level :func:`~gtkdm.channels.get_channel_factory`.
+        :param dispatch: Callable used to marshal listener notifications onto
+            the UI thread (e.g. ``GLib.idle_add``); defaults to synchronous
+            invocation.
+        :param monotonic: Monotonic clock callable for interval deadlines.
+        :param wall_clock: Wall-clock callable for sample timestamps.
+        :param wait_fn: Optional wait primitive ``(timeout) -> bool`` returning
+            ``True`` when stopped; defaults to ``self._stop_event.wait``.
+        """
+        factory = (
+            channels.get_channel_factory()
+            if channel_factory is None
+            else channel_factory
+        )
+        self.buffer: TimeSeriesBuffer = buffer
+        self.sample_freq: float = float(sample_freq)
+        self.refresh_freq: float = float(refresh_freq)
+        self.sample_every: float = (
+            1.0 / self.sample_freq if self.sample_freq > 0 else 0.0
+        )
+        self.refresh_every: float = (
+            1.0 / self.refresh_freq if self.refresh_freq > 0 else 0.0
+        )
+        self._dispatch: Callable[[Callable[[], Any]], Any] = (
+            (lambda fn: fn()) if dispatch is None else dispatch
+        )
+        self._monotonic: Callable[[], float] = monotonic
+        self._wall_clock: Callable[[], float] = wall_clock
+        self._stop_event = threading.Event()
+        self._wait: Callable[[float], bool] = (
+            self._stop_event.wait if wait_fn is None else wait_fn
+        )
+        self._closed: bool = False
+        self._thread: threading.Thread | None = None
+        self._listener_lock = threading.RLock()
+        self._next_listener_id: int = 0
+        self._listeners: dict[int, Callable[[Any], None]] = {}
+        self.channels: list[Channel] = [factory(name) for name in pv_names]
+
+    @property
+    def count(self) -> int:
+        """Return total column count of the backing buffer."""
+        return self.buffer.count
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Return ordered column names of the backing buffer."""
+        return self.buffer.names
+
+    @property
+    def size(self) -> int:
+        """Return row capacity of the backing buffer."""
+        return self.buffer.size
+
+    @property
+    def closed(self) -> bool:
+        """Return ``True`` once :meth:`close` / :meth:`destroy` has been called."""
+        return self._closed
+
+    def add_listener(self, callback: Callable[[Any], None]) -> int:
+        """Subscribe ``callback(sampler)`` to throttled refresh notifications.
+
+        :param callback: Callable invoked when the buffer refreshes.
+        :returns: Integer handle usable with :meth:`remove_listener`.
+        """
+        with self._listener_lock:
+            self._next_listener_id += 1
+            handle = self._next_listener_id
+            if not self._closed:
+                self._listeners[handle] = callback
+            return handle
+
+    def remove_listener(self, handle: int) -> None:
+        """Unsubscribe a listener previously registered via :meth:`add_listener`.
+
+        :param handle: Handle returned by :meth:`add_listener`.
+        """
+        with self._listener_lock:
+            self._listeners.pop(handle, None)
+
+    def _notify_listeners(self) -> bool:
+        """Invoke all active listeners; returns ``False`` for ``GLib.idle_add``."""
+        if self._closed:
+            return False
+        with self._listener_lock:
+            callbacks = list(self._listeners.values())
+        for cb in callbacks:
+            if self._closed:
+                break
+            cb(self)
+        return False
+
+    def request_refresh(self) -> None:
+        """Dispatch a listener notification through the configured UI marshaler."""
+        if not self._closed:
+            self._dispatch(self._notify_listeners)
+
+    def start(self) -> None:
+        """Start the background polling thread when polling frequencies are positive."""
+        if (
+            self._closed
+            or self._thread is not None
+            or self.sample_freq <= 0
+            or self.refresh_freq <= 0
+        ):
+            return
+        thread = threading.Thread(
+            target=self._run_loop,
+            name=f'{type(self).__name__}-worker',
+            daemon=True,
+        )
+        self._thread = thread
+        thread.start()
+
+    def _run_loop(self) -> None:
+        """Execute monotonic sample and refresh deadlines until stopped."""
+        now = self._monotonic()
+        next_sample = now + self.sample_every
+        next_refresh = now + self.refresh_every
+
+        while not self._closed:
+            now = self._monotonic()
+            if now >= next_sample:
+                self.sample_data()
+                while next_sample <= now:
+                    next_sample += self.sample_every
+            if now >= next_refresh:
+                self.request_refresh()
+                while next_refresh <= now:
+                    next_refresh += self.refresh_every
+            if self._closed:
+                break
+            next_wake = min(next_sample, next_refresh)
+            sleep_time = max(0.0, next_wake - self._monotonic())
+            if self._wait(sleep_time):
+                break
+
+    def sample_data(self) -> None:
+        """Read current channel values into the backing buffer."""
+        raise NotImplementedError()
+
+    def x_data(self, display: bool = False) -> numpy.ndarray | None:
+        """Return a snapshot copy of the X column from the backing buffer."""
+        return self.buffer.x_data(display=display)
+
+    def y_data(self, display: bool = False) -> numpy.ndarray | None:
+        """Return a snapshot copy of Y columns from the backing buffer."""
+        return self.buffer.y_data(display=display)
+
+    def get_structured(self) -> numpy.ndarray:
+        """Export a named structured array snapshot from the backing buffer."""
+        return self.buffer.get_structured()
+
+    def close(self, timeout: float = 0.5) -> None:
+        """Stop the worker thread, clear listeners, and close all channels idempotently.
+
+        :param timeout: Maximum seconds to wait for the worker thread to join.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        self._stop_event.set()
+        with self._listener_lock:
+            self._listeners.clear()
+        thread = self._thread
+        self._thread = None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=timeout)
+        for ch in self.channels:
+            ch.close()
+
+    destroy = close
+
+
+class StripSampler(TimeSeriesSampler):
+    """Polling sampler for Strip Chart and strip-mode embedded Plot series."""
+
+    def __init__(
+        self,
+        *names: str,
+        period: float = 60.0,
+        samples: int = 7200,
+        sample_freq: float = 1.0,
+        refresh_freq: float = 1.0,
+        data: numpy.ndarray | None = None,
+        channel_factory: ChannelFactory | None = None,
+        dispatch: Callable[[Callable[[], Any]], Any] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
+        wait_fn: Callable[[float], bool] | None = None,
+        auto_start: bool = True,
+    ) -> None:
+        """Initialize a strip-chart buffer, open channels, and start polling.
+
+        :param names: Process Variable names to trend.
+        :param period: Visible time window in seconds.
+        :param samples: Ring-buffer sample capacity.
+        :param sample_freq: Sampling frequency in Hz (clamped to ``>= 0.1``).
+        :param refresh_freq: Refresh frequency in Hz (clamped to ``>= 0.1``).
+        :param data: Optional structured history array to restore before start.
+        :param channel_factory: Optional Channel factory override.
+        :param dispatch: Optional UI-thread marshaler callable.
+        :param monotonic: Optional monotonic clock callable.
+        :param wall_clock: Optional wall-clock callable for timestamps.
+        :param wait_fn: Optional wait callable for deterministic tests.
+        :param auto_start: When ``True``, starts the worker thread after setup.
+        """
+        clamped_sample = max(0.1, float(sample_freq))
+        clamped_refresh = max(0.1, float(refresh_freq))
+        buf = StripBuffer(
+            *names,
+            period=period,
+            samples=samples,
+            sample_freq=clamped_sample,
+            data=data,
+        )
+        self.buffer: StripBuffer
+        super().__init__(
+            buf,
+            buf.pv_names,
+            sample_freq=clamped_sample,
+            refresh_freq=clamped_refresh,
+            channel_factory=channel_factory,
+            dispatch=dispatch,
+            monotonic=monotonic,
+            wall_clock=wall_clock,
+            wait_fn=wait_fn,
+        )
+        if auto_start:
+            self.start()
+
+    @property
+    def period(self) -> float:
+        """Return the configured visible display period in seconds."""
+        return self.buffer.period
+
+    def end_time(
+        self,
+        now_fn: Callable[[], datetime] = datetime.now,
+    ) -> datetime:
+        """Return the newest sample timestamp, or ``now_fn()`` if empty."""
+        return self.buffer.end_time(now_fn=now_fn)
+
+    def sample_data(self) -> None:
+        """Sample all active channels and prepend a timestamped row."""
+        values = [ch.value if ch.is_active() else None for ch in self.channels]
+        self.buffer.record(self._wall_clock(), values)
+
+
+class XYSampler(TimeSeriesSampler):
+    """Polling or event-driven sampler for embedded XY Plot series."""
+
+    def __init__(
+        self,
+        *names: str,
+        buffer: int = 1,
+        sample_freq: float = 1.0,
+        refresh_freq: float = 1.0,
+        channel_factory: ChannelFactory | None = None,
+        dispatch: Callable[[Callable[[], Any]], Any] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
+        wait_fn: Callable[[float], bool] | None = None,
+        auto_start: bool = True,
+    ) -> None:
+        """Initialize an XY buffer, wire channel signals, and optionally poll.
+
+        When ``sample_freq`` is ``0``, the sampler stays purely event-driven on
+        channel ``'changed'`` signals and does not spawn a worker thread.
+
+        :param names: Column names starting with the X PV name or ``'#'``.
+        :param buffer: Scalar buffer length (resized automatically for arrays).
+        :param sample_freq: Polling frequency in Hz, or ``0`` for event-driven.
+        :param refresh_freq: Refresh frequency in Hz when polling.
+        :param channel_factory: Optional Channel factory override.
+        :param dispatch: Optional UI-thread marshaler callable.
+        :param monotonic: Optional monotonic clock callable.
+        :param wall_clock: Optional wall-clock callable.
+        :param wait_fn: Optional wait callable for deterministic tests.
+        :param auto_start: When ``True``, starts polling if ``sample_freq > 0``.
+        """
+        xy_buf = XYBuffer(*names, buffer=buffer, sample_freq=sample_freq)
+        self.buffer: XYBuffer
+        self._event_driven: bool = bool(numpy.isclose(sample_freq, 0.0))
+        super().__init__(
+            xy_buf,
+            xy_buf.pv_names,
+            sample_freq=0.0 if self._event_driven else float(sample_freq),
+            refresh_freq=float(refresh_freq),
+            channel_factory=channel_factory,
+            dispatch=dispatch,
+            monotonic=monotonic,
+            wall_clock=wall_clock,
+            wait_fn=wait_fn,
+        )
+        for index, ch in enumerate(self.channels):
+            ch.connect('active', self._on_channel_active)
+            if self._event_driven:
+                ch.connect(
+                    'changed',
+                    lambda _ch, val, idx=index: self._on_channel_changed(idx, val),
+                )
+        if auto_start and not self._event_driven:
+            self.start()
+
+    def _on_channel_active(self, _channel: Channel, _connected: bool) -> None:
+        """Configure scalar vs. waveform array mode once all channels connect."""
+        if self._closed:
+            return
+        if self.channels and all(ch.is_active() for ch in self.channels):
+            max_count = max(ch.metadata.count for ch in self.channels)
+            self.buffer.configure_array_mode(max_count)
+
+    def _on_channel_changed(self, index: int, value: Any) -> None:
+        """Update a single column and trigger refresh in event-driven mode."""
+        if self._closed:
+            return
+        self.buffer.update_column(index, value)
+        self.request_refresh()
+
+    def sample_data(self) -> None:
+        """Sample all channels into the XY buffer (array or scalar mode)."""
+        values = [ch.value if ch.is_active() else None for ch in self.channels]
+        if self.buffer.arrays:
+            self.buffer.record_array_frame(values)
+        else:
+            self.buffer.record_scalar_row(values)

@@ -412,6 +412,23 @@ class TestGepicsChannelAdapter(unittest.TestCase):
         stub2.emit('changed', 99)
         self.assertEqual(seen2, [99])
 
+    def test_value_is_cached_without_touching_underlying_pv_on_read(self) -> None:
+        """GepicsChannelAdapter.value reads cached state without invoking pv.value."""
+        stub = _StubGepicsPV('DEV:CACHED', ctrlvars={'type': 'time_double', 'count': 1, 'value': 7.5})
+        adapter = GepicsChannelAdapter('DEV:CACHED', pv_factory=lambda _n: stub)
+
+        stub.emit('active', True)
+        self.assertEqual(adapter.value, 7.5)
+
+        stub.emit('changed', 9.25)
+        self.assertEqual(adapter.value, 9.25)
+        self.assertEqual(adapter.char_value, '9.25')
+
+        # Direct mutation on underlying stub without signal does not leak through
+        stub.value = -999.0
+        self.assertEqual(adapter.value, 9.25)
+        adapter.close()
+
 
 class TestChannelProvider(unittest.TestCase):
     """Verify process-level Channel provider defaults, switching, and context manager."""

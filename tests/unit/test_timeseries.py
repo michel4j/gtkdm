@@ -5,12 +5,20 @@ from __future__ import annotations
 import ast
 from datetime import datetime
 import inspect
+import threading
 import unittest
 
 import numpy
 
 from gtkdm import timeseries
-from gtkdm.timeseries import StripBuffer, TimeSeriesBuffer, XYBuffer
+from gtkdm.channels import ChannelMetadata, FakeChannelFactory
+from gtkdm.timeseries import (
+    StripBuffer,
+    StripSampler,
+    TimeSeriesBuffer,
+    XYBuffer,
+    XYSampler,
+)
 
 
 class TestTimeSeriesModulePurity(unittest.TestCase):
@@ -164,6 +172,196 @@ class TestXYBuffer(unittest.TestCase):
             TimeSeriesBuffer([])
         with self.assertRaises(ValueError):
             XYBuffer()
+
+
+class _FakeClock:
+    """Deterministic monotonic + wall clock for headless sampler tests."""
+
+    def __init__(self, *, limit: float, start_wall: float = 1000.0) -> None:
+        self.now: float = 0.0
+        self.limit: float = limit
+        self.start_wall: float = start_wall
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def wall(self) -> float:
+        return self.start_wall + self.now
+
+    def wait(self, timeout: float) -> bool:
+        self.now += timeout
+        return self.now > self.limit
+
+
+class TestTimeSeriesSamplers(unittest.TestCase):
+    """Verify StripSampler and XYSampler throttling, startup safety, event mode, and teardown."""
+
+    def test_strip_sampler_throttling_4hz_sample_1hz_refresh_over_3s(self) -> None:
+        """At 4 Hz sample and 1 Hz refresh over 3 s, exactly 3 refreshes are dispatched."""
+        factory = FakeChannelFactory()
+        pv_a = factory.pv('DEV:A')
+        pv_a.emit_active(True)
+        pv_a.emit_change(12.5)
+
+        clock = _FakeClock(limit=3.0)
+        refreshes: list[StripSampler] = []
+
+        sampler = StripSampler(
+            'DEV:A',
+            samples=20,
+            sample_freq=4.0,
+            refresh_freq=1.0,
+            channel_factory=factory,
+            monotonic=clock.monotonic,
+            wall_clock=clock.wall,
+            wait_fn=clock.wait,
+            auto_start=False,
+        )
+        sampler.add_listener(refreshes.append)
+        sampler._run_loop()
+
+        self.assertEqual(len(refreshes), 3)
+        y = sampler.y_data()
+        assert y is not None
+        valid_samples = int(numpy.sum(~numpy.isnan(y[:, 0])))
+        self.assertEqual(valid_samples, 12)
+        sampler.close()
+
+    def test_xy_sampler_throttling_4hz_sample_1hz_refresh_over_3s(self) -> None:
+        """XYSampler also dispatches exactly 3 refreshes in 3 s at 4 Hz / 1 Hz."""
+        factory = FakeChannelFactory()
+        pv_x = factory.pv('DEV:X')
+        pv_y = factory.pv('DEV:Y')
+        pv_x.emit_active(True)
+        pv_y.emit_active(True)
+        pv_x.emit_change(1.0)
+        pv_y.emit_change(2.0)
+
+        clock = _FakeClock(limit=3.0)
+        refreshes: list[XYSampler] = []
+
+        sampler = XYSampler(
+            'DEV:X',
+            'DEV:Y',
+            buffer=20,
+            sample_freq=4.0,
+            refresh_freq=1.0,
+            channel_factory=factory,
+            monotonic=clock.monotonic,
+            wall_clock=clock.wall,
+            wait_fn=clock.wait,
+            auto_start=False,
+        )
+        sampler.add_listener(refreshes.append)
+        sampler._run_loop()
+
+        self.assertEqual(len(refreshes), 3)
+        sampler.close()
+
+    def test_forced_immediate_sample_at_startup_has_no_init_race(self) -> None:
+        """Channels, names, offset, and history are ready before the worker thread runs."""
+        factory = FakeChannelFactory()
+        pv_a = factory.pv('DEV:A')
+        pv_a.emit_active(True)
+        pv_a.emit_change(5.5)
+
+        seed = StripBuffer('DEV:A', samples=4)
+        seed.record(500.0, [1.25])
+        history = seed.get_structured()
+
+        sampled_strip = threading.Event()
+        sampled_xy = threading.Event()
+
+        class _ImmediateStrip(StripSampler):
+            def _run_loop(self) -> None:
+                self.sample_data()
+                sampled_strip.set()
+
+        class _ImmediateXY(XYSampler):
+            def _run_loop(self) -> None:
+                self.sample_data()
+                sampled_xy.set()
+
+        strip = _ImmediateStrip(
+            'DEV:A',
+            samples=4,
+            data=history,
+            channel_factory=factory,
+            wall_clock=lambda: 501.0,
+        )
+        xy = _ImmediateXY('#', 'DEV:A', buffer=3, channel_factory=factory)
+
+        try:
+            self.assertTrue(sampled_strip.wait(timeout=1.0))
+            self.assertTrue(sampled_xy.wait(timeout=1.0))
+            sy = strip.y_data()
+            assert sy is not None
+            numpy.testing.assert_allclose(sy[:2, 0], [5.5, 1.25])
+            xy_y = xy.y_data()
+            assert xy_y is not None
+            self.assertEqual(xy_y[-1, 0], 5.5)
+        finally:
+            strip.close()
+            xy.close()
+
+    def test_xy_event_driven_mode_updates_without_worker_thread(self) -> None:
+        """sample_freq=0 stays event-driven on channel 'changed' with no worker thread."""
+        factory = FakeChannelFactory()
+        pv_wf = factory.pv('DEV:WF')
+
+        refreshes: list[XYSampler] = []
+        sampler = XYSampler(
+            '#',
+            'DEV:WF',
+            buffer=2,
+            sample_freq=0.0,
+            channel_factory=factory,
+        )
+        sampler.add_listener(refreshes.append)
+
+        self.assertIsNone(sampler._thread)
+
+        pv_wf.emit_active(True, metadata=ChannelMetadata(count=3))
+        self.assertTrue(sampler.buffer.arrays)
+        self.assertEqual(sampler.size, 3)
+
+        pv_wf.emit_change([10.0, 20.0, 30.0])
+        self.assertEqual(len(refreshes), 1)
+        numpy.testing.assert_allclose(sampler.x_data(), [0.0, 1.0, 2.0])
+        y = sampler.y_data()
+        assert y is not None
+        numpy.testing.assert_allclose(y[:, 0], [10.0, 20.0, 30.0])
+
+        sampler.close()
+        pv_wf.emit_change([99.0, 99.0, 99.0])
+        self.assertEqual(len(refreshes), 1)
+
+    def test_close_is_idempotent_stops_thread_quickly_and_closes_channels(self) -> None:
+        """close() wakes the worker immediately, joins cleanly, and detaches channels."""
+        factory = FakeChannelFactory()
+        pv_a = factory.pv('DEV:A')
+        pv_a.emit_active(True)
+        pv_a.emit_change(3.14)
+
+        sampler = StripSampler(
+            'DEV:A',
+            samples=5,
+            sample_freq=0.1,
+            refresh_freq=0.1,
+            channel_factory=factory,
+        )
+        worker = sampler._thread
+        self.assertIsNotNone(worker)
+        assert worker is not None
+        self.assertEqual(len(pv_a._handles), 1)
+
+        sampler.close(timeout=0.5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(pv_a._handles), 0)
+        self.assertTrue(sampler.closed)
+
+        # Second close is a safe no-op
+        sampler.close()
 
 
 if __name__ == '__main__':

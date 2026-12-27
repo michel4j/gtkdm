@@ -518,6 +518,8 @@ class GepicsChannelAdapter:
         self._name = name
         self._pv = factory(name)
         self._metadata = ChannelMetadata()
+        self._value: Any = None
+        self._char_value: str = ''
         self._closed = False
         self._dispatcher = _SignalDispatcher()
         self._pv_signal_handles: list[int] = [
@@ -533,14 +535,13 @@ class GepicsChannelAdapter:
 
     @property
     def value(self) -> Any:
-        """Return the latest PV value, or ``None`` if unavailable."""
-        return getattr(self._pv, 'value', None)
+        """Return the latest cached PV value, or ``None`` if unavailable."""
+        return self._value
 
     @property
     def char_value(self) -> str:
-        """Return the string representation of the latest PV value."""
-        val = getattr(self._pv, 'char_value', None)
-        return '' if val is None else str(val)
+        """Return the cached string representation of the latest PV value."""
+        return self._char_value
 
     @property
     def metadata(self) -> ChannelMetadata:
@@ -609,6 +610,18 @@ class GepicsChannelAdapter:
             self._metadata = ChannelMetadata()
             return
         self._metadata = _extract_metadata(raw_meta, self._pv)
+        if isinstance(raw_meta, dict) and raw_meta.get('value') is not None:
+            self._value = raw_meta['value']
+            if raw_meta.get('char_value') is not None:
+                self._char_value = str(raw_meta['char_value'])
+            elif not self._char_value:
+                self._char_value = str(self._value)
+        elif self._value is None:
+            val = getattr(self._pv, 'value', None)
+            if val is not None:
+                self._value = val
+                char_val = getattr(self._pv, 'char_value', None)
+                self._char_value = str(val) if char_val is None else str(char_val)
 
     def _on_pv_active(self, _pv: Any, connected: bool) -> None:
         """Refresh metadata on connect, then dispatch ``'active'`` subscribers."""
@@ -620,9 +633,15 @@ class GepicsChannelAdapter:
         self._dispatcher.dispatch('active', self, is_connected)
 
     def _on_pv_changed(self, _pv: Any, value: Any) -> None:
-        """Dispatch ``'changed'`` subscribers."""
+        """Cache the latest value and dispatch ``'changed'`` subscribers."""
         if self._closed:
             return
+        self._value = value
+        char_val = getattr(self._pv, 'char_value', None)
+        if char_val is None:
+            self._char_value = '' if value is None else str(value)
+        else:
+            self._char_value = str(char_val)
         self._dispatcher.dispatch('changed', self, value)
 
     def _on_pv_alarm(self, _pv: Any, alarm: Any) -> None:
