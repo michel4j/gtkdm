@@ -71,12 +71,12 @@ class TestDisplayAssetSearch(GtkTestCase):
         import gtkdm.widgets as widgets_mod
 
         self._widgets = widgets_mod
-        self._orig_editor = widgets_mod.EDITOR
+        self._orig_edit_mode = widgets_mod.Manager.edit_mode
         self._orig_search_paths = list(widgets_mod.Manager.search_paths)
         self._orig_registry = dict(widgets_mod.Manager.registry)
         self._orig_main_window = widgets_mod.Manager.main_window
         self._orig_symbol_registry = dict(widgets_mod.SymbolFrames.registry)
-        widgets_mod.EDITOR = False
+        widgets_mod.Manager.set_edit_mode(False)
         widgets_mod.Manager.registry.clear()
         widgets_mod.Manager.main_window = None
 
@@ -87,7 +87,7 @@ class TestDisplayAssetSearch(GtkTestCase):
         if self._widgets.Manager.main_window is not None:
             self._widgets.Manager.main_window.destroy()
         self.pump_events()
-        self._widgets.EDITOR = self._orig_editor
+        self._widgets.Manager.set_edit_mode(self._orig_edit_mode)
         self._widgets.Manager.search_paths = self._orig_search_paths
         self._widgets.Manager.registry.clear()
         self._widgets.Manager.registry.update(self._orig_registry)

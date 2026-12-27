@@ -45,6 +45,7 @@ class TestHeadlessBootstrap(unittest.TestCase):
             'import gtkdm\n'
             'import gtkdm.channels\n'
             'import gtkdm.binding\n'
+            'import gtkdm.loader\n'
             'import gtkdm.timeseries\n'
             'import gtkdm.utils\n'
             'import gtkdm.scripts\n'
@@ -111,7 +112,9 @@ class TestDisplayManagerLifecycle(unittest.TestCase):
             'widgets.Manager.start()  # idempotent\n'
             'after_second_start = {t.ident for t in threading.enumerate()}\n'
             'assert after_second_start == after_start_threads, "start() spawned duplicate thread"\n'
-            'widgets.Manager.stopped = True\n'
+            'widgets.Manager.stop()\n'
+            'after_stop_threads = {t.ident for t in threading.enumerate()}\n'
+            'assert after_stop_threads == before_threads, "monitor thread did not stop cleanly"\n'
         )
         _run_python(self, code, label='DisplayManager lifecycle check')
 

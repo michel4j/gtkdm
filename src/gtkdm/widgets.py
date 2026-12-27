@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -10,12 +9,11 @@ import signal
 import subprocess
 import threading
 import textwrap
-import time
 import zipfile
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 
 import cairo
 import gi
@@ -35,9 +33,7 @@ from matplotlib.backends.backend_gtk4agg import FigureCanvasGTK4Agg as FigureCan
 from matplotlib.figure import Figure
 from matplotlib.style import context as style_context
 
-import xml.etree.ElementTree as ET
-
-from . import utils, colors, version, PLUGIN_DIR
+from . import colors, loader, utils, version, PLUGIN_DIR
 from .binding import MultiPVBinding, PVBinding, format_value
 from .channels import Alarm as ChannelAlarm, is_live_channel_factory
 from .gtk_binding import apply_alarm_classes, attach_widget
@@ -75,32 +71,35 @@ def _bind_single_pv(
     return binding
 
 
-EDITOR = True
-
 UPDATE_INTERVAL = 0.25  # seconds, minimum time between updates
 FONT_SIZES = {
     -3: 'xxs', -2: 'xs', -1: 'sm', 0: 'md', 1: 'lg', 2: 'xl', 3: 'xxl'
 }
 
 
-
-
 class DisplayManager(object):
-    """Manages all displays"""
+    """Runtime manager for GTK 4 operator Displays and Detached Displays."""
 
     def __init__(self):
-        self.macros = {}
-        self.registry = {}
-        self.detached = {}
-        self.detach_queue = Queue()
+        self.macros: dict[str, str] = {}
+        self.registry: dict[str, Gtk.Window] = {}
+        self.detached: dict[str, subprocess.Popen] = {}
+        self.detach_queue: Queue[tuple[str, list[str]] | None] = Queue()
         self.main_window = None
         self.application = None
-        self.stopped = False
+        self.edit_mode: bool = True
+        self._stop_event = threading.Event()
+        self._monitor_thread: threading.Thread | None = None
         self._started = False
         self.command = ['gtkdm']
-        self.search_paths = [os.getcwd()] + [
-            p for p in os.environ.get('GTKDM_DISPLAY_PATH', '').split(os.pathsep) if p
-        ]
+        self.search_paths = loader.default_search_paths()
+
+    def set_edit_mode(self, enabled: bool) -> None:
+        """Enable or disable editor mode (suppresses navigation/shell launches).
+
+        :param enabled: ``True`` when running inside a designer/editor context.
+        """
+        self.edit_mode = bool(enabled)
 
     def start(self) -> None:
         """Register the ``SIGUSR1`` handler and start the external-process monitor thread.
@@ -109,9 +108,26 @@ class DisplayManager(object):
         """
         if self._started:
             return
+        self._stop_event.clear()
         self._started = True
         signal.signal(signal.SIGUSR1, self.present_handler)
-        threading.Thread(target=self.manage_externals, daemon=True).start()
+        self._monitor_thread = threading.Thread(target=self.manage_externals, daemon=True)
+        self._monitor_thread.start()
+
+    def stop(self, timeout: float = 0.5) -> None:
+        """Stop the external-process monitor thread cleanly.
+
+        Idempotent: safe to call multiple times or before :meth:`start`.
+
+        :param timeout: Maximum seconds to wait for the monitor thread to join.
+        """
+        self._stop_event.set()
+        self.detach_queue.put(None)
+        thread = self._monitor_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
+        self._monitor_thread = None
+        self._started = False
 
     def set_application(self, app) -> None:
         """Associate a :class:`Gtk.Application` with managed display windows.
@@ -120,45 +136,52 @@ class DisplayManager(object):
         """
         self.application = app
 
-    def set_command(self, args: list[str]):
-        """
-        Set the command line arguments used to launch the display
-        :param args: list of command line arguments like sys.argv
+    def set_command(self, args: list[str]) -> None:
+        """Set the command line arguments used to launch detached Displays.
+
+        :param args: List of command line arguments like ``sys.argv``.
         """
         self.command = args
 
-    def manage_externals(self):
-        while not self.stopped:
-            # first remove all stopped processes
+    def manage_externals(self) -> None:
+        """Monitor detached subprocesses and launch queued Detached Displays."""
+        while not self._stop_event.is_set():
             self.detached = {
                 key: proc for key, proc in self.detached.items()
                 if proc.poll() is None
             }
-            # now add new processes
-            if not self.detach_queue.empty():
-                key, args = self.detach_queue.get()
-                proc = subprocess.Popen(
-                    args,
-                    stdout=subprocess.DEVNULL,
-                    close_fds=True,
-                    preexec_fn=os.setsid,
-                    creationflags=0,
-                    stderr=subprocess.DEVNULL,
-                    stdin=subprocess.DEVNULL
-                )
-                self.detached[key] = proc
-            time.sleep(0.01)
+            try:
+                item = self.detach_queue.get(timeout=0.2)
+            except Empty:
+                continue
+            if item is None or self._stop_event.is_set():
+                break
+            key, args = item
+            proc = subprocess.Popen(
+                args,
+                stdout=subprocess.DEVNULL,
+                close_fds=True,
+                preexec_fn=os.setsid,
+                creationflags=0,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )
+            self.detached[key] = proc
 
-    def reset(self, macro_spec):
-        self.macros = utils.parse_macro_spec(macro_spec)
+    def reset(self, macro_spec) -> None:
+        """Replace base Display Macros from a specification string.
+
+        :param macro_spec: Macro string in ``"key=value,..."`` format.
+        """
+        self.macros = loader.parse_macro_spec(macro_spec)
 
     @staticmethod
     def get_display_dirs(widget) -> list[str]:
         """Return enclosing display directories for ``widget``, innermost first.
 
-        Walks up the widget hierarchy (following :meth:`Gtk.Popover.get_relative_to`
-        for popover menus) and collects the directory of every enclosing embedded
-        display or :class:`DisplayWindow` that has a recorded display path.
+        Walks up the widget hierarchy and collects the directory of every
+        enclosing embedded display or :class:`DisplayWindow` that has a
+        recorded display path.
 
         :param widget: GTK widget whose enclosing display directories should be found.
         :returns: Ordered, deduplicated list of absolute directory paths.
@@ -181,7 +204,7 @@ class DisplayManager(object):
             current = parent
         return dirs
 
-    def find_display(self, path, root_path=None):
+    def find_display(self, path, root_path=None) -> str | None:
         """Search for a display or child asset file and return its full path.
 
         :param path: Relative or absolute path to find.
@@ -189,62 +212,27 @@ class DisplayManager(object):
             directories to search before :attr:`search_paths`.
         :returns: Absolute path to the file, or ``None`` if not found.
         """
-        if not path:
-            return None
+        return loader.resolve_path(path, search_paths=self.search_paths, root_path=root_path)
 
-        extra_paths: list[str] = []
-        if root_path:
-            if isinstance(root_path, (str, os.PathLike)):
-                extra_paths = [os.fspath(root_path)]
-            else:
-                extra_paths = [os.fspath(p) for p in root_path if p]
-
-        search_locations: list[str] = []
-        seen: set[str] = set()
-        for loc in [*extra_paths, *self.search_paths]:
-            if loc and loc not in seen:
-                seen.add(loc)
-                search_locations.append(loc)
-
-        is_abs = os.path.isabs(path)
-        if is_abs and os.path.exists(path):
-            full_path = os.path.abspath(path)
-        elif not is_abs:
-            for display_path in search_locations:
-                candidate = os.path.join(display_path, path)
-                if os.path.exists(candidate):
-                    full_path = os.path.abspath(candidate)
-                    break
-            else:
-                full_path = None
-        else:
-            full_path = None
-
-        return full_path
-
-    def destroy_window(self, key):
+    def destroy_window(self, key) -> None:
         """Remove a closed window from the deduplication registry.
 
         :param key: Registry key.
         """
         self.registry.pop(key, None)
 
-    def present(self):
-        """
-        Present the main_window
-        """
+    def present(self) -> bool:
+        """Present ``main_window`` and return ``GLib.SOURCE_REMOVE`` for one-shot idle dispatch."""
         if self.main_window is not None:
             self.main_window.present()
+        return GLib.SOURCE_REMOVE
 
-
-    def present_handler(self, sig, frame):
-        """
-        Signal Handler for presenting main window
-        """
-        self.present()
+    def present_handler(self, sig, frame) -> None:
+        """POSIX ``SIGUSR1`` handler marshaling window presentation onto the GLib main loop."""
+        GLib.idle_add(self.present)
 
     def show_display(self, path, macros_spec="", main=False, multiple=False, detach=False, root_path=None):
-        """Show a display file.
+        """Show a Display file in a top-level window or Detached Display subprocess.
 
         :param path: Absolute or relative path to display file.
         :param macros_spec: Macro specification.
@@ -254,77 +242,54 @@ class DisplayManager(object):
         :param root_path: Optional parent display directory or sequence of
             directories to search first.
         """
-        global EDITOR
         if main:
-            EDITOR = False
+            self.edit_mode = False
 
-        # Resolve display path name
         full_path = self.find_display(path, root_path=root_path)
         if not full_path:
             logger.error(f'Display File {path} not found')
             return
-        directory, filename = os.path.split(full_path)
 
-        # Update macros
-        new_macros = {}
-        new_macros.update(self.macros)
-        new_macros.update(utils.parse_macro_spec(macros_spec))
-        new_macro_spec = utils.compress_macro(new_macros)
-        unique_text = f'{filename}{new_macro_spec}'.encode('utf-8')
-        key = hashlib.sha256(unique_text).hexdigest()
+        merged_macros, new_macro_spec = loader.merge_macros(self.macros, macros_spec)
+        key = loader.display_key(full_path, merged_macros)
 
         if detach:
             if multiple or key not in self.detached:
-                # add new external display
                 cmd = [self.command[0], full_path]
                 if new_macro_spec:
                     cmd.extend(['-m', new_macro_spec])
                 self.detach_queue.put((key, cmd))
             else:
-                # present existing external display
                 self.detached[key].send_signal(signal.SIGUSR1)
 
         elif multiple or key not in self.registry:
             logger.info(f"Loading: {full_path}...")
-            # Replace Top-level Window
-            tree = ET.parse(full_path)
-            w = tree.find(".//object[@class='GtkWindow']")
-            w.set('class', 'DisplayWindow')  # Switch to full Window
-            w.set('id', 'related_display')
-
-            try:
-                utils.update_properties(tree, new_macros)
-            except KeyError as e:
-                logger.warn(f'Macro {e} not specified for display "{filename}"')
-            data = (
-                    '<?xml version="1.0" encoding="UTF-8"?>\n' +
-                    ET.tostring(tree.getroot(), encoding='unicode', method='xml')
+            prepared = loader.prepare_window_display(
+                full_path,
+                base_macros=self.macros,
+                macros_spec=macros_spec,
+                search_paths=self.search_paths,
             )
-            with utils.working_dir(directory):
-                builder = Gtk.Builder.new_from_string(data, -1)
-                window = builder.get_object('related_display')
-                window.builder = builder
-                window.macros = new_macro_spec
-                window.set_subtitle(filename)
-                window.props.path = full_path
-                if self.application is not None:
-                    window.set_application(self.application)
-                if main:
-                    self.main_window = window
-                elif not multiple:
-                    self.registry[key] = window
-                    window.connect('unrealize', lambda _w: self.destroy_window(key))
-                window.present()
+            builder = Gtk.Builder.new_from_string(prepared.xml, -1)
+            window = builder.get_object(prepared.object_id)
+            window.builder = builder
+            window.macros = prepared.macro_spec
+            window.set_subtitle(prepared.filename)
+            window.props.path = prepared.full_path
+            if self.application is not None:
+                window.set_application(self.application)
+            if main:
+                self.main_window = window
+            elif not multiple:
+                self.registry[prepared.key] = window
+                window.connect('unrealize', lambda _w, k=prepared.key: self.destroy_window(k))
+            window.present()
         else:
-            # Show existing window
             window = self.registry[key]
             window.present()
 
-    def new_display(self, path, macros_spec=""):
-        pass
-
     def embed_display(self, frame, path, macros_spec="", root_path=None):
-        """Embed a display in a target frame.
+        """Embed a Display inside a target :class:`DisplayFrame` or :class:`DisplayWindow`.
 
         :param frame: Target :class:`DisplayFrame` or :class:`DisplayWindow` to embed display in.
         :param path: Relative or absolute path to the display file to embed.
@@ -344,42 +309,20 @@ class DisplayManager(object):
             logger.error('Display File {} not found'.format(path))
             return
 
-        directory, filename = os.path.split(full_path)
-        tree = ET.parse(full_path)
-        w = tree.find(".//object[@class='GtkWindow']/child/object[1]")
-        w.set('id', 'embedded_display')
-
-        # get list of non GtkWindow Top levels. These should be loaded.
-        top_levels = list(
-            {
-                element.get('id') for element in tree.findall("./object")
-            } - {
-                element.get('id') for element in tree.findall("./object[@class='GtkWindow']")
-            }
-        ) + ['embedded_display']
-
-        new_macros = {}
-        new_macros.update(self.macros)
-        new_macros.update(utils.parse_macro_spec(macros_spec))
-        new_macro_spec = utils.compress_macro(new_macros)
-        try:
-            utils.update_properties(tree, new_macros)
-        except KeyError as e:
-            logger.warn('Macro {} not specified for display "{}"'.format(e, filename))
-        data = (
-                '<?xml version="1.0" encoding="UTF-8"?>\n' +
-                ET.tostring(tree.getroot(), encoding='unicode', method='xml')
+        prepared = loader.prepare_embedded_display(
+            full_path,
+            base_macros=self.macros,
+            macros_spec=macros_spec,
+            search_paths=self.search_paths,
         )
-        with utils.working_dir(directory):
-            builder = Gtk.Builder()
-            builder.add_objects_from_string(data, top_levels)
-            display = builder.get_object('embedded_display')
-            display._display_path = full_path
-            frame.set_child(display)
-            # If reloading main window, frame will be a DisplayWindow, keep reference to builder
-            if isinstance(frame, DisplayWindow):
-                frame.builder = builder
-                frame.macros = new_macro_spec
+        builder = Gtk.Builder()
+        builder.add_objects_from_string(prepared.xml, list(prepared.top_levels))
+        display = builder.get_object(prepared.object_id)
+        display._display_path = prepared.full_path
+        frame.set_child(display)
+        if isinstance(frame, DisplayWindow):
+            frame.builder = builder
+            frame.macros = prepared.macro_spec
 
 
 Manager = DisplayManager()
@@ -2588,7 +2531,7 @@ class DisplayButton(Gtk.Box):
         self.button.add_css_class('button')
 
     def on_clicked(self, button):
-        if self.display and not EDITOR:
+        if self.display and not Manager.edit_mode:
             root_path = Manager.get_display_dirs(self)
             if self.frame:
                 Manager.embed_display(self.frame, self.display, macros_spec=self.macros, root_path=root_path)
@@ -2747,7 +2690,7 @@ class DisplayMenuItem(Gtk.Box):
 
     def on_clicked(self, obj):
         _popdown_enclosing_popover(self)
-        if self.file and not EDITOR:
+        if self.file and not Manager.edit_mode:
             Manager.show_display(
                 self.file,
                 macros_spec=self.macros,
@@ -2778,7 +2721,7 @@ class ShellMenuItem(Gtk.Box):
 
     def on_clicked(self, button):
         _popdown_enclosing_popover(self)
-        if self.command and not EDITOR:
+        if self.command and not Manager.edit_mode:
             if self.proc:
                 self.proc.poll()
             if self.multiple or self.proc is None or self.proc.returncode is not None:

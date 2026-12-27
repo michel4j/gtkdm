@@ -62,10 +62,10 @@ class TestPlotAlignmentAndCleanup(GtkTestCase):
             with open(spec_path, 'w', encoding='utf-8') as handle:
                 handle.write(spec_yaml)
 
-            # 1. Default NoOpChannel -> no XYSampler instantiated even if EDITOR is False
+            # 1. Default NoOpChannel -> no XYSampler instantiated even if edit_mode is False
             reset_channel_factory()
             with (
-                mock.patch.object(widgets_mod, 'EDITOR', False),
+                mock.patch.object(widgets_mod.Manager, 'edit_mode', False),
                 mock.patch.object(widgets_mod, 'XYSampler') as xy_mock,
             ):
                 plot = Plot()
@@ -78,7 +78,7 @@ class TestPlotAlignmentAndCleanup(GtkTestCase):
             pv_x = factory.pv('DEV:X')
             pv_y = factory.pv('DEV:Y')
             with (
-                mock.patch.object(widgets_mod, 'EDITOR', True),
+                mock.patch.object(widgets_mod.Manager, 'edit_mode', True),
                 use_channel_factory(factory),
             ):
                 plot = Plot()

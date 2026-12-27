@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import signal
 import tempfile
 import unittest
+from unittest import mock
 
 from tests.gtk.harness import GtkTestCase
 
@@ -35,11 +37,11 @@ class TestDisplayRuntimeGtk4(GtkTestCase):
         import gtkdm.widgets as widgets_mod
 
         self._widgets = widgets_mod
-        self._orig_editor = widgets_mod.EDITOR
+        self._orig_edit_mode = widgets_mod.Manager.edit_mode
         self._orig_registry = dict(widgets_mod.Manager.registry)
         self._orig_main = widgets_mod.Manager.main_window
         self._orig_macros = dict(widgets_mod.Manager.macros)
-        widgets_mod.EDITOR = False
+        widgets_mod.Manager.set_edit_mode(False)
         widgets_mod.Manager.registry.clear()
         widgets_mod.Manager.main_window = None
         widgets_mod.Manager.macros = {}
@@ -50,7 +52,7 @@ class TestDisplayRuntimeGtk4(GtkTestCase):
         if self._widgets.Manager.main_window is not None:
             self._widgets.Manager.main_window.destroy()
         self.pump_events()
-        self._widgets.EDITOR = self._orig_editor
+        self._widgets.Manager.set_edit_mode(self._orig_edit_mode)
         self._widgets.Manager.registry.clear()
         self._widgets.Manager.registry.update(self._orig_registry)
         self._widgets.Manager.main_window = self._orig_main
@@ -126,6 +128,59 @@ class TestDisplayRuntimeGtk4(GtkTestCase):
             win.destroy()
             self.pump_events()
             self.assertEqual(len(self._widgets.Manager.registry), 0)
+
+    def test_sigusr1_present_handler_marshals_to_glib_main_loop(self) -> None:
+        """present_handler schedules present() via GLib.idle_add and returns SOURCE_REMOVE."""
+        mgr = self._widgets.DisplayManager()
+        fake_win = mock.Mock()
+        mgr.main_window = fake_win
+
+        with mock.patch.object(self._widgets.GLib, 'idle_add') as idle_mock:
+            mgr.present_handler(signal.SIGUSR1, None)
+            idle_mock.assert_called_once_with(mgr.present)
+
+        result = mgr.present()
+        fake_win.present.assert_called_once_with()
+        self.assertEqual(result, self._widgets.GLib.SOURCE_REMOVE)
+
+    def test_detached_monitor_launches_subprocess_and_stops_cleanly(self) -> None:
+        """manage_externals launches queued Detached Displays and stop() exits promptly."""
+        mgr = self._widgets.DisplayManager()
+        fake_proc = mock.Mock()
+        fake_proc.poll.return_value = None
+
+        with mock.patch.object(self._widgets.subprocess, 'Popen', return_value=fake_proc) as popen_mock:
+            mgr.start()
+            try:
+                mgr.detach_queue.put(('k1', ['gtkdm', '/tmp/a.ui']))
+                # Wait briefly for worker to consume the queued item
+                import time
+                deadline = time.monotonic() + 1.0
+                while 'k1' not in mgr.detached and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertIn('k1', mgr.detached)
+                popen_mock.assert_called_once()
+            finally:
+                mgr.stop(timeout=1.0)
+            self.assertIsNone(mgr._monitor_thread)
+            self.assertFalse(mgr._started)
+
+    def test_edit_mode_suppresses_display_button_launch(self) -> None:
+        """DisplayButton ignores clicks when Manager.edit_mode is True."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target_ui = os.path.join(tmpdir, 'target.ui')
+            _write_gtk4_ui(target_ui, '      <object class="GtkLabel" id="lbl"/>')
+
+            btn = self._widgets.DisplayButton()
+            btn.props.display = target_ui
+            self._widgets.Manager.set_edit_mode(True)
+            btn.on_clicked(btn.button)
+            self.assertEqual(len(self._widgets.Manager.registry), 0)
+
+            self._widgets.Manager.set_edit_mode(False)
+            btn.on_clicked(btn.button)
+            self.pump_events()
+            self.assertEqual(len(self._widgets.Manager.registry), 1)
 
 
 if __name__ == '__main__':
