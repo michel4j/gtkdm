@@ -117,61 +117,23 @@ def editor():
 
 
 def migrate_file(filename):
+    """Migrate a single ``.ui`` Display file in place, saving a ``.bk`` backup.
+
+    :param filename: Path to the ``.ui`` Display file.
+    :returns: ``True`` if the file was modified, ``False`` otherwise.
+    """
     tree = ET.parse(filename)
-    modified = False
-
-    # rename classes
-    for obj_type, to_rename in migrations.RENAME['classes'].items():
-        selector = f".//object[@class='{obj_type}']"
-        for obj in tree.findall(selector):
-            obj_class = obj.attrib['class']
-            if obj_class in to_rename:
-                new_name = to_rename[obj_class]
-                obj.attrib['class'] = new_name
-                logger.info(f"Renaming:  {obj_class} to {new_name}")
-                modified = True
-
-    # remove classes
-    for obj_type, to_remove in migrations.REMOVE['classes']:
-        selector = f".//object[@class='{obj_type}']"
-        for obj in tree.findall(selector):
-            obj_class = obj.attrib['class']
-            if obj_class in to_remove:
-                tree.remove(obj)
-                logger.info(f"Removing:  {obj_class}")
-                modified = True
-
-    # rename properties
-    for obj_type, to_rename in migrations.RENAME['properties'].items():
-        selector = f".//object[@class='{obj_type}']"
-        for obj in tree.findall(selector):
-            for prop in obj.findall('property'):
-                prop_name = prop.attrib['name']
-
-                if prop_name in to_rename:
-                    new_name = to_rename[prop_name]
-                    prop.attrib['name'] = new_name
-                    logger.info(f"Renaming:  {obj_type}.{prop_name} to {obj_type}.{new_name}")
-                    modified = True
-
-    # remove properties
-    for obj_type, to_remove in migrations.REMOVE['properties'].items():
-        selector = f".//object[@class='{obj_type}']"
-        for obj in tree.findall(selector):
-            for prop in obj.findall('property'):
-                prop_name = prop.attrib['name']
-                if prop_name in to_remove:
-                    obj.remove(prop)
-                    logger.info(f"Removing:  {obj_type}.{prop_name}")
-                    modified = True
+    modified = migrations.migrate_tree(tree)
 
     if modified:
+        ET.indent(tree, space='  ')
         backup_file = f'{filename}.bk'
         os.rename(filename, backup_file)
-        tree.write(filename, encoding='utf-8')
+        tree.write(filename, encoding='utf-8', xml_declaration=True)
         logger.info(f'{filename} overwritten. Previous file backed-up as {backup_file}')
     else:
         logger.info(f"No changes. {filename} not modified!")
+    return modified
 
 
 def migrate():
