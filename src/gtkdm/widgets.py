@@ -628,7 +628,7 @@ class DisplayFrame(Gtk.Box):
         top_level = self.get_root()
         if self.display and isinstance(top_level, DisplayWindow):
             try:
-                self.display = self.display.format(**utils.parse_macro_spec(self.macros))
+                self.display = self.display.format(**loader.parse_macro_spec(self.macros))
             except KeyError as e:
                 logger.warn('Macro {} not specified for display "{}": {}'.format(e, self.display, self.macros))
             Manager.embed_display(self, self.display, macros_spec=self.macros)
@@ -2905,7 +2905,7 @@ class Plot(Gtk.Box):
         else:
             specs = {}
 
-        macros = utils.parse_macro_spec(self.macros)
+        macros = loader.parse_macro_spec(self.macros)
         if macros:
 
             for field in ['x-label', 'y-label', 'y1-label', 'y2-label']:

@@ -26,7 +26,7 @@ from matplotlib import pyplot
 
 from matplotlib.markers import MarkerStyle
 
-from . import version, colors
+from . import colors, loader, version
 from .timeseries import StripSampler
 from .utils import logger
 from .gui import Column, ColumnType, Table, Validator, FormField, Form
@@ -912,12 +912,12 @@ class ChartWindow(Adw.ApplicationWindow):
 
 
 class ChartManager(object):
-    """Manages all displays"""
+    """Manages Strip Chart windows and chart specification file lookup."""
 
     def __init__(self):
         self.macros = {}
         self.registry = {}
-        self.search_paths = [os.getcwd()] + os.environ.get('GTKDM_DISPLAY_PATH', '').split(':')
+        self.search_paths = loader.default_search_paths()
         self.windows = []
         self.application = None
 
@@ -925,33 +925,15 @@ class ChartManager(object):
         """Associate an ``Adw.Application`` / ``Gtk.Application`` with chart windows."""
         self.application = app
 
-    def find_chart(self, path, root_path=None):
+    def find_chart(self, path, root_path=None) -> str | None:
+        """Search for a Strip Chart file and return its normalized absolute path.
+
+        :param path: Relative or absolute path to find.
+        :param root_path: Optional directory or sequence of directories to
+            search before :attr:`search_paths`.
+        :returns: Absolute path to the chart file, or ``None`` if not found.
         """
-        Search for the chart file and return the full path
-        :param path: relative or absolute path to find
-        :param root_path: top-level path of display frame to search first.
-        :return: Full path to display file, or None if not found
-
-        """
-
-        if path is None:
-            return
-
-        search_locations = self.search_paths if not root_path else [root_path] + self.search_paths
-        is_abs = os.path.isabs(path)
-        if is_abs and os.path.exists(path):
-            full_path = path
-        elif not is_abs:
-            for display_path in search_locations:
-                full_path = os.path.join(display_path, path)
-                if os.path.exists(full_path):
-                    break
-            else:
-                full_path = None
-        else:
-            full_path = None
-
-        return full_path
+        return loader.resolve_path(path, search_paths=self.search_paths, root_path=root_path)
 
     def load_chart(self, path=None):
         """

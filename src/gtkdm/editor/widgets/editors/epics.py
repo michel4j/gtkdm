@@ -13,7 +13,7 @@ gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, Gio, GObject, Gtk  # noqa: E402
 
 from gtkdm import colors as gtkdm_colors  # noqa: E402
-from gtkdm.utils import parse_macro_spec  # noqa: E402
+from gtkdm.loader import default_search_paths, parse_macro_spec  # noqa: E402
 
 PV_PROPERTIES: set[str] = {
     'channel',
@@ -37,16 +37,7 @@ ASSET_PROPERTY_FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
 
 def find_display_search_dirs() -> list[Path]:
     """Return existing directories from ``GTKDM_DISPLAY_PATH`` plus CWD."""
-    raw = [os.getcwd(), *os.environ.get('GTKDM_DISPLAY_PATH', '').split(os.pathsep)]
-    dirs: list[Path] = []
-    seen: set[str] = set()
-    for entry in raw:
-        if entry and entry not in seen:
-            p = Path(entry)
-            if p.is_dir():
-                seen.add(entry)
-                dirs.append(p)
-    return dirs
+    return [Path(entry) for entry in default_search_paths() if Path(entry).is_dir()]
 
 
 class PVEntry(Gtk.Entry):

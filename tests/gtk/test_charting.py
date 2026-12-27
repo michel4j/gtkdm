@@ -126,6 +126,26 @@ class TestChartingAndGuiGtk4(GtkTestCase):
         finally:
             reset_channel_factory()
 
+    def test_chart_manager_find_chart_uses_shared_loader(self) -> None:
+        """ChartManager.find_chart honors root_path sequences and returns normalized paths."""
+        import tempfile
+        from gtkdm import charting
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dir_a = os.path.join(tmpdir, 'a')
+            dir_b = os.path.join(tmpdir, 'b')
+            os.makedirs(dir_a)
+            os.makedirs(dir_b)
+            chart_file = os.path.join(dir_b, 'trend.stp')
+            with open(chart_file, 'w', encoding='utf-8') as handle:
+                handle.write('')
+
+            mgr = charting.ChartManager()
+            mgr.search_paths = []
+            found = mgr.find_chart('trend.stp', root_path=[dir_a, dir_b])
+            self.assertEqual(found, os.path.abspath(chart_file))
+            self.assertIsNone(mgr.find_chart('missing.stp', root_path=[dir_a, dir_b]))
+
 
 if __name__ == '__main__':
     unittest.main()
