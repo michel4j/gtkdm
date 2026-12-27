@@ -1,18 +1,27 @@
+"""Shared GTK 4 table and form helpers for GtkDM charting and editor UIs."""
+
+from __future__ import annotations
+
 import contextlib
 import re
 import unicodedata
 from collections import namedtuple
 from enum import Enum, EnumMeta
+from typing import Any
 
-from gi.repository import GObject, Gtk, Pango, Gdk
+import gi
 
-from . import colors
+gi.require_version('Gtk', '4.0')
+gi.require_version('Gdk', '4.0')
+from gi.repository import Gdk, Gio, GObject, Gtk  # noqa: E402
 
 Column = namedtuple('Column', ['title', 'type', 'text', 'expand', 'editable', 'min_width'])
 Column.__new__.__defaults__ = (None,) * len(Column._fields)
 
 
 class ColumnType(Enum):
+    """Supported column value types for :class:`Table`."""
+
     TEXT, TOGGLE, ICON, FLOAT, INT, COLOR = range(6)
 
 
@@ -22,524 +31,320 @@ DATA_TYPES = {
     ColumnType.ICON: str,
     ColumnType.INT: int,
     ColumnType.FLOAT: float,
-    ColumnType.COLOR: str
+    ColumnType.COLOR: str,
 }
 
 
+class TableRow(GObject.Object):
+    """GObject row item wrapping a mutable ``dict`` for :class:`Gtk.ColumnView`."""
+
+    __gtype_name__ = 'GtkDMTableRow'
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        super().__init__()
+        self.data = dict(data)
+
+
+def _rgba_to_hex(rgba: Gdk.RGBA) -> str:
+    """Convert a ``Gdk.RGBA`` into a ``#rrggbb`` hex color string."""
+    r = max(0, min(255, round(rgba.red * 255)))
+    g = max(0, min(255, round(rgba.green * 255)))
+    b = max(0, min(255, round(rgba.blue * 255)))
+    return f'#{r:02x}{g:02x}{b:02x}'
+
+
 class Table(GObject.GObject):
-    Columns = {
+    """GTK 4 ``Gtk.ColumnView`` + ``Gio.ListStore`` table controller.
+
+    Provides declarative ``Columns`` definitions with editable text, numeric,
+    toggle, icon, and color cells shared between Strip Chart configuration and
+    editor inspectors.
+    """
+
+    Columns: dict[str, Column] = {
         'a': Column(title='A', type=ColumnType.TEXT, text='{}', expand=True, editable=False),
         'b': Column(title='B', type=ColumnType.TOGGLE, text='{:0.3f}', expand=False, editable=False),
     }
-    Icons = {  # (icon-name, color)
-        'a': ('', '#770000'),
-        'b': ('', '#770000'),
-    }
+    Icons: dict[str, tuple[str, str]] = {}
     tooltips = None
-    parent = 'a'  # The column used to group items under the same parent
-    flat = False  # whether tree is flat single level or not
+    parent = 'a'
+    flat = True
     single_click = False
     select_multiple = False
-    sortable = True
+    sortable = False
 
-    def __init__(self, view, model=None, colormap=None):
+    __gsignals__ = {
+        'row-changed': (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+    }
+
+    def __init__(self, view: Gtk.ColumnView, model: Gio.ListStore | None = None, colormap=None) -> None:
         super().__init__()
         self.keys = tuple(self.Columns.keys())
         self.types = tuple(DATA_TYPES[c.type] for c in self.Columns.values())
-
-        if not model:
-            self.model = Gtk.TreeStore(*self.types)  # make a new model if none is provided
-        else:
-            self.model = model
-
+        self.store = model if model is not None else Gio.ListStore.new(TableRow)
+        self.selection = (
+            Gtk.MultiSelection.new(self.store)
+            if self.select_multiple
+            else Gtk.SingleSelection.new(self.store)
+        )
         self.view = view
-        self.view.props.enable_grid_lines = Gtk.TreeViewGridLines.BOTH
-        self.view.set_model(self.model)
-        self.column_info = {}
-        self.add_columns()
-        self.selection = self.view.get_selection()
-        if self.select_multiple:
-            self.selection.set_mode(Gtk.SelectionMode.MULTIPLE)
-        self.selection.connect('changed', self.do_selection_changed)
-        self.model.connect('row-changed', self.row_changed)
-        self.model.connect('row-deleted', self.row_deleted)
-        self.model.connect('row-inserted', self.row_inserted)
-        self.view.props.activate_on_single_click = self.single_click
-        self.view.connect('row-activated', self.row_activated)
-        self.view.connect('row-activated', self.color_activated)
+        self.view.set_model(self.selection)
+        self.view.set_show_column_separators(True)
+        self.view.set_show_row_separators(True)
+        self._color_dialog = Gtk.ColorDialog()
+        self._build_columns()
 
-    def size(self):
-        return len(self.model)
+    def _build_columns(self) -> None:
+        """Create and append ``Gtk.ColumnViewColumn`` instances for :attr:`Columns`."""
+        for key, col_spec in self.Columns.items():
+            factory = Gtk.SignalListItemFactory()
+            factory.connect('setup', self._on_setup_cell, key, col_spec)
+            factory.connect('bind', self._on_bind_cell, key, col_spec)
+            factory.connect('unbind', self._on_unbind_cell)
 
-    def add_item(self, item, add_parent=True):
-        """
-        Add an item to the tree
-        :param item: a dict
-        :return: a tuple of Gtk.TreePath objects for (parent, child), parent path is None for flat trees
-        """
-        if not self.flat:
-            parent_path = None
-            parent_itr = self.find_parent_iter(item)
-            if parent_itr:
-                if not self.model.iter_has_child(parent_itr) and add_parent:
-                    row = list(self.model[parent_itr])
-                    self.model.append(parent_itr, row=row)
-                parent_path = self.model.get_path(parent_itr)
+            col = Gtk.ColumnViewColumn(title=col_spec.title or '', factory=factory)
+            col.set_expand(bool(col_spec.expand))
+            col.set_resizable(True)
+            if col_spec.min_width:
+                col.set_fixed_width(int(col_spec.min_width))
+            self.view.append_column(col)
+
+    def _on_setup_cell(
+        self,
+        _factory: Gtk.SignalListItemFactory,
+        list_item: Gtk.ListItem,
+        key: str,
+        spec: Column,
+    ) -> None:
+        """Construct the cell widget for ``spec.type``."""
+        if spec.type == ColumnType.TOGGLE:
+            widget = Gtk.CheckButton(halign=Gtk.Align.CENTER)
+        elif spec.type == ColumnType.COLOR:
+            widget = Gtk.ColorDialogButton(dialog=self._color_dialog)
+        elif spec.type == ColumnType.ICON:
+            widget = Gtk.Image()
+        elif spec.editable:
+            widget = Gtk.Entry(has_frame=False, hexpand=True)
         else:
-            parent_itr = parent_path = None
+            widget = Gtk.Label(xalign=0.0, hexpand=True)
+        list_item.set_child(widget)
 
-        row = [item.get(key) for key in self.keys]
-        child_itr = self.model.append(parent_itr, row=row)
-        child_path = self.model.get_path(child_itr)
+    def _on_bind_cell(
+        self,
+        _factory: Gtk.SignalListItemFactory,
+        list_item: Gtk.ListItem,
+        key: str,
+        spec: Column,
+    ) -> None:
+        """Bind a :class:`TableRow` value into the cell widget."""
+        row: TableRow = list_item.get_item()
+        widget = list_item.get_child()
+        val = row.data.get(key)
+        handlers: list[int] = []
 
-        return parent_path, child_path
+        if spec.type == ColumnType.TOGGLE:
+            widget.set_active(bool(val))
 
-    def find_parent_iter(self, item):
-        """
-        Find the parent row for a given item.
-        :param item: a dict of values for the item about to be added
-        :return: a Gtk.TreeItr or None pointing to the parent row
-        """
-        parent_key = self.keys[self.parent.value]
-        parent = self.model.get_iter_first()
-        while parent:
-            if self.model[parent][self.parent.value] == item.get(parent_key):
-                break
-            parent = self.model.iter_next(parent)
-        return parent
+            def _on_toggled(btn: Gtk.CheckButton) -> None:
+                row.data[key] = btn.get_active()
+                self.emit('row-changed', row.data)
 
-    def add_items(self, items):
-        """
-        Add a list of items to the data store
-        :param items: a list of dicts corresponding to the items
-        :return: number of groups added
-        """
-        groups = set()
-        for item in items:
-            parent_path, child_path = self.add_item(item)
-            groups.add(parent_path)
-        return len(groups)
-
-    def row_to_dict(self, row):
-        """
-        Convert a model row into a dictionary
-        :param row: TreeModelRow
-        :return: dict representing the item
-        """
-        return dict(zip(self.keys, row))
-
-    def get_item(self, itr):
-        """
-        Retrieve the item pointed to by itr
-        :param itr: Gtk.TreeItr
-        :return:  dict representing the item
-        """
-        return self.row_to_dict(self.model[itr])
-
-    def get_items(self, itr=None):
-        """
-        Retrieve all items under the given parent, if itr is a child, retrieve all siblings. For flat
-        Trees, the list will contain a single item.
-        :param itr: Gtk.TreeItr or none to retrieve everything
-        :return:  a list of dicts representing the children or siblings
-        """
-        items = []
-        if itr is None and self.flat:
-            itr = self.model.get_iter_first()
-            while itr:
-                item = self.get_item(itr)
-                itr = self.model.iter_next(itr)
-                items.append(item)
-        elif iter is not None and not self.flat:
-            if self.model.iter_has_child(itr):
-                parent_itr = itr
-            else:
-                parent_itr = self.model.iter_parent(itr)
-            itr = self.model.iter_children(parent_itr)
-            while itr:
-                item = self.get_item(itr)
-                itr = self.model.iter_next(itr)
-                items.append(item)
-        else:
-            item = self.get_item(itr)
-            items.append(item)
-        return items
-
-    def clear(self):
-        """
-        Remove all items from the data store
-        """
-        self.model.clear()
-
-    def clear_selection(self):
-        """Remove all selected items"""
-        model, selected = self.selection.get_selected_rows()
-        for path in selected:
-            row = model[path]
-            model.remove(row.iter)
-
-    def make_parent(self, row):
-        """
-        Make a parent item for a given item
-        :param row: a dict for an item
-        :return: a dict suitable for adding to the model as a parent
-        """
-        parent_row = [''] * len(self.keys)
-        parent_row[0] = row[self.keys.index(self.parent)]
-        return parent_row
-
-    def add_columns(self):
-        """
-        Add Columns to the TreeView and link all signals
-        """
-
-        for data, (name, cell) in enumerate(self.Columns.items()):
-            if cell.type == ColumnType.TOGGLE:
-                renderer = Gtk.CellRendererToggle(activatable=True)
-                renderer.connect('toggled', self.row_toggled, data)
-                column = Gtk.TreeViewColumn(title=cell.title, cell_renderer=renderer, active=data)
-                column.props.sizing = Gtk.TreeViewColumnSizing.FIXED
-                column.set_fixed_width(32)
-                self.view.append_column(column)
-            elif cell.type == ColumnType.COLOR:
-                renderer = Gtk.CellRendererText()
-                column = Gtk.TreeViewColumn(title=cell.title, cell_renderer=renderer)
-                column.props.sizing = Gtk.TreeViewColumnSizing.FIXED
-                column.set_fixed_width(32)
-                column.set_cell_data_func(renderer, self.format_color, data)
-                self.view.append_column(column)
-            elif cell.type == ColumnType.ICON:
-                renderer = Gtk.CellRendererPixbuf()
-                column = Gtk.TreeViewColumn(title=cell.title, cell_renderer=renderer)
-                column.props.sizing = Gtk.TreeViewColumnSizing.FIXED
-                column.set_fixed_width(32)
-                column.set_cell_data_func(renderer, self.format_icon, data)
-                self.view.append_column(column)
-            else:  # [ColumnType.TEXT, ColumnType.FLOAT, ColumnType.INT]:
-                renderer = Gtk.CellRendererText()
-                column = Gtk.TreeViewColumn(title=cell.title, cell_renderer=renderer, text=data, editable=cell.editable)
-                column.props.sizing = Gtk.TreeViewColumnSizing.FIXED
-                renderer.props.ellipsize = Pango.EllipsizeMode.END
-                column.set_expand(cell.expand)
-                if self.sortable:
-                    column.set_sort_column_id(data)
-
-                if cell.editable:
-                    renderer.connect('edited', self.cell_edited, data)
-
-                column.set_cell_data_func(renderer, self.format_cell, name)
-                if cell.type in [ColumnType.FLOAT, ColumnType.INT]:
-                    renderer.set_alignment(0.9, 0.1)
-                if cell.min_width:
-                    column.set_min_width(cell.min_width)
-                self.view.append_column(column)
-
-            self.column_info[column] = {
-                'index': data,
-                'cell': cell
-            }
-            if self.tooltips:
-                self.view.set_tooltip_column(self.tooltips.value)
-
-    def format_color(self, column, renderer, model, itr, data):
-        """
-        Format a color color based on a string specification
-        :param column: Gtk.TreeViewColumn
-        :param renderer: Gtk.CellRenderer
-        :param model: Gtk.TreeModel
-        :param itr: Gtk.TreeIter
-        :param data:    Column
-        :return:
-        """
-        if model.iter_has_child(itr):
-            renderer.set_property('text', '')
-        else:
-            value = model[itr][data]
-            color = Gdk.RGBA()
-            color.parse(value)
-            renderer.set_property("foreground-rgba", color)
-            renderer.set_property("text", "█")
-
-    def format_icon(self, column, renderer, model, itr, data):
-        """
-        Format an icon based on a field value
-        :param column: Gtk.TreeViewColumn
-        :param renderer: Gtk.CellRenderer
-        :param model: Gtk.TreeModel
-        :param itr: Gtk.TreeIter
-        :param data:    column
-        :return:
-        """
-        if model.iter_has_child(itr):
-            renderer.set_property('icon-name', None)
-        else:
-            value = model[itr][data]
-            name, color = self.Icons.get(value, (None, '#ffffff'))
+            handlers.append(widget.connect('toggled', _on_toggled))
+        elif spec.type == ColumnType.COLOR:
             rgba = Gdk.RGBA()
-            rgba.parse(color)
-            theme = Gtk.IconTheme.get_default()
-            info = theme.lookup_icon(name, 16, Gtk.IconLookupFlags.FORCE_SYMBOLIC)
-            icon, is_symbolic = info.load_symbolic(rgba, None, None, None)
-            renderer.props.pixbuf = icon
+            if val:
+                rgba.parse(str(val))
+            widget.set_rgba(rgba)
 
-    def format_cell(self, column, renderer, model, itr, name):
-        """
-        Method to format cell when values change
-        :param column: Gtk.TreeViewColumn
-        :param renderer: Gtk.CellRenderer
-        :param model: Gtk.TreeModel
-        :param itr: Gtk.TreeIter
-        :param name:  column name
-        :return:
-        """
-        data = self.keys.index(name)
-        cell = self.Columns[name]
-        if model.iter_has_child(itr):
-            parent_row = self.make_parent(model[itr])
-            renderer.set_property('text', parent_row[data])
+            def _on_color(btn: Gtk.ColorDialogButton, _pspec: Any) -> None:
+                row.data[key] = _rgba_to_hex(btn.get_rgba())
+                self.emit('row-changed', row.data)
+
+            handlers.append(widget.connect('notify::rgba', _on_color))
+        elif spec.type == ColumnType.ICON:
+            widget.set_from_icon_name(str(val or ''))
+        elif spec.editable:
+            fmt = spec.text or '{}'
+            text = '' if val is None else fmt.format(val)
+            widget.set_text(text)
+
+            def _commit(entry: Gtk.Entry, *_args: Any) -> None:
+                raw = entry.get_text()
+                try:
+                    if spec.type == ColumnType.FLOAT:
+                        row.data[key] = float(raw)
+                    elif spec.type == ColumnType.INT:
+                        row.data[key] = int(raw)
+                    else:
+                        row.data[key] = raw
+                    self.emit('row-changed', row.data)
+                except ValueError:
+                    pass
+
+            handlers.append(widget.connect('changed', _commit))
         else:
-            renderer.set_property('text', cell.text.format(model[itr][data]))
+            fmt = spec.text or '{}'
+            widget.set_text('' if val is None else fmt.format(val))
 
-    def row_toggled(self, cell, path, data):
-        """
-        Method to handle toggling of cells
-        :param cell: Gtk.CellRendererToggle
-        :param path: Gtk.TreePath
-        :param data: column
-        :return:
-        """
-        model = self.view.get_model()
-        model[path][data] = not self.model[path][data]
+        list_item._gtkdm_handlers = (widget, handlers)
 
-    def cell_edited(self, cell, path, text, data):
-        """
-        Method to handle editing of cells
-        :param cell: Gtk.CellRendererText
-        :param path: Gtk.TreePath
-        :param text: new text
-        :return:
-        """
-        model = self.view.get_model()
-        try:
-            value = self.types[data](text)
-        except ValueError:
-            pass
-        else:
-            model[path][data] = value
+    def _on_unbind_cell(
+        self,
+        _factory: Gtk.SignalListItemFactory,
+        list_item: Gtk.ListItem,
+    ) -> None:
+        """Disconnect signal handlers before cell recycling."""
+        info = getattr(list_item, '_gtkdm_handlers', None)
+        if info is not None:
+            widget, handlers = info
+            for hid in handlers:
+                widget.disconnect(hid)
+            list_item._gtkdm_handlers = None
 
-    def do_selection_changed(self, selection):
-        """
-        Handle changes to the selection
-        :param selection: Gtk.TreeSelection
-        :return:
-        """
-        if selection.get_mode() != Gtk.SelectionMode.MULTIPLE:
-            model, itr = selection.get_selected()
-            return self.selection_changed(model, itr)
+    def size(self) -> int:
+        """Return the number of rows currently stored in the table."""
+        return self.store.get_n_items()
 
-    def selection_changed(self, model, itr):
-        """
-        Handle changes to the selection
-        :param selection: Gtk.TreeModel
-        :param itr: Gtk.TreeIter
-        :return:
-        """
-        pass
+    def clear(self) -> None:
+        """Remove all rows from the table."""
+        self.store.remove_all()
 
-    def color_activated(self, view, path, column):
+    def add_item(self, item: dict[str, Any], add_parent: bool = True) -> TableRow:
+        """Append a single dictionary row to the table.
+
+        :param item: Mapping of column keys to row values.
+        :param add_parent: Retained for API compatibility.
+        :returns: Appended :class:`TableRow` instance.
         """
-        Handle activation of rows
-        :param view: Gtk.TreeView
-        :param path: Gtk.TreePath
-        :param column: Gtk.TreeViewColumn
-        :return:
+        row_data = {key: item.get(key) for key in self.keys}
+        row = TableRow(row_data)
+        self.store.append(row)
+        return row
+
+    def add_items(self, items: list[dict[str, Any]]) -> int:
+        """Append multiple dictionary rows to the table.
+
+        :param items: Sequence of row dictionaries.
+        :returns: Number of rows added.
         """
-        info = self.column_info.get(column, {})
-        if not info:
-            return
-        else:
-            data = info['index']
-            cell = info['cell']
-            model = view.get_model()
-            if cell.type == ColumnType.COLOR and cell.editable:
-                dialog = Gtk.ColorChooserDialog()
-                if dialog.run() == Gtk.ResponseType.OK:
-                    color = dialog.get_rgba()
-                    model[path][data] = colors.rgb_to_hex(color.red, color.green, color.blue)
-                dialog.destroy()
+        for item in items:
+            self.add_item(item)
+        return len(items)
+
+    def get_items(self) -> list[dict[str, Any]]:
+        """Return all rows as a list of dictionaries."""
+        return [
+            dict(self.store.get_item(i).data)
+            for i in range(self.store.get_n_items())
+        ]
+
+    def remove_selected(self) -> bool:
+        """Remove the currently selected row (single-selection mode).
+
+        :returns: ``True`` if a row was removed, ``False`` otherwise.
+        """
+        if isinstance(self.selection, Gtk.SingleSelection):
+            pos = self.selection.get_selected()
+            if pos != Gtk.INVALID_LIST_POSITION and pos < self.store.get_n_items():
+                self.store.remove(pos)
+                return True
+        return False
 
 
+class Validator:
+    """Input validators and formatters used by :class:`FormField`."""
 
+    class Clip:
+        """Base numeric/type converter clamping values to ``[lo, hi]``."""
 
-
-
-    def row_activated(self, view, path, column):
-        """
-        Handle activation of rows
-        :param view: Gtk.TreeView
-        :param path: Gtk.TreePath
-        :param column: Gtk.TreeViewColumn
-        :return:
-        """
-
-    def row_changed(self, model, path, itr):
-        """
-        :param model: Gtk.TreeModel
-        :param path: Gtk.TreePath
-        :param itr: Gtk.TreeIter
-        :return:
-        """
-
-    def row_inserted(self, model, path, itr):
-        """
-        :param model: Gtk.TreeModel
-        :param path: Gtk.TreePath
-        :param itr: Gtk.TreeIter
-        :return:
-        """
-        parent_itr = model.iter_parent(itr)
-        if parent_itr:
-            parent = model.get_path(parent_itr)
-            self.view.expand_row(parent, False)
-        child = model.get_path(itr)
-        self.view.scroll_to_cell(child, None, True, 0.5, 0.5)
-
-    def row_deleted(self, model, path):
-        """
-        :param model: Gtk.TreeModel
-        :param path: Gtk.TreePath
-        :return:
-        """
-
-
-def slugify(value, empty="", allow_unicode=False):
-    """
-    Convert to ASCII if 'allow_unicode' is False. Convert spaces to hyphens.
-    Remove characters that aren't alphanumerics, underscores, or hyphens.
-    Convert to lowercase. Also strip leading and trailing whitespace.
-    """
-    value = str(value)
-    if allow_unicode:
-        value = unicodedata.normalize('NFKC', value)
-    else:
-        value = unicodedata.normalize('NFKD', value).encode('ascii', 'ignore').decode('ascii')
-    value = re.sub(r'[^\w\s-]', '', value).strip()
-    return re.sub(r'[-\s]+', '-', value)
-
-
-class Validator(object):
-    """
-    Collection of Field Validation Converters
-    """
-    class Clip(object):
-        """
-        Convert a value to the specified type and clip it between the specified limits
-        """
-        def __init__(self, conv, lo=None, hi=None, fmt='{}', default=None):
-            self.conv = conv
+        def __init__(self, conv, lo=None, hi=None, default=None, fmt='{}'):
             self.lo = lo
             self.hi = hi
+            self.conv = conv
+            self.default = default
             self.fmt = fmt
-            self.default = self.lo if default is None else default
 
         def clean(self, val):
             try:
-                if self.lo is None and self.hi is None:
-                    return self.conv(val)
-                elif self.lo is None and self.hi is not None:
-                    return min(self.conv(val), self.hi)
-                elif self.hi is None and self.lo is not None:
-                    return max(self.lo, self.conv(val))
-                else:
-                    return min(max(self.lo, self.conv(val)), self.hi)
+                val = self.conv(val)
             except (TypeError, ValueError):
-                return self.default
+                val = self.default
+
+            if val is not None:
+                if self.lo is not None:
+                    val = max(self.lo, val)
+                if self.hi is not None:
+                    val = min(self.hi, val)
+            return val
 
         def format(self, val):
-            return self.fmt.format(self.clean(val))
+            clean_val = self.clean(val)
+            return '' if clean_val is None else self.fmt.format(clean_val)
 
     class Float(Clip):
-        """
-        Convert a value to the specified type and clip it between the specified limits
-        """
-        def __init__(self, **kwargs):
-            super().__init__(float, **kwargs)
+        """Floating-point validator with optional bounds and format string."""
 
-    class Angle(Float):
-
-        def __init__(self, hi=360, lo=0, **kwargs):
-            kwargs['hi'] = hi
-            kwargs['lo'] = lo
-            super().__init__(**kwargs)
-
-        def clean(self, val):
-            try:
-                fval = self.conv(val)
-                return (fval - self.lo) % (self.hi - self.lo)
-            except (TypeError, ValueError):
-                return self.default
+        def __init__(self, lo=None, hi=None, default=None, fmt='{:0.3f}'):
+            super().__init__(float, lo=lo, hi=hi, default=default, fmt=fmt)
 
     class Int(Clip):
-        """
-        Convert a value to the specified type and clip it between the specified limits
-        """
-        def __init__(self, **kwargs):
-            super().__init__(int, **kwargs)
+        """Integer validator with optional bounds and format string."""
 
-    class String(Clip):
-        """
-        Enforce maximum string length
-        """
-        def __init__(self, max_length=None, default='', **kwargs):
-            kwargs['default'] = default
-            self.max_length = max_length
-            super().__init__(str, **kwargs)
+        def __init__(self, lo=None, hi=None, default=None, fmt='{:d}'):
+            super().__init__(int, lo=lo, hi=hi, default=default, fmt=fmt)
+
+    class String:
+        """String validator with optional length limit and whitespace cleanup."""
+
+        def __init__(self, length=None, default=''):
+            self.length = length
+            self.default = default
 
         def clean(self, val):
-            return str(val)[:self.max_length]
+            val = '' if val is None else str(val)
+            if self.length is not None:
+                val = val[:self.length]
+            return val
+
+        def format(self, val):
+            return self.clean(val)
 
     class Slug(String):
+        """Slug string validator normalizing text to lowercase hyphenated ASCII."""
+
         def clean(self, val):
-            return slugify(super().clean(val))
+            val = super().clean(val)
+            val = unicodedata.normalize('NFKD', val).encode('ascii', 'ignore').decode('ascii')
+            val = re.sub(r'[^\w\s-]', '', val).strip().lower()
+            return re.sub(r'[-\s]+', '-', val)
 
-    class Enum(Clip):
-        """
-        Make sure value is valid Enum
-        """
-        def __init__(self, conv: EnumMeta, mode='value', **kwargs):
-            if isinstance(kwargs.get('default'), int):
-                kwargs['default'] = conv(kwargs['default'])
-            elif isinstance(kwargs.get('default'), str):
-                kwargs['default'] = conv[kwargs['default']]
-            elif not kwargs.get('default', conv):
-                kwargs['default'] = list(conv)[0]
+    class Enum:
+        """Enum validator supporting value or member-name modes."""
 
-            super().__init__(conv, **kwargs)
+        def __init__(self, enum_cls: EnumMeta, default=None, mode='value'):
+            self.conv = enum_cls
+            self.default = default
             self.mode = mode
 
         def clean(self, val):
             if isinstance(val, self.conv):
                 return val
-            else:
-                try:
-                    if self.mode == 'value':
-                        return self.conv(int(val))
-                    else:
-                        return self.conv[str(val)]
-                except (TypeError, ValueError):
-                    return self.default
+            try:
+                if self.mode == 'value':
+                    return self.conv(int(val))
+                return self.conv[str(val)]
+            except (TypeError, ValueError, KeyError):
+                return self.default
 
         def format(self, val):
             clean_value = self.clean(val)
             if self.mode == 'value':
                 return clean_value.value
-            else:
-                return clean_value.name
+            return clean_value.name
 
-    class Bool(object):
-        """
-        Convert a value to the specified type
-        """
+    class Bool:
+        """Boolean validator."""
+
         def __init__(self, default=False):
             self.default = default
 
@@ -552,10 +357,9 @@ class Validator(object):
         def format(self, value):
             return '{}'.format(int(self.clean(value)))
 
-    class Value(object):
-        """
-        Convert a value to the specified type
-        """
+    class Value:
+        """Generic conversion validator."""
+
         def __init__(self, conv, default=None):
             self.conv = conv
             self.default = default
@@ -570,6 +374,8 @@ class Validator(object):
             return '{}'.format(self.clean(value))
 
     class Pass(Clip):
+        """Pass-through validator performing no conversion."""
+
         def __init__(self):
             super().__init__(lambda v: v)
 
@@ -581,203 +387,151 @@ class Validator(object):
 
 
 class FieldType(Enum):
+    """Widget interaction categories recognized by :class:`FormField`."""
+
     ENTRY, VALUE, TOGGLE, TEXT, CHOICES = range(5)
 
 
 class FormField(GObject.GObject):
-    """
-    Detailed Specification of a single config field in a GUI.
-    """
+    """Specification and controller for a single GTK 4 form input field."""
 
     FIELD_TYPES = {
         Gtk.Switch: FieldType.TOGGLE,
+        Gtk.CheckButton: FieldType.TOGGLE,
+        Gtk.ToggleButton: FieldType.TOGGLE,
         Gtk.TextView: FieldType.TEXT,
         Gtk.SpinButton: FieldType.VALUE,
         Gtk.Scale: FieldType.VALUE,
-        Gtk.ComboBoxText: FieldType.CHOICES,
-        Gtk.ToggleButton: FieldType.TOGGLE,
-        Gtk.ComboBox: FieldType.CHOICES,
-        Gtk.Entry: FieldType.ENTRY,     # order is important since SpinButton is a subclass of Entry
+        Gtk.DropDown: FieldType.CHOICES,
+        Gtk.Entry: FieldType.ENTRY,
     }
 
     __gsignals__ = {
-        'changed': (GObject.SIGNAL_RUN_FIRST, None, (object,))
+        'changed': (GObject.SignalFlags.RUN_FIRST, None, (object,))
     }
 
-    def __init__(self, name, widget, validator=Validator.Pass()):
-        """
-        :param name: field name
-        :param widget: field widget
-        :param validator: validator or converter
-        """
+    def __init__(self, name: str, widget: Gtk.Widget, validator=None) -> None:
         super().__init__()
         self.name = name
         self.widget = widget
-        self.validator = validator
+        self.validator = validator if validator is not None else Validator.Pass()
         self.type = None
         for cls, kind in self.FIELD_TYPES.items():
             if isinstance(widget, cls):
                 self.type = kind
                 break
-
+        self._paused = False
         self.monitor = self.start_monitor()
 
-    def set_validator(self, converter):
-        """
-        Change the converter of the field
-
-        :param converter:
-        """
+    def set_validator(self, converter) -> None:
+        """Replace the validator used by this field."""
         self.validator = converter
 
-    def set_value(self, value):
-        """
-        Validate and Update the value contained in the GUI input widget referenced by the field spec
-
-        :param name: Field Name
-        :param value:  New value to update to
-        """
-
+    def set_value(self, value: Any) -> None:
+        """Validate and update the GUI widget value."""
         if self.type == FieldType.ENTRY:
             self.widget.set_text(self.validator.format(value))
         elif self.type == FieldType.TOGGLE:
             self.widget.set_active(self.validator.clean(value))
         elif self.type == FieldType.CHOICES:
-            new_value = self.validator.clean(value)
-            if self.widget.get_model():
-                self.widget.set_active(new_value)
-            else:
-                self.widget.set_active_id(new_value)
+            self.widget.set_selected(int(self.validator.clean(value)))
         elif self.type == FieldType.VALUE:
             self.widget.set_value(self.validator.clean(value))
         elif self.type == FieldType.TEXT:
-            buffer = self.widget.get_buffer()
-            buffer.set_text(self.validator.clean(value))
+            buf = self.widget.get_buffer()
+            buf.set_text(self.validator.clean(value))
 
-    def get_value(self):
-        """
-        Get the validated value from the widget
-        """
+    def get_value(self) -> Any:
+        """Read and return the validated value from the GUI widget."""
         value = None
         if self.type == FieldType.ENTRY:
-            value =  self.widget.get_text()
+            value = self.widget.get_text()
         elif self.type == FieldType.TOGGLE:
             value = self.widget.get_active()
         elif self.type == FieldType.CHOICES:
-            if self.widget.get_model():
-                value = self.widget.get_active()
-            else:
-                value = self.widget.get_active_id()
+            value = self.widget.get_selected()
         elif self.type == FieldType.VALUE:
             value = self.widget.get_value()
         elif self.type == FieldType.TEXT:
-            buffer = self.widget.get_buffer()
-            value = buffer.text
-
+            buf = self.widget.get_buffer()
+            start, end = buf.get_bounds()
+            value = buf.get_text(start, end, False)
         return self.validator.clean(value)
 
-    def default(self):
-        if self.validator.hasattr('default'):
-            return self.validator.default
+    def default(self) -> Any:
+        """Return the validator's default value, if defined."""
+        return getattr(self.validator, 'default', None)
 
     def start_monitor(self):
-        """
-        Connect change events
-        """
+        """Connect widget change signals to :meth:`send_change`."""
         if self.type == FieldType.ENTRY:
             return self.widget.connect('activate', self.send_change)
-        elif self.type == FieldType.TOGGLE:
-            return self.widget.connect('toggled', self.send_change)
-        elif self.type == FieldType.CHOICES:
-            return self.widget.connect('changed', self.send_change)
-        elif self.type == FieldType.VALUE:
+        if self.type == FieldType.TOGGLE:
+            sig = 'notify::active' if isinstance(self.widget, Gtk.Switch) else 'toggled'
+            return self.widget.connect(sig, self.send_change)
+        if self.type == FieldType.CHOICES:
+            return self.widget.connect('notify::selected', self.send_change)
+        if self.type == FieldType.VALUE:
             return self.widget.connect('value-changed', self.send_change)
-        elif self.type == FieldType.TEXT:
-            return self.widget.connect('focus-out-event', self.send_change)
+        if self.type == FieldType.TEXT:
+            ctrl = Gtk.EventControllerFocus()
+            ctrl.connect('leave', self.send_change)
+            self.widget.add_controller(ctrl)
+            return None
+        return None
 
+    @contextlib.contextmanager
     def monitor_paused(self):
-        """
-        Return a blocked monitor context manager
-        :return: context manager
-        """
-        return contextlib.nullcontext() if not self.monitor else self.widget.handler_block(self.monitor)
+        """Context manager suppressing change notifications during programmatic updates."""
+        prev = self._paused
+        self._paused = True
+        try:
+            if self.monitor:
+                with self.widget.handler_block(self.monitor):
+                    yield
+            else:
+                yield
+        finally:
+            self._paused = prev
 
-    def send_change(self, widget, *args):
-        """
-        handle emission of uniform change signals if field value changes
-        :return:
-        """
-
-        self.emit('changed', self.get_value())
+    def send_change(self, *_args) -> None:
+        """Emit ``changed`` with the cleaned widget value."""
+        if not self._paused:
+            self.emit('changed', self.get_value())
 
 
-class Form(object):
-    """
-    A controller which manages a set of fields in a form within a user interface monitoring, validating inputs
-    """
+class Form:
+    """Controller managing a collection of :class:`FormField` instances."""
 
-    def __init__(self, fields=(), disabled=()):
-        """
-        :param fields: a list of Field objects
-        """
-
-        self.fields = {
-            field.name: field
-            for field in fields
-        }
-
+    def __init__(self, fields=(), disabled=()) -> None:
+        self.fields = {field.name: field for field in fields}
         self.disabled = disabled
-        self.handlers = {}
         for name, field in self.fields.items():
             if name in self.disabled:
                 field.widget.set_sensitive(False)
             field.connect('changed', self.monitor_changes, name)
 
-    def set_values(self, signal=False, **kwargs):
-        """
-        Set the value of a field by name
-
-        :param kwargs: key, value dictionary
-        :param signal: Emit changed signal
-        """
-
+    def set_values(self, signal: bool = False, **kwargs) -> None:
+        """Populate form fields from keyword arguments."""
         for name, value in kwargs.items():
-            if not name in self.fields: continue
+            if name not in self.fields:
+                continue
             if signal:
                 self.fields[name].set_value(value)
             else:
-                # pause the monitor before setting the value
                 with self.fields[name].monitor_paused():
                     self.fields[name].set_value(value)
 
-    def get_values(self):
-        """
-        Get the dictionary of all name value pairs
-        """
-        return {
-            name: field.get_value()
-            for name, field in self.fields.items()
-        }
+    def get_values(self) -> dict[str, Any]:
+        """Return a dictionary of all validated field values."""
+        return {name: field.get_value() for name, field in self.fields.items()}
 
-    def get_defaults(self):
-        """
-        Return default values
-        :return: dictionary
-        """
+    def get_defaults(self) -> dict[str, Any]:
+        """Return a dictionary of default field values."""
+        return {name: field.default() for name, field in self.fields.items()}
 
-        return {
-            name: field.default()
-            for name, field in self.fields.items()
-        }
-
-    def monitor_changes(self, field, name, value):
-        """
-        Handle the change event and perform all validations as required
-
-        :param field: the field that emitted the event
-        :param name: name of field
-        :param value: new cleaned field value
-        """
+    def monitor_changes(self, field: FormField, name: str, value: Any) -> None:
+        """Run optional ``clean_<name>`` hook when a field value changes."""
         cleaned_data = self.get_values()
         clean_func_name = f'clean_{name}'
         if hasattr(self, clean_func_name):
