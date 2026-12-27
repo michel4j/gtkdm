@@ -221,8 +221,9 @@ def charting_main():
 
     import gi
 
-    gi.require_version('Gtk', '3.0')
-    from gi.repository import Gtk
+    gi.require_version('Gtk', '4.0')
+    gi.require_version('Adw', '1')
+    from gi.repository import Adw, Gio
     from gtkdm import charting, utils
 
     if args.verbose:
@@ -230,7 +231,16 @@ def charting_main():
     else:
         utils.log_to_console(level=logging.INFO)
 
-    gtkdm.load_css()
-    charting.Manager.load_chart(args.chart)
-    Gtk.main()
+    app = Adw.Application(
+        application_id='ca.lightsource.gtkdm.charting',
+        flags=Gio.ApplicationFlags.NON_UNIQUE,
+    )
+
+    def _on_activate(_app) -> None:
+        gtkdm.load_css()
+        charting.Manager.set_application(app)
+        charting.Manager.load_chart(args.chart)
+
+    app.connect('activate', _on_activate)
+    app.run(None)
 

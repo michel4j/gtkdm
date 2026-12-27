@@ -181,16 +181,24 @@ class TestEntrypointBootstrap(unittest.TestCase):
         fake_app.run.assert_called_once_with(None)
 
     def test_scripts_charting_main_loads_css_before_load_chart(self) -> None:
-        """scripts.charting_main() calls load_css before charting.Manager.load_chart."""
+        """scripts.charting_main() boots Adw.Application, loads CSS, and calls load_chart."""
         import gtkdm.scripts as scripts
 
         order: list[str] = []
         fake_charting = mock.Mock()
+        fake_charting.Manager.set_application.side_effect = lambda _a: order.append('set_application')
         fake_charting.Manager.load_chart.side_effect = lambda *a, **kw: order.append('load_chart')
         fake_utils = mock.Mock()
-        fake_gtk = mock.Mock()
+        fake_app = mock.Mock()
+        activate_callbacks: list[object] = []
+        fake_app.connect.side_effect = lambda sig, fn: activate_callbacks.append(fn) if sig == 'activate' else None
+        fake_app.run.side_effect = lambda _argv: [fn(fake_app) for fn in activate_callbacks]
+        fake_adw = mock.Mock()
+        fake_adw.Application.return_value = fake_app
+        fake_gio = mock.Mock()
+        fake_gio.ApplicationFlags.NON_UNIQUE = 1
         fake_gi = mock.Mock()
-        fake_repo = mock.Mock(Gtk=fake_gtk)
+        fake_repo = mock.Mock(Adw=fake_adw, Gio=fake_gio)
 
         with (
             mock.patch.object(sys, 'argv', ['gtkdm-charting', 'trend.yml']),
@@ -209,8 +217,12 @@ class TestEntrypointBootstrap(unittest.TestCase):
         ):
             scripts.charting_main()
 
-        self.assertEqual(order, ['load_css', 'load_chart'])
-        fake_gtk.main.assert_called_once()
+        self.assertEqual(order, ['load_css', 'set_application', 'load_chart'])
+        fake_adw.Application.assert_called_once_with(
+            application_id='ca.lightsource.gtkdm.charting',
+            flags=fake_gio.ApplicationFlags.NON_UNIQUE,
+        )
+        fake_app.run.assert_called_once_with(None)
 
     def test_glade_plugin_loads_css_without_live_provider_or_manager_start(self) -> None:
         """Glade plugin calls load_css(), keeps NoOpChannel default, and skips Manager.start()."""

@@ -1,0 +1,110 @@
+"""Tier 2 GTK 4 tests for Strip Chart (gtkdm.charting) and shared ColumnView Table/Form (gtkdm.gui)."""
+
+from __future__ import annotations
+
+import os
+import unittest
+from unittest import mock
+
+from tests.gtk.harness import GtkTestCase
+
+
+class TestChartingAndGuiGtk4(GtkTestCase):
+    """Verify GTK 4 ColumnView Table, Form, ChartConfig, LegendItem, and ChartWindow."""
+
+    def test_column_view_table_add_get_and_remove_selected(self) -> None:
+        """ChartConfigTable backed by Gtk.ColumnView stores, returns, and deletes rows."""
+        from gi.repository import Gtk
+        from gtkdm.charting import ChartConfigTable
+
+        view = Gtk.ColumnView()
+        table = ChartConfigTable(view)
+        self.mount_widget(view)
+
+        table.add_items([
+            {'name': 'SIM:A', 'show': True, 'color': '#ff0000', 'ymin': 0.0, 'ymax': 10.0, 'log': False, 'units': 'mA', 'comments': 'A'},
+            {'name': 'SIM:B', 'show': False, 'color': '#00ff00', 'ymin': -1.0, 'ymax': 1.0, 'log': True, 'units': 'V', 'comments': 'B'},
+        ])
+        self.pump_events()
+
+        self.assertEqual(table.size(), 2)
+        items = table.get_items()
+        self.assertEqual([r['name'] for r in items], ['SIM:A', 'SIM:B'])
+
+        table.selection.set_selected(0)
+        self.assertTrue(table.remove_selected())
+        self.assertEqual(table.size(), 1)
+        self.assertEqual(table.get_items()[0]['name'], 'SIM:B')
+
+    def test_chart_config_template_and_form_round_trip(self) -> None:
+        """ChartConfig GTK 4 template loads cleanly and ConfigForm reads/writes all field types."""
+        from gtkdm.charting import ChartConfig, ConfigForm
+
+        win = ChartConfig()
+        self._windows.append(win)
+        form = ConfigForm(win)
+        form.set_values(
+            period=120.0,
+            samples=3600,
+            refresh_freq=2.0,
+            sample_freq=5.0,
+            line_width=1.5,
+            x_grid=True,
+            y_grid=False,
+            dark=True,
+        )
+        vals = form.get_values()
+        self.assertEqual(vals['period'], 120.0)
+        self.assertEqual(vals['samples'], 3600)
+        self.assertEqual(vals['refresh_freq'], 2.0)
+        self.assertEqual(vals['sample_freq'], 5.0)
+        self.assertEqual(vals['line_width'], 1.5)
+        self.assertTrue(vals['x_grid'])
+        self.assertFalse(vals['y_grid'])
+        self.assertTrue(vals['dark'])
+
+    def test_legend_item_select_and_middle_click_copy(self) -> None:
+        """LegendItem toggles selected CSS class and copies PV name on middle-click."""
+        from gtkdm.charting import LegendItem
+
+        copied: list[str] = []
+        item = LegendItem('SIM:CUR', color='#1f77b4', units='mA', on_copy=copied.append)
+        self.mount_widget(item)
+
+        item.select(True)
+        self.assertTrue(item.label.has_css_class('selected'))
+        item.select(False)
+        self.assertFalse(item.label.has_css_class('selected'))
+
+        item._copy_gesture.emit('pressed', 1, 0.0, 0.0)
+        self.assertEqual(copied, ['SIM:CUR'])
+
+    def test_chart_window_loads_stp_spec_and_opens_configure(self) -> None:
+        """ChartWindow renders examples/strip.stp with GTK4Agg and opens ChartConfig."""
+        from gtkdm import charting
+
+        stp_path = os.path.abspath('examples/strip.stp')
+        specs = charting.stp_to_spec(stp_path)
+        self.assertGreater(len(specs['plots']), 0)
+
+        fake_data = mock.Mock()
+        fake_data.get_structured.return_value = None
+        with mock.patch.object(charting, 'StripData', return_value=fake_data):
+            win = charting.ChartWindow(title='strip.stp')
+            self._windows.append(win)
+            win.setup_chart(specs)
+            win.present()
+            self.pump_events()
+
+            self.assertEqual(len(win.info['plots']), len(specs['plots']))
+            self.assertEqual(len(win.info['labels']), len(specs['plots']))
+            self.assertIn('Pause', win.toolbar.widgets)
+
+            cfg_win, cfg_table, _cfg_form = win.configure()
+            self._windows.append(cfg_win)
+            self.pump_events()
+            self.assertEqual(cfg_table.size(), len(specs['plots']))
+
+
+if __name__ == '__main__':
+    unittest.main()

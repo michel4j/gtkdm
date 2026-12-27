@@ -12,12 +12,14 @@ import numpy
 import pandas
 import cairo
 
-gi.require_version('Gtk', '3.0')
+gi.require_version('Gtk', '4.0')
+gi.require_version('Gdk', '4.0')
+gi.require_version('Adw', '1')
 gi.require_version('PangoCairo', "1.0")
-from gi.repository import Gtk, GObject, Gio, Pango, Gdk
+from gi.repository import Adw, Gtk, GObject, Gio, Pango, Gdk
 
-from matplotlib.backends.backend_gtk3agg import FigureCanvasGTK3Agg as FigureCanvas
-from matplotlib.backends.backend_gtk3 import NavigationToolbar2GTK3 as NavigationToolbar
+from matplotlib.backends.backend_gtk4agg import FigureCanvasGTK4Agg as FigureCanvas
+from matplotlib.backends.backend_gtk4 import NavigationToolbar2GTK4 as NavigationToolbar
 from matplotlib.backend_tools import Cursors
 from matplotlib.figure import Figure
 from matplotlib import pyplot
@@ -232,12 +234,11 @@ class ChartToolbar(NavigationToolbar):
         self.scale = 1
         self.max_scale = 10
 
-        for i, tool_item in enumerate(self):
-            if isinstance(tool_item, Gtk.ToolButton):
-                icon_name = f'{self.toolitems[i][2]}-symbolic'
-                name = self.toolitems[i][0]
-                tool_item.get_icon_widget().set_from_icon_name(icon_name, Gtk.IconSize.SMALL_TOOLBAR)
-                self.widgets[name] = tool_item
+        for name, _tooltip, icon_base, _cb in self.toolitems:
+            if name and name in self._gtk_ids:
+                btn = self._gtk_ids[name]
+                btn.set_icon_name(f'{icon_base}-symbolic')
+                self.widgets[name] = btn
 
     def configure(self, btn):
         self.chart.configure()
@@ -245,7 +246,7 @@ class ChartToolbar(NavigationToolbar):
     def pause(self, btn):
         self.paused = not self.paused
         icon_name = f'{PAUSE_ICONS[self.paused]}-symbolic'
-        btn.get_icon_widget().set_from_icon_name(icon_name, Gtk.IconSize.SMALL_TOOLBAR)
+        btn.set_icon_name(icon_name)
         self.chart.pause(self.paused)
 
     def pan(self, *args):
@@ -284,23 +285,35 @@ class ChartToolbar(NavigationToolbar):
         self.chart.auto_scale(self.scale)
 
 
-class LegendItem(Gtk.EventBox):
-    def __init__(self, name, color, units=None, comments=''):
-        super().__init__()
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-        self.add(box)
+class LegendItem(Gtk.Box):
+    """Legend entry displaying a PV name/comment and live formatted value."""
 
-        self.label = Gtk.Label(xalign=0.0)
-        self.value = Gtk.Label(xalign=1.0)
-        self.value.get_style_context().add_class('text-monitor')
-        box.pack_start(self.label, True, True, 0)
-        box.pack_end(self.value, True, True, 0)
+    def __init__(self, name, color, units=None, comments='', on_copy=None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        self.label = Gtk.Label(xalign=0.0, hexpand=True)
+        self.value = Gtk.Label(xalign=1.0, hexpand=True)
+        self.value.add_css_class('text-monitor')
+        self.append(self.label)
+        self.append(self.value)
 
         self.info = {}
         self.set_info(name=name, color=color, units=units, comments=comments)
         self.selected = False
-        self.show_all()
+
+        gesture = Gtk.GestureClick()
+        gesture.set_button(Gdk.BUTTON_MIDDLE)
+
+        def _on_middle_click(_g, _n, _x, _y):
+            if on_copy is not None:
+                on_copy(self.name)
+            else:
+                cb = self.get_primary_clipboard()
+                if cb is not None:
+                    cb.set(self.name)
+
+        gesture.connect('pressed', _on_middle_click)
+        self.add_controller(gesture)
+        self._copy_gesture = gesture
 
     def set_info(self, **kwargs):
         self.info.update(kwargs)
@@ -309,7 +322,6 @@ class LegendItem(Gtk.EventBox):
         units = self.info.get('units')
         comments = self.info.get('comments', '').strip()
         text = name if not comments else comments
-        suffix = '' if not units else f' {units}'
         self.label.set_ellipsize(Pango.EllipsizeMode.END)
         self.label.set_markup(f'<span color="{color}">{text}</span>')
         self.value.set_markup(f'<span color="{color}"><small><tt>nan</tt></small></span>')
@@ -325,9 +337,9 @@ class LegendItem(Gtk.EventBox):
     def select(self, state):
         self.selected = state
         if self.selected:
-            self.label.get_style_context().add_class('selected')
+            self.label.add_css_class('selected')
         else:
-            self.label.get_style_context().remove_class('selected')
+            self.label.remove_css_class('selected')
 
 
 class ChartConfigTable(Table):
@@ -386,7 +398,9 @@ class ConfigForm(Form):
         super().monitor_changes(field, name, value)
 
 
-class ChartWindow(Gtk.Window):
+class ChartWindow(Adw.ApplicationWindow):
+    """Standalone Strip Chart window built on Libadwaita + Matplotlib GTK4Agg."""
+
     __gtype_name__ = 'ChartWindow'
 
     paused = GObject.Property(type=bool, default=False, nick='Pause Updates')
@@ -397,68 +411,65 @@ class ChartWindow(Gtk.Window):
 
     def __init__(self, title=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.clipboard = Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY)
-        self.header = Gtk.HeaderBar()
-        self.header.set_show_close_button(True)
-        self.set_titlebar(self.header)
-        self.set_icon_name('applications-engineering')
-        button = Gtk.MenuButton()
-        icon = Gio.ThemedIcon(name="open-menu-symbolic")
-        image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.BUTTON)
-        button.add(image)
+        self.header = Adw.HeaderBar()
+        title_text = f"GtkDM Chart - {title}" if title else "GtkDM Chart"
+        self.header.set_title_widget(Gtk.Label(label=title_text, css_classes=['title']))
+
+        button = Gtk.MenuButton(icon_name='open-menu-symbolic')
         self.header.pack_end(button)
 
-        icon = Gio.ThemedIcon(name="applications-engineering")
-        image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR)
-        self.header.pack_start(image)
-        self.get_style_context().add_class('gtkdm')
+        logo = Gtk.Image.new_from_icon_name('applications-engineering')
+        self.header.pack_start(logo)
+        self.add_css_class('gtkdm')
 
         # prepare application menu
-        popover = Gtk.Popover()
-        popover.set_border_width(3)
-        button.set_popover(popover)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        popover.add(box)
+        self._popover = Gtk.Popover()
+        button.set_popover(self._popover)
+        menu_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        menu_box.set_margin_top(3)
+        menu_box.set_margin_bottom(3)
+        menu_box.set_margin_start(3)
+        menu_box.set_margin_end(3)
+        self._popover.set_child(menu_box)
 
-        # register menu items
-        btn = Gtk.ModelButton(text='  About GtkDM Chart')
-        btn.connect("clicked", self.on_about)
-        btn.set_size_request(100, -1)
-        box.pack_start(btn, False, False, 0)
-        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+        about_btn = Gtk.Button(label='About GtkDM Chart', css_classes=['flat'])
+        about_btn.set_size_request(120, -1)
+        about_btn.connect('clicked', lambda b: (self._popover.popdown(), self.on_about(b)))
+        menu_box.append(about_btn)
+        menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
-        btn = Gtk.ModelButton(text='  Quit')
-        btn.connect("clicked", self.on_close)
-        btn.set_size_request(100, -1)
-        box.pack_start(btn, False, False, 0)
-        popover.show_all()
-        if title:
-            self.header.props.title = "GtkDM Chart - {}".format(title)
-        else:
-            self.header.props.title = "GtkDM Chart"
+        quit_btn = Gtk.Button(label='Quit', css_classes=['flat'])
+        quit_btn.set_size_request(120, -1)
+        quit_btn.connect('clicked', lambda b: (self._popover.popdown(), self.on_close(b)))
+        menu_box.append(quit_btn)
 
-        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
+        hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, hexpand=True, vexpand=True)
 
         self.figure = Figure(dpi=80)
         self.figure.set_tight_layout(True)
         self.canvas = FigureCanvas(self.figure)
         self.canvas.set_size_request(650, 550)
+        self.canvas.set_hexpand(True)
+        self.canvas.set_vexpand(True)
         self.canvas.mpl_connect('motion_notify_event', self.on_cursor_motion)
-        #self.canvas.mpl_connect('button_release_event', self.on_cursor_click)
         self.toolbar = ChartToolbar(self.canvas, self)
 
         self.legend = Gtk.ListBox()
-        self.legend.get_style_context().add_class('chart-legend')
+        self.legend.add_css_class('chart-legend')
         self.legend.set_selection_mode(Gtk.SelectionMode.NONE)
         self.legend.set_size_request(200, -1)
         self.legend.connect('row-activated', self.on_legend_activated)
 
-        vbox.pack_start(hbox, True, True, 0)
-        vbox.pack_end(self.toolbar, False, False, 0)
-        hbox.pack_start(self.canvas, True, True, 0)
-        hbox.pack_end(self.legend, False, False, 0)
-        self.add(vbox)
+        hbox.append(self.canvas)
+        hbox.append(self.legend)
+        vbox.append(hbox)
+        vbox.append(self.toolbar)
+
+        toolbar_view = Adw.ToolbarView()
+        toolbar_view.add_top_bar(self.header)
+        toolbar_view.set_content(vbox)
+        self.set_content(toolbar_view)
         self.hbox = hbox
         self.color_cycle = pyplot.rcParams['axes.prop_cycle'].by_key()['color']
         # chart variables
@@ -484,61 +495,26 @@ class ChartWindow(Gtk.Window):
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
         )
 
-    def choose_file(self, action: Gtk.FileChooserAction = Gtk.FileChooserAction.OPEN, filters=()):
-        overwrite = False
-        if action == Gtk.FileChooserAction.CREATE_FOLDER:
-            title = 'Create Folder'
-            btn = Gtk.STOCK_ADD
-            overwrite = True
-        elif action == Gtk.FileChooserAction.SELECT_FOLDER:
-            title = "Select Folder"
-            btn = "Select"
-        elif action == Gtk.FileChooserAction.SAVE:
-            title = "Select File to Save"
-            btn = Gtk.STOCK_SAVE
-            overwrite = True
-        else:
-            title = 'Select File to open'
-            btn = Gtk.STOCK_OPEN
-        dialog = Gtk.FileChooserDialog(
-            title=title, parent=self, action=action
-        )
-        dialog.set_do_overwrite_confirmation(overwrite)
-        dialog.add_buttons(
-            Gtk.STOCK_CANCEL,
-            Gtk.ResponseType.CANCEL,
-            btn,
-            Gtk.ResponseType.OK,
-        )
-
-        for file_filter in filters:
-            flt = Gtk.FileFilter()
-            flt.set_name(file_filter['name'])
-            flt.add_mime_type(file_filter['mime-type'])
-            if 'pattern' in file_filter:
-                flt.add_pattern(file_filter.get('pattern', '*.*'))
-            elif 'patterns' in file_filter:
-                [flt.add_pattern(pattern) for pattern in file_filter['patterns']]
-            dialog.add_filter(flt)
-
-        response = dialog.run()
-
-        if response == Gtk.ResponseType.OK:
-            filename = dialog.get_filename()
-            format = dialog.get_filter()
-        else:
-            filename = None
-            format = None
-        dialog.destroy()
-
-        return filename, format
-
-    def on_mouse_press(self, widget, event):
-        if event.button == Gdk.BUTTON_MIDDLE:
-            self.clipboard.set_text(widget.name, -1)
+    def _build_file_dialog(self, title: str, filters=()) -> Gtk.FileDialog:
+        """Create a GTK 4 :class:`Gtk.FileDialog` populated with ``filters``."""
+        dialog = Gtk.FileDialog(title=title)
+        if filters:
+            store = Gio.ListStore.new(Gtk.FileFilter)
+            for file_filter in filters:
+                flt = Gtk.FileFilter()
+                flt.set_name(file_filter['name'])
+                if 'mime-type' in file_filter:
+                    flt.add_mime_type(file_filter['mime-type'])
+                if 'pattern' in file_filter:
+                    flt.add_pattern(file_filter.get('pattern', '*.*'))
+                elif 'patterns' in file_filter:
+                    for pattern in file_filter['patterns']:
+                        flt.add_pattern(pattern)
+                store.append(flt)
+            dialog.set_filters(store)
+        return dialog
 
     def on_cursor_motion(self, event):
-        style = self.legend.get_style_context()
         if event.inaxes and self.info['data'] and self.activated:
             x_data = self.info['data'].x_data()
             x = max(numpy.nanmin(x_data), min(event.xdata, numpy.nanmax(x_data)))
@@ -546,10 +522,10 @@ class ChartWindow(Gtk.Window):
             finder = len(x_data) - bisect.bisect_right(x_data[::-1], x) - 1
             self.info['cursor'].set_xdata([x_data[finder]])
             markers = [finder]
-            style.add_class('finding')
+            self.legend.add_css_class('finding')
         else:
             self.info['cursor'].set_linestyle('none')
-            style.remove_class('finding')
+            self.legend.remove_css_class('finding')
             markers = []
 
         if markers != self.info['markers']:
@@ -557,10 +533,6 @@ class ChartWindow(Gtk.Window):
             for i, ln in enumerate(self.info['plots']):
                 ln.set_markevery(markers)
         self.canvas.draw_idle()
-
-    # def on_cursor_click(self, event):
-    #     if event.inaxes:
-    #         x, y = event.xdata, event.ydata
 
     def on_legend_activated(self, listbox, row):
         index = row.get_index()
@@ -585,75 +557,86 @@ class ChartWindow(Gtk.Window):
         self.props.paused = state
 
     def save_data(self):
-        # supported formats
         filters = (
             {'name': 'HDF5', 'mime-type': 'application/x-hdf5', 'pattern': '*.h5'},
             {'name': 'CSV', 'mime-type': 'text/csv', 'pattern': '*.csv'},
             {'name': 'Excel', 'mime-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
              'pattern': '*.xlsx'},
         )
+        dialog = self._build_file_dialog('Select File to Save', filters=filters)
 
-        filename, format = self.choose_file(Gtk.FileChooserAction.SAVE, filters=filters)
-        if filename is not None:
-            if isinstance(format, Gtk.FileFilter):
-                df = pandas.DataFrame.from_records(self.info['data'].get_structured()).dropna(subset='time')
-                if format.get_name() == 'HDF5':
-                    basename, ext = os.path.splitext(filename)
-                    filename = f'{basename}.h5'
-                    df.to_hdf(filename, 'data', complevel=9, complib='blosc:zstd')
-                    print(f'Data written to {format.get_name()} file {filename}')
-                elif format.get_name() == 'CSV':
-                    basename, ext = os.path.splitext(filename)
-                    filename = f'{basename}.csv'
-                    df.to_csv(filename)
-                    print(f'Data written to {format.get_name()} file {filename}')
-                elif format.get_name() == 'Excel':
-                    basename, ext = os.path.splitext(filename)
-                    filename = f'{basename}.xlsx'
-                    df.to_excel(filename)
-                    print(f'Data written to {format.get_name()} file {filename}')
+        def _on_save(dlg, result):
+            try:
+                gfile = dlg.save_finish(result)
+            except Exception:
+                return
+            filename = gfile.get_path() if gfile else None
+            if not filename or not self.info['data']:
+                return
+            df = pandas.DataFrame.from_records(self.info['data'].get_structured()).dropna(subset='time')
+            basename, ext = os.path.splitext(filename)
+            ext_low = ext.lower()
+            if ext_low in ('.h5', '.hdf5'):
+                df.to_hdf(f'{basename}.h5', 'data', complevel=9, complib='blosc:zstd')
+            elif ext_low == '.xlsx':
+                df.to_excel(f'{basename}.xlsx')
             else:
-                print(f'File format "{format}" not supported.')
+                df.to_csv(f'{basename}.csv')
+
+        dialog.save(self, None, _on_save)
 
     def save_image(self):
-        filename, format = self.choose_file(
-            action=Gtk.FileChooserAction.SAVE,
-            filters=(
-                {'name': 'Portable Network Graphics', 'mime-type': 'image/png', 'pattern': '*.png'},
-            )
+        dialog = self._build_file_dialog(
+            'Save Chart Image',
+            filters=({'name': 'Portable Network Graphics', 'mime-type': 'image/png', 'pattern': '*.png'},),
         )
-        if filename is not None:
-            window = self.hbox.get_window()
-            alloc = self.hbox.get_allocation()
-            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, alloc.width, alloc.height)
-            ctx = cairo.Context(surface)
-            Gdk.cairo_set_source_window(ctx, window, -alloc.x, -alloc.y)
-            ctx.paint()
-            surface.write_to_png(filename)
+
+        def _on_save(dlg, result):
+            try:
+                gfile = dlg.save_finish(result)
+            except Exception:
+                return
+            filename = gfile.get_path() if gfile else None
+            if filename:
+                self.figure.savefig(filename)
+
+        dialog.save(self, None, _on_save)
 
     def save_plot(self):
-        filename, format = self.choose_file(
-            action=Gtk.FileChooserAction.SAVE,
-            filters=(
-                {'name': 'GtkDM Chart', 'mime-type': 'application/chart', 'pattern': '*.plt'},
-            )
+        dialog = self._build_file_dialog(
+            'Save Chart Specification',
+            filters=({'name': 'GtkDM Chart', 'pattern': '*.plt'},),
         )
 
-        if filename is not None:
-            root, ext = os.path.splitext(filename)
-            filename = f'{root}.plt'
-            with open(filename, 'w') as fobj:
-                yaml.dump(self.info['specs'], fobj, default_flow_style=False)
+        def _on_save(dlg, result):
+            try:
+                gfile = dlg.save_finish(result)
+            except Exception:
+                return
+            filename = gfile.get_path() if gfile else None
+            if filename:
+                root, _ext = os.path.splitext(filename)
+                with open(f'{root}.plt', 'w', encoding='utf-8') as fobj:
+                    yaml.dump(self.info['specs'], fobj, default_flow_style=False)
+
+        dialog.save(self, None, _on_save)
 
     def open_chart(self):
-        filename, format = self.choose_file(
-            action=Gtk.FileChooserAction.OPEN,
-            filters=(
-                {'name': 'GtkDM Chart', 'mime-type': 'application/json', 'patterns': ('*.plt', '*.stp')},
-            )
+        dialog = self._build_file_dialog(
+            'Open Chart Specification',
+            filters=({'name': 'GtkDM Chart', 'patterns': ('*.plt', '*.stp')},),
         )
-        if filename is not None:
-            Manager.load_chart(filename)
+
+        def _on_open(dlg, result):
+            try:
+                gfile = dlg.open_finish(result)
+            except Exception:
+                return
+            filename = gfile.get_path() if gfile else None
+            if filename:
+                Manager.load_chart(filename)
+
+        dialog.open(self, None, _on_open)
 
     def reset(self):
         plot = self.info['data']
@@ -740,8 +723,8 @@ class ChartWindow(Gtk.Window):
         })
 
         # clear legend
-        for label in self.legend.get_children():
-            self.legend.remove(label)
+        while (child := self.legend.get_first_child()) is not None:
+            self.legend.remove(child)
 
         # clear figure
         self.figure.clear()
@@ -762,8 +745,7 @@ class ChartWindow(Gtk.Window):
             self.info['colors'].append(color)
             label = LegendItem(item['name'], color=color, units=item.get('units'), comments=item.get('comments'))
             label.select(i == 0)
-            label.connect("button-press-event", self.on_mouse_press)
-            self.legend.add(label)
+            self.legend.append(label)
             self.info['labels'].append(label)
             if i == 0:
                 axis = self.info['axes'][i]
@@ -853,7 +835,9 @@ class ChartWindow(Gtk.Window):
         table = ChartConfigTable(window.editor_view)
         form = ConfigForm(window)
 
-        table.view.connect('key-press-event', self.on_delete_plot)
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect('key-pressed', self._on_table_key_pressed, table)
+        table.view.add_controller(key_ctrl)
 
         window.cancel_button.connect('clicked', lambda b: window.destroy())
         window.apply_button.connect('clicked', self.apply_config, window, table, form)
@@ -862,15 +846,13 @@ class ChartWindow(Gtk.Window):
         form.set_values(**specs.get("options", {}))
 
         table.add_items(specs.get('plots', []))
-        window.show_all()
+        window.present()
+        return window, table, form
 
-    def on_delete_plot(self, view, event):
-        key = Gdk.keyval_name(event.keyval).upper()
-        if key == 'DELETE':
-            selection = view.get_selection()
-            model, selected = selection.get_selected()
-            if selected:
-                del model[selected]
+    def _on_table_key_pressed(self, _ctrl, keyval, _keycode, _state, table):
+        if keyval == Gdk.KEY_Delete:
+            return table.remove_selected()
+        return False
 
     def add_plot(self, btn, window, table):
         if table.size() < 10:
@@ -920,6 +902,11 @@ class ChartManager(object):
         self.registry = {}
         self.search_paths = [os.getcwd()] + os.environ.get('GTKDM_DISPLAY_PATH', '').split(':')
         self.windows = []
+        self.application = None
+
+    def set_application(self, app) -> None:
+        """Associate an ``Adw.Application`` / ``Gtk.Application`` with chart windows."""
+        self.application = app
 
     def find_chart(self, path, root_path=None):
         """
@@ -983,21 +970,18 @@ class ChartManager(object):
         """
 
         window = ChartWindow(title=name)
+        if self.application is not None:
+            window.set_application(self.application)
         window.setup_chart(specs)
-        window.connect('destroy', self.close_window)
+        window.connect('unrealize', self.close_window)
         self.windows.append(window)
-        window.show_all()
+        window.present()
+        return window
 
     def close_window(self, window):
-        """
-        Check and exit application when the last window is closed.
-
-        :param window:
-        :return:
-        """
-        self.windows.remove(window)
-        if not len(self.windows):
-            Gtk.main_quit()
+        """Remove a closed chart window from the active list."""
+        if window in self.windows:
+            self.windows.remove(window)
 
 
 Manager = ChartManager()
