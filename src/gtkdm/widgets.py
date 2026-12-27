@@ -601,11 +601,7 @@ class DisplayWindow(Gtk.Window):
 
     def on_edit(self, btn):
         try:
-            environ = dict(os.environ)
-            environ['GLADE_CATALOG_SEARCH_PATH'] = PLUGIN_DIR
-            environ['GLADE_MODULE_SEARCH_PATH'] = PLUGIN_DIR
-
-            subprocess.Popen(['glade', self.path], env=environ)
+            subprocess.Popen(['gtkdm-editor', self.path])
         except FileNotFoundError:
             logger.warn("GtkDM Editor not available")
 

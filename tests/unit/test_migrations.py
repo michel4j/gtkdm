@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 import xml.etree.ElementTree as ET
 
-from gtkdm.glade.migrations import migrate_xml
+from gtkdm.migrations import migrate_xml
 
 
 class TestGtk3To4Migrations(unittest.TestCase):

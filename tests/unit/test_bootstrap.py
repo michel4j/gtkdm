@@ -51,7 +51,7 @@ class TestHeadlessBootstrap(unittest.TestCase):
             'assert signal.getsignal(signal.SIGUSR1) == orig_usr1, "SIGUSR1 modified"\n'
             'after_threads = {t.name for t in threading.enumerate()}\n'
             'assert after_threads == before_threads, f"threads spawned: {after_threads - before_threads}"\n'
-            'assert str(gtkdm.PLUGIN_DIR).endswith("glade")\n'
+            'assert str(gtkdm.RESOURCES_DIR).endswith("resources")\n'
             'assert gtkdm.NAME == "gtkdm"\n'
             'assert gtkdm.load_css() is False\n'
         )
@@ -78,7 +78,7 @@ class TestHeadlessBootstrap(unittest.TestCase):
             self.assertTrue(gtkdm.load_css())
 
         fake_provider.load_from_path.assert_called_once_with(
-            os.path.join(gtkdm.PLUGIN_DIR, 'style.css')
+            os.path.join(gtkdm.RESOURCES_DIR, 'style.css')
         )
         fake_gtk.StyleContext.add_provider_for_display.assert_called_once_with(
             fake_display,
@@ -223,29 +223,6 @@ class TestEntrypointBootstrap(unittest.TestCase):
             flags=fake_gio.ApplicationFlags.NON_UNIQUE,
         )
         fake_app.run.assert_called_once_with(None)
-
-    def test_glade_plugin_loads_css_without_live_provider_or_manager_start(self) -> None:
-        """Glade plugin calls load_css(), keeps NoOpChannel default, and skips Manager.start()."""
-        code = (
-            'import signal, threading\n'
-            'from unittest import mock\n'
-            'import gtkdm\n'
-            'from gtkdm import channels\n'
-            'orig_usr1 = signal.getsignal(signal.SIGUSR1)\n'
-            'before_threads = {t.ident for t in threading.enumerate()}\n'
-            'called = []\n'
-            'orig_load_css = gtkdm.load_css\n'
-            'def spy_load_css():\n'
-            '    called.append(True)\n'
-            '    return False\n'
-            'with mock.patch.object(gtkdm, "load_css", side_effect=spy_load_css):\n'
-            '    import gtkdm.glade.gtkdmplugin as plugin\n'
-            'assert called == [True], f"load_css not called: {called}"\n'
-            'assert not channels.is_live_channel_factory(), "Glade plugin must stay on NoOpChannel"\n'
-            'assert signal.getsignal(signal.SIGUSR1) == orig_usr1, "Glade plugin must not start Manager"\n'
-            'assert {t.ident for t in threading.enumerate()} == before_threads\n'
-        )
-        _run_python(self, code, label='Glade plugin bootstrap check')
 
     def test_scripts_editor_launches_in_process_gtk4_designer(self) -> None:
         """scripts.editor() launches gtkdm.editor.Application with display_path and no live EPICS."""

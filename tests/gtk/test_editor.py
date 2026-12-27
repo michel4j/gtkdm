@@ -127,6 +127,35 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
             finally:
                 gtkdm_widgets.Manager.main_window = orig_main
 
+    def test_epics_property_editors_render_and_validate(self) -> None:
+        """EPICS property editors handle PV, macros, Color Sequence swatches, assets, and widget refs."""
+        from gtkdm.editor.widgets.editors.epics import (
+            AssetPathEntry,
+            ColorSequenceEntry,
+            MacroEntry,
+            PVEntry,
+            WidgetRefEntry,
+        )
+
+        pv_entry = PVEntry('{P}:TEMP')
+        self.assertTrue(pv_entry.has_css_class('monospace'))
+
+        macro_entry = MacroEntry('P=SIM1,R=DEV1')
+        self.assertFalse(macro_entry.has_css_class('error'))
+        macro_entry.set_text('not_a_macro')
+        self.assertTrue(macro_entry.has_css_class('error'))
+
+        seq = ColorSequenceEntry('GOR')
+        self.mount_widget(seq)
+        swatches = list(seq.swatches.observe_children())
+        self.assertEqual(len(swatches), 3)
+
+        asset = AssetPathEntry('display', 'sim-slits.ui')
+        self.assertEqual(asset.entry.get_text(), 'sim-slits.ui')
+
+        ref = WidgetRefEntry('widgets', 'lbl1, lbl2')
+        self.assertEqual(ref.get_text(), 'lbl1, lbl2')
+
 
 if __name__ == '__main__':
     unittest.main()

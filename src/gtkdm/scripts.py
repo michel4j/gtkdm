@@ -4,16 +4,14 @@ import argparse
 import json
 import logging
 import os
-import subprocess
 import sys
-import sysconfig
 import xml.etree.ElementTree as ET
 import zipfile
 
 import gtkdm
-from gtkdm.glade import migrations
+from gtkdm import migrations
 
-PROJECT_DIR = gtkdm.PLUGIN_DIR
+PROJECT_DIR = gtkdm.RESOURCES_DIR
 logger = logging.getLogger('gtkdm')
 
 
@@ -54,55 +52,6 @@ def main():
 
     app.connect('activate', _on_activate)
     app.run(None)
-
-
-def _build_editor_env() -> dict[str, str]:
-    """Build subprocess environment so Glade's embedded Python finds active packages.
-
-    Glade links against the system ``libpython`` and does not inherit the active
-    virtual environment's ``sys.path``. Propagating non-stdlib ``sys.path``
-    entries via ``PYTHONPATH`` ensures custom widgets and their dependencies
-    load inside Glade.
-
-    :returns: Environment mapping for launching Glade.
-    """
-    env = os.environ.copy()
-
-    def _merge_paths(existing: str | None, additions: list[str]) -> str:
-        seen: set[str] = set()
-        merged: list[str] = []
-        raw = [*(existing.split(os.pathsep) if existing else []), *additions]
-        for entry in raw:
-            if entry and entry not in seen:
-                seen.add(entry)
-                merged.append(entry)
-        return os.pathsep.join(merged)
-
-    for var in ('GLADE_CATALOG_SEARCH_PATH', 'GLADE_MODULE_SEARCH_PATH'):
-        existing = env.get(var)
-        entries = [gtkdm.PLUGIN_DIR, *(existing.split(os.pathsep) if existing else [])]
-        env[var] = _merge_paths(None, entries)
-
-    stdlib = os.path.realpath(sysconfig.get_path('stdlib') or '')
-    stdlib_prefix = f'{stdlib}{os.sep}' if stdlib else ''
-    stdlib_zip = f'python{sys.version_info.major}{sys.version_info.minor}.zip'
-
-    extra_python_paths: list[str] = []
-    for entry in sys.path:
-        if not entry:
-            continue
-        if os.path.basename(entry) == stdlib_zip:
-            continue
-        real_entry = os.path.realpath(entry)
-        if stdlib and (real_entry == stdlib or real_entry.startswith(stdlib_prefix)):
-            continue
-        extra_python_paths.append(entry)
-
-    pythonpath = _merge_paths(env.get('PYTHONPATH'), extra_python_paths)
-    if pythonpath:
-        env['PYTHONPATH'] = pythonpath
-
-    return env
 
 
 def editor():

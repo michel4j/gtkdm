@@ -10,7 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-PLUGIN_DIR = str(Path(__file__).parent / 'glade')
+RESOURCES_DIR = str(Path(__file__).parent / 'resources')
+PLUGIN_DIR = RESOURCES_DIR
 NAME = __name__
 
 _css_loaded = False
@@ -47,7 +48,7 @@ def load_css() -> bool:
         return False
 
     css = Gtk.CssProvider()
-    css.load_from_path(str(Path(PLUGIN_DIR) / 'style.css'))
+    css.load_from_path(str(Path(RESOURCES_DIR) / 'style.css'))
     Gtk.StyleContext.add_provider_for_display(
         display,
         css,

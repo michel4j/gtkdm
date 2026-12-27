@@ -360,7 +360,7 @@ class ChartConfigTable(Table):
     single_click = True
 
 
-@Gtk.Template.from_file(get_relative_path('glade/chart-config.ui'))
+@Gtk.Template.from_file(get_relative_path('resources/chart-config.ui'))
 class ChartConfig(Gtk.Window):
     __gtype_name__ = 'ChartConfig'
 
@@ -698,7 +698,7 @@ class ChartWindow(Adw.ApplicationWindow):
             self.props.dark = specs['options'].get('dark', False)
 
         if self.dark:
-            style = get_relative_path('glade/dark.mplstyle')
+            style = get_relative_path('resources/dark.mplstyle')
             fg_color = '#9c9c9c'
             bg_color = '#303030'
             self.figure.patch.set_facecolor(bg_color)

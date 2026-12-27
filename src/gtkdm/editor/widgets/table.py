@@ -9,6 +9,7 @@ from typing import Any
 import gi
 
 from gtkdm.editor.utils.gobject import PropertyView, GroupTitle
+from gtkdm.editor.widgets.editors.epics import make_epics_text_editor, make_rgba_editor
 from gtkdm.editor.widgets.editors.icons import IconSelector
 from gtkdm.editor.widgets.window import Root
 
@@ -350,6 +351,9 @@ def make_number_child(data) -> Gtk.Widget:
 
 
 def make_text_child(data) -> Gtk.Widget:
+    epics_widget = make_epics_text_editor(data)
+    if epics_widget is not None:
+        return epics_widget
     if 'icon-name' in data.name:
         widget_type = IconEntry
     else:
@@ -403,6 +407,8 @@ class PropertyValueColumn(TableColumn):
                 child = make_list_child(data)
             elif data.type_name in ['GParamString'] or data.value_type in [str]:
                 child = make_text_child(data)
+            elif data.type_name in ['GdkRGBA'] or data.name == 'color':
+                child = make_rgba_editor(data)
             elif data.type_name in ['GParamEnum'] or hasattr(data.value_type, '__enum_values__'):
                 child = make_enum_child(data)
             else:
