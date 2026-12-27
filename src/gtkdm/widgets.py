@@ -441,36 +441,64 @@ def tick_points(vmin, vmax, vstep, vticks):
 Direction = Gdk.SurfaceEdge
 
 
-class BlankWidget(Gtk.Widget):
+def _rgba_tuple(rgba: Gdk.RGBA) -> tuple[float, float, float, float]:
+    """Convert a ``Gdk.RGBA`` into a ``(r, g, b, a)`` tuple for Cairo."""
+    return (rgba.red, rgba.green, rgba.blue, rgba.alpha)
+
+
+def _pixbuf_to_cairo_surface(pixbuf: GdkPixbuf.Pixbuf) -> cairo.ImageSurface:
+    """Convert a ``GdkPixbuf.Pixbuf`` into a Cairo ``FORMAT_ARGB32`` image surface.
+
+    Replaces the removed GTK 3 ``Gdk.cairo_set_source_pixbuf`` helper for
+    :class:`Diagram` and :class:`Symbol` rendering in GTK 4.
+
+    :param pixbuf: Source ``GdkPixbuf.Pixbuf`` image.
+    :returns: Pre-multiplied ``cairo.ImageSurface`` in native-endian BGRA order.
+    """
+    width = pixbuf.get_width()
+    height = pixbuf.get_height()
+    n_channels = pixbuf.get_n_channels()
+    rowstride = pixbuf.get_rowstride()
+    raw = numpy.frombuffer(pixbuf.get_pixels(), dtype=numpy.uint8)
+    rows = raw.reshape((height, rowstride))[:, : width * n_channels].reshape((height, width, n_channels))
+
+    bgra = numpy.empty((height, width, 4), dtype=numpy.uint8)
+    if n_channels == 4:
+        alpha_f = rows[:, :, 3].astype(numpy.uint16)
+        bgra[:, :, 0] = (rows[:, :, 2].astype(numpy.uint16) * alpha_f // 255).astype(numpy.uint8)
+        bgra[:, :, 1] = (rows[:, :, 1].astype(numpy.uint16) * alpha_f // 255).astype(numpy.uint8)
+        bgra[:, :, 2] = (rows[:, :, 0].astype(numpy.uint16) * alpha_f // 255).astype(numpy.uint8)
+        bgra[:, :, 3] = rows[:, :, 3]
+    else:
+        bgra[:, :, 0] = rows[:, :, 2]
+        bgra[:, :, 1] = rows[:, :, 1]
+        bgra[:, :, 2] = rows[:, :, 0]
+        bgra[:, :, 3] = 255
+
+    buf = bytearray(bgra.tobytes())
+    return cairo.ImageSurface.create_for_data(buf, cairo.FORMAT_ARGB32, width, height, width * 4)
+
+
+class BlankWidget(Gtk.DrawingArea):
+    """Base Cairo-drawn GTK 4 widget delegating draws to :meth:`do_draw`."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.set_draw_func(self._on_draw)
         self.connect('notify', self.do_notify)
+
+    def _on_draw(self, _area, cr, _width: int, _height: int) -> None:
+        """GTK 4 ``Gtk.DrawingArea`` draw callback delegating to :meth:`do_draw`."""
+        self.do_draw(cr)
+
+    def do_draw(self, cr) -> None:
+        """Draw widget contents onto ``cr``; subclasses override this method."""
 
     def do_notify(self, *args):
         self.queue_draw()
 
-    def do_realize(self, *args):
-        allocation = self.get_allocation()
-        attr = Gdk.WindowAttr()
-        attr.window_type = Gdk.WindowType.CHILD
-        attr.x = allocation.x
-        attr.y = allocation.y
-        attr.width = allocation.width
-        attr.height = allocation.height
-        attr.visual = self.get_visual()
-        attr.event_mask = self.get_events() | Gdk.EventMask.EXPOSURE_MASK
-        mask = Gdk.WindowAttributesType.X | Gdk.WindowAttributesType.Y | Gdk.WindowAttributesType.VISUAL
-        window = Gdk.Window(self.get_parent_window(), attr, mask)
-        self.set_window(window)
-        self.register_window(window)
-        self.set_realized(True)
-        window.set_background_pattern(None)
-
     def get_top_level(self):
-        parent = self.get_parent()
-        if parent:
-            return parent.get_toplevel()
+        return self.get_root()
 
 
 class FontMixin(object):
@@ -835,13 +863,13 @@ class TextLabel(FontMixin, Gtk.Box):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        self.label = Gtk.Label(label='Label')
+        self.label = Gtk.Label(label='Label', hexpand=True)
         self.bind_property('text', self.label, 'label', GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE)
         self.bind_property(
             'xalign', self.label, 'xalign',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
             )
-        self.add(self.label)
+        self.append(self.label)
         self.connect('realize', self.on_realize)
 
     def on_realize(self, obj):
@@ -862,14 +890,16 @@ class DateLabel(FontMixin, Gtk.Box):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._timer_id: int | None = None
 
-        self.label = Gtk.Label(label='')
+        self.label = Gtk.Label(label='', hexpand=True)
         self.bind_property(
             'xalign', self.label, 'xalign',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
             )
-        self.add(self.label)
+        self.append(self.label)
         self.connect('realize', self.on_realize)
+        self.connect('unrealize', self._on_unrealize)
 
     def update(self):
         self.label.set_text(datetime.now().strftime(self.format))
@@ -877,8 +907,15 @@ class DateLabel(FontMixin, Gtk.Box):
 
     def on_realize(self, obj):
         self.update()
-        GLib.timeout_add(1000. / self.refresh, self.update)
+        if self._timer_id is None:
+            interval_ms = max(1, int(1000.0 / self.refresh))
+            self._timer_id = GLib.timeout_add(interval_ms, self.update)
         super().on_realize(obj)
+
+    def _on_unrealize(self, *_args) -> None:
+        if self._timer_id is not None:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = None
 
 
 class LineMonitor(BlankWidget):
@@ -2218,29 +2255,29 @@ class Diagram(BlankWidget):
         super().__init__(*args, **kwargs)
 
     def do_draw(self, cr):
-        allocation = self.get_allocation()
-        vw = allocation.width
-        vh = allocation.height
+        vw = self.get_width()
+        vh = self.get_height()
+        if vw <= 0 or vh <= 0:
+            return
 
         if self.pixbuf:
             iw = self.pixbuf.get_width()
             ih = self.pixbuf.get_height()
+            if iw <= 0 or ih <= 0:
+                return
             scale = min(vw / iw, vh / ih)
             xoff = (vw - iw * scale) / 2
             yoff = (vh - ih * scale) / 2
+            surface = _pixbuf_to_cairo_surface(self.pixbuf)
             cr.save()
             cr.translate(xoff, yoff)
             cr.scale(scale, scale)
-            Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
+            cr.set_source_surface(surface, 0, 0)
             cr.paint()
             cr.restore()
-
         else:
-            # draw boxes
-            style = self.get_style_context()
-            color = style.get_color(style.get_state())
-            cr.set_source_rgba(*color)
-            cr.rectangle(pix(1), pix(1), allocation.width - 2, allocation.height - 2)
+            cr.set_source_rgba(*_rgba_tuple(self.get_color()))
+            cr.rectangle(pix(1), pix(1), vw - 2, vh - 2)
             cr.stroke()
 
 
@@ -2823,18 +2860,20 @@ class HideSwitch(Gtk.Box):
     A Switch to which widgets are attached. The visibility of attached widgets follows the active state of the switch.
     """
     __gtype_name__ = 'HideSwitch'
-    widgets = GObject.Property(type=str, nick='Widgets')
+    widgets = GObject.Property(type=str, default='', nick='Widgets')
     default = GObject.Property(type=bool, default=False, nick='Show by default')
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._timer_id: int | None = None
         self.btn = Gtk.Switch(active=True)
-        self.add(self.btn)
+        self.append(self.btn)
         self.btn.connect('realize', self.on_realize)
+        self.connect('unrealize', self._on_unrealize)
 
     def on_realize(self, obj):
-        top_level = self.get_toplevel()
-        if isinstance(top_level, DisplayWindow):
+        top_level = self.get_root()
+        if isinstance(top_level, DisplayWindow) and self.widgets:
             for name in self.widgets.split(','):
                 w = top_level.builder.get_object(name.strip())
                 if w:
@@ -2842,7 +2881,18 @@ class HideSwitch(Gtk.Box):
                         'active', w, 'visible',
                         GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
                         )
-        GLib.timeout_add(2000, self.btn.set_active, self.default)
+        if self._timer_id is None:
+            def _apply_default() -> bool:
+                self._timer_id = None
+                self.btn.set_active(self.default)
+                return False
+
+            self._timer_id = GLib.timeout_add(2000, _apply_default)
+
+    def _on_unrealize(self, *_args) -> None:
+        if self._timer_id is not None:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = None
         # self.btn.set_active(self.default)
 
 
