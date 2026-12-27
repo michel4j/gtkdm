@@ -6,6 +6,12 @@ from pathlib import Path
 from gi.repository import Gtk, GObject, Adw, Gio, Gdk, GLib
 
 from gtkdm.editor.model import Document, Item
+from gtkdm.editor.model.commands import (
+    AddWidgetCommand,
+    MoveLayoutChildCommand,
+    RemoveWidgetCommand,
+    SetPropertyCommand,
+)
 from gtkdm.editor.widgets.editors import gallery
 from gtkdm.editor.widgets import table
 from gtkdm.editor.utils.gobject import fetch_properties
@@ -115,9 +121,13 @@ class MainWindow(Adw.ApplicationWindow):
                 'name': table.Column(title='Widget Hierarchy', kind=table.WidgetTreeColumn, field='object_class', expand=True),
             }
         )
-        self.gallery_view.append(gallery.WidgetGallery())
+        self.palette = gallery.WidgetGallery()
+        self.palette.connect('notify::selected', self.on_palette_widget_selected)
+        self.gallery_view.append(self.palette)
         self.template_toggle.connect('toggled', self.on_template_toggle)
         self.toggle_expand.connect('clicked', self.on_toggle_expand)
+        self.object_id.connect('apply', self.on_object_id_changed)
+        self.object_id.connect('notify::text', self.on_object_id_changed)
 
     def on_template_toggle(self, widget):
         if widget.get_active():
@@ -142,13 +152,14 @@ class MainWindow(Adw.ApplicationWindow):
         widget = self.document.get_widget(item.uuid)
         self.select_widget(widget)
 
-    def load_design(self, filename):
+    def _mount_document_root(self, select_uuid: str | None = None) -> None:
+        """Rebuild the canvas and object tree from :attr:`document`."""
         if self.root is not None:
             self.canvas.remove(self.root)
             self.root = None
             self.selected = None
-        self.document = Document()
-        self.document.load_from_file(filename)
+            self.property_table.clear_items()
+            self.layout_table.clear_items()
 
         self.root = self.document.get_root()
         self.document_tree.clear_items()
@@ -158,6 +169,127 @@ class MainWindow(Adw.ApplicationWindow):
         self.root.set_halign(Gtk.Align.CENTER)
         self.root.set_valign(Gtk.Align.CENTER)
         self.document_tree.add_item(self.document.get_model())
+        if select_uuid:
+            widget = self.document.get_widget(select_uuid)
+            if widget is not None:
+                self.select_widget(widget)
+
+    def new_design(self, root_class: str = 'GtkWindow', child_class: str = 'Layout') -> None:
+        """Create and mount a new empty Display document."""
+        self.document = Document.new_empty(root_class=root_class, child_class=child_class)
+        self._mount_document_root(select_uuid=self.document.model.children[0].uuid)
+
+    def load_design(self, filename):
+        self.document = Document()
+        self.document.load_from_file(filename)
+        self._mount_document_root()
+
+    def rebuild_canvas(self, select_uuid: str | None = None) -> None:
+        """Re-instantiate widgets from :attr:`document` after a structural mutation."""
+        if self.document is None:
+            return
+        self.document.make_builder()
+        self._mount_document_root(select_uuid=select_uuid)
+
+    def _target_container_item(self) -> Item | None:
+        """Resolve the container :class:`Item` that should receive a newly placed widget."""
+        if self.document is None:
+            return None
+        containers = {
+            'GtkBox', 'GtkGrid', 'GtkFixed', 'Layout', 'GtkFrame',
+            'GtkNotebook', 'GtkPaned', 'GtkScrolledWindow', 'GtkOverlay', 'DisplayMenu',
+        }
+        item = self.document.get_item(self.selected.get_buildable_id()) if self.selected else self.document.model
+        while item is not None:
+            if item.object_class in containers:
+                return item
+            item = item.parent
+        return self.document.model.children[0] if self.document.model.children else self.document.model
+
+    def add_widget(
+        self,
+        object_class: str,
+        *,
+        parent_uuid: str | None = None,
+        properties: dict[str, str] | None = None,
+        layout: dict[str, str] | None = None,
+        obj_id: str = '',
+    ) -> Item | None:
+        """Insert ``object_class`` via :class:`AddWidgetCommand` and refresh the canvas."""
+        if self.document is None:
+            self.new_design()
+        if parent_uuid is None:
+            target = self._target_container_item()
+            if target is None:
+                return None
+            parent_uuid = target.uuid
+        cmd = AddWidgetCommand(
+            self.document,
+            parent_uuid,
+            object_class,
+            properties=properties,
+            layout=layout,
+            obj_id=obj_id,
+        )
+        self.document.commands.push(cmd)
+        created = cmd.created_item
+        self.rebuild_canvas(select_uuid=created.uuid if created else None)
+        return created
+
+    def delete_selected(self) -> bool:
+        """Delete the currently selected non-root widget via :class:`RemoveWidgetCommand`."""
+        if self.document is None or self.selected is None:
+            return False
+        uid = self.selected.get_buildable_id()
+        item = self.document.get_item(uid)
+        if item is None or item.parent is None:
+            return False
+        parent_uuid = item.parent.uuid
+        self.document.commands.push(RemoveWidgetCommand(self.document, uid))
+        self.rebuild_canvas(select_uuid=parent_uuid)
+        return True
+
+    def move_selected_layout_child(self, x: float, y: float, snap: int = 8) -> bool:
+        """Move the selected widget inside its ``Layout``/``GtkFixed`` parent via undoable command."""
+        if self.document is None or self.selected is None:
+            return False
+        uid = self.selected.get_buildable_id()
+        item = self.document.get_item(uid)
+        if item is None or item.parent is None or item.parent.object_class not in {'Layout', 'GtkFixed'}:
+            return False
+        self.document.commands.push(MoveLayoutChildCommand(self.document, uid, x, y, snap=snap))
+        self.rebuild_canvas(select_uuid=uid)
+        return True
+
+    def undo(self) -> bool:
+        """Undo the last document command and refresh the canvas."""
+        if self.document is None or not self.document.commands.can_undo:
+            return False
+        self.document.commands.undo()
+        self.rebuild_canvas()
+        return True
+
+    def redo(self) -> bool:
+        """Redo the last undone document command and refresh the canvas."""
+        if self.document is None or not self.document.commands.can_redo:
+            return False
+        self.document.commands.redo()
+        self.rebuild_canvas()
+        return True
+
+    def on_palette_widget_selected(self, palette, _pspec) -> None:
+        """Place the widget activated in the sidebar palette into the selected container."""
+        spec = palette.props.selected
+        if spec is not None:
+            self.add_widget(spec.gtype_name)
+
+    def on_object_id_changed(self, row, *_args) -> None:
+        """Sync edited XML ``id`` from the inspector header back to the selected :class:`Item`."""
+        if self.document is None or self.selected is None:
+            return
+        item = self.document.get_item(self.selected.get_buildable_id())
+        if item is not None:
+            item.id = row.get_text().strip()
 
     def foreach_child(self, widget, callback):
         if widget:
@@ -177,12 +309,31 @@ class MainWindow(Adw.ApplicationWindow):
         doc.save_to_file(path)
 
     def connect_gestures(self, widget):
-        #self.add_mouse_gestures(widget, Gdk.BUTTON_PRIMARY, self.on_select_capture, Gtk.PropagationPhase.CAPTURE)
         self.add_mouse_gestures(widget, Gdk.BUTTON_SECONDARY, self.on_context_menu, Gtk.PropagationPhase.BUBBLE)
         self.add_mouse_gestures(widget, Gdk.BUTTON_PRIMARY, self.on_select_gesture, Gtk.PropagationPhase.BUBBLE)
 
-        for widget in widget.observe_children():
-            self.connect_gestures(widget)
+        # Attach drag-to-move gesture for children inside Layout / GtkFixed
+        uid = widget.get_buildable_id() if hasattr(widget, 'get_buildable_id') else None
+        item = self.document.get_item(uid) if (self.document and uid) else None
+        if item is not None and item.parent is not None and item.parent.object_class in {'Layout', 'GtkFixed'}:
+            drag = Gtk.GestureDrag()
+            drag.set_button(Gdk.BUTTON_PRIMARY)
+            state = {'start_x': 0.0, 'start_y': 0.0}
+
+            def _on_drag_begin(_g, _x, _y):
+                state['start_x'], state['start_y'] = Document.parse_translate(item.layout.get('transform'))
+
+            def _on_drag_end(_g, offset_x, offset_y):
+                if abs(offset_x) >= 2 or abs(offset_y) >= 2:
+                    self.select_widget(widget)
+                    self.move_selected_layout_child(state['start_x'] + offset_x, state['start_y'] + offset_y)
+
+            drag.connect('drag-begin', _on_drag_begin)
+            drag.connect('drag-end', _on_drag_end)
+            widget.add_controller(drag)
+
+        for child in widget.observe_children():
+            self.connect_gestures(child)
 
     def fetch_signal_ids(self, obj):
         """

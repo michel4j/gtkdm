@@ -64,6 +64,69 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
                 win.select_widget(win.root)
                 self.assertIs(win.selected, win.root)
 
+    def test_authoring_workflow_add_move_undo_redo_save_and_launch_in_gtkdm(self) -> None:
+        """Author creates a Display, adds/moves widgets, undoes/redoes, saves .ui, and launches in gtkdm."""
+        import tempfile
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+        from gtkdm import widgets as gtkdm_widgets
+        from gtkdm.editor.main_window import MainWindow
+
+        Adw.init()
+        reset_channel_factory()
+        win = MainWindow()
+        self._windows.append(win)
+
+        # 1. Create empty Display with Layout root container
+        win.new_design()
+        self.pump_events()
+        layout_item = win.document.model.children[0]
+        self.assertEqual(layout_item.object_class, 'Layout')
+
+        # 2. Add TextMonitor with {P} macro and move it with grid snap
+        mon_item = win.add_widget(
+            'TextMonitor',
+            properties={'channel': '{P}:CUR'},
+            obj_id='mon1',
+        )
+        self.assertIsNotNone(mon_item)
+        self.assertEqual(len(layout_item.children), 1)
+        win.move_selected_layout_child(35, 19, snap=8)
+        self.assertEqual(mon_item.layout.get('transform'), 'translate(32, 16)')
+
+        # 3. Undo move -> undo add -> redo add -> redo move
+        self.assertTrue(win.undo())
+        self.assertNotIn('transform', mon_item.layout)
+        self.assertTrue(win.undo())
+        self.assertEqual(len(layout_item.children), 0)
+        self.assertTrue(win.redo())
+        self.assertEqual(len(layout_item.children), 1)
+        self.assertTrue(win.redo())
+        self.assertEqual(mon_item.layout.get('transform'), 'translate(32, 16)')
+
+        # 4. Save to .ui and launch in gtkdm DisplayManager
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / 'authored.ui'
+            win.save_design(out_path)
+            xml_text = out_path.read_text(encoding='utf-8')
+            self.assertIn('{P}:CUR', xml_text)
+            self.assertIn('translate(32, 16)', xml_text)
+
+            orig_main = gtkdm_widgets.Manager.main_window
+            try:
+                gtkdm_widgets.Manager.show_display(str(out_path), macros_spec='P=SIM1', main=True)
+                self.pump_events()
+                launched = gtkdm_widgets.Manager.main_window
+                self.assertIsNotNone(launched)
+                mon = launched.builder.get_object('mon1')
+                self.assertEqual(mon.channel, 'SIM1:CUR')
+                launched.destroy()
+                self.pump_events()
+            finally:
+                gtkdm_widgets.Manager.main_window = orig_main
+
 
 if __name__ == '__main__':
     unittest.main()

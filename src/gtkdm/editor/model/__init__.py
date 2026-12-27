@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import re
 import subprocess
 import uuid
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Optional
 
 import gi
 
+from gtkdm.editor.model.commands import CommandStack
 from gtkdm.editor.widgets.mimic import MimicType
 from gtkdm.editor.widgets.window import Root
 
@@ -326,12 +328,147 @@ class Document:
         self.root = None
         self.registry = {}
         self.top_level = {}
+        self.commands = CommandStack()
         if file_path:
             self.load_from_file(file_path)
 
         self._top_level_names = [
             obj.__gtype__.name for obj in generate_subclasses(Gtk.Window)
         ]
+
+    @classmethod
+    def new_empty(cls, root_class: str = 'GtkWindow', child_class: str = 'Layout') -> 'Document':
+        """Create a new empty GTK 4 Display document containing a root container.
+
+        :param root_class: Top-level window class (default ``'GtkWindow'``).
+        :param child_class: Initial container inside the window (default ``'Layout'``).
+        :returns: Newly constructed :class:`Document` with an active ``Gtk.Builder``.
+        """
+        doc = cls()
+        root_uuid = f'__{uuid.uuid4().hex}'
+        child_uuid = f'__{uuid.uuid4().hex}'
+        root_item = Item(
+            id='',
+            object_class=root_class,
+            uuid=root_uuid,
+            requires={'gtk': '4.0'},
+            properties={'title': 'New Display', 'default-width': '600', 'default-height': '400'},
+        )
+        child_item = Item(
+            id='layout1',
+            object_class=child_class,
+            parent=root_item,
+            uuid=child_uuid,
+        )
+        root_item.children.append(child_item)
+        doc.registry[root_uuid] = root_item
+        doc.registry[child_uuid] = child_item
+        doc.model = root_item
+        doc.root_class = root_class
+        doc.template = False
+        doc.make_builder()
+        return doc
+
+    def _register_subtree(self, item: Item) -> None:
+        """Register ``item`` and all descendants in :attr:`registry`."""
+        self.registry[item.uuid] = item
+        for child in item.children:
+            self._register_subtree(child)
+
+    def _unregister_subtree(self, item: Item) -> None:
+        """Remove ``item`` and all descendants from :attr:`registry`."""
+        self.registry.pop(item.uuid, None)
+        for child in item.children:
+            self._unregister_subtree(child)
+
+    def add_child(
+        self,
+        parent_uuid: str,
+        object_class: str,
+        *,
+        properties: dict[str, str] | None = None,
+        layout: dict[str, str] | None = None,
+        obj_id: str = '',
+    ) -> Item:
+        """Create and append a new child :class:`Item` under ``parent_uuid``."""
+        parent = self.registry.get(parent_uuid)
+        if parent is None:
+            raise KeyError(f'Unknown parent UUID: {parent_uuid}')
+        item = Item(
+            id=obj_id,
+            object_class=object_class,
+            parent=parent,
+            uuid=f'__{uuid.uuid4().hex}',
+            properties=dict(properties or {}),
+            layout=dict(layout or {}),
+        )
+        parent.children.append(item)
+        self.registry[item.uuid] = item
+        return item
+
+    def insert_existing_child(self, parent_uuid: str, item: Item, index: int | None = None) -> None:
+        """Re-attach an existing :class:`Item` subtree under ``parent_uuid``."""
+        parent = self.registry.get(parent_uuid)
+        if parent is None:
+            raise KeyError(f'Unknown parent UUID: {parent_uuid}')
+        item.parent = parent
+        if index is None or index < 0 or index >= len(parent.children):
+            parent.children.append(item)
+        else:
+            parent.children.insert(index, item)
+        self._register_subtree(item)
+
+    def remove_item(self, item_uuid: str) -> Item | None:
+        """Remove a non-root :class:`Item` subtree from the document."""
+        item = self.registry.get(item_uuid)
+        if item is None or item.parent is None:
+            return None
+        if item in item.parent.children:
+            item.parent.children.remove(item)
+        item.parent = None
+        self._unregister_subtree(item)
+        return item
+
+    def reparent_item(
+        self,
+        item_uuid: str,
+        new_parent_uuid: str,
+        *,
+        layout: dict[str, str] | None = None,
+        index: int | None = None,
+    ) -> bool:
+        """Move ``item_uuid`` from its current parent to ``new_parent_uuid``."""
+        item = self.registry.get(item_uuid)
+        new_parent = self.registry.get(new_parent_uuid)
+        if item is None or new_parent is None or item.parent is None or item is new_parent:
+            return False
+        if item in item.parent.children:
+            item.parent.children.remove(item)
+        item.parent = new_parent
+        if layout is not None:
+            item.layout = dict(layout)
+        if index is None or index < 0 or index >= len(new_parent.children):
+            new_parent.children.append(item)
+        else:
+            new_parent.children.insert(index, item)
+        return True
+
+    @staticmethod
+    def parse_translate(transform: str | None) -> tuple[float, float]:
+        """Parse a ``translate(x, y)`` GskTransform string into ``(x, y)`` floats."""
+        if not transform:
+            return (0.0, 0.0)
+        match = re.search(r'translate\(\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\)', transform)
+        if not match:
+            return (0.0, 0.0)
+        return (float(match.group(1)), float(match.group(2)))
+
+    def move_layout_child(self, item_uuid: str, x: float, y: float) -> None:
+        """Update ``item_uuid``'s ``Layout``/``GtkFixed`` transform to ``translate(x, y)``."""
+        item = self.registry.get(item_uuid)
+        if item is None:
+            return
+        item.layout['transform'] = f'translate({int(round(x))}, {int(round(y))})'
 
     def get_root(self):
         return self.root
@@ -372,7 +509,7 @@ class Document:
 
         self.model.object_class = new_top_level
         self.model.template = False
-        self.model.children = [child for child in self.top_level['children'] if child.child_name is None]
+        self.model.children = [child for child in self.top_level['children'] if not child.child_name]
         self.model.properties = {
             'type_name': self.top_level['object_class'],
         }
@@ -385,6 +522,7 @@ class Document:
             self.model.object_class = self.top_level['object_class']
             self.model.template = self.top_level['template']
             self.model.properties = self.top_level['properties']
+            self.model.children = self.top_level['children']
 
     def make_builder(self):
         """
@@ -435,12 +573,18 @@ class Document:
         self.template = self.model.template
         self.make_builder()
 
-    def save_to_file(self, path: Path):
-        """
-        Save the display model to a file
+    def save_to_file(self, path: Path | str):
+        """Save the display model to a ``.ui`` XML or ``.blp`` Blueprint file.
 
-        :param path: absolute or relative path to save file
+        :param path: Destination file path.
         """
-        self.path = path
+        dest = Path(path)
+        self.path = dest
+        self.restore_top_level()
         tree = self.model.to_xml(output=True)
-        tree.write(path, encoding='utf-8', xml_declaration=True, method='xml', short_empty_elements=True)
+        if dest.suffix == '.blp':
+            xml_bytes = ElementTree.tostring(tree.getroot(), encoding='utf-8', xml_declaration=True)
+            blp = subprocess.check_output(['blueprint-compiler', 'decompile', '/dev/stdin'], input=xml_bytes)
+            dest.write_bytes(blp)
+        else:
+            tree.write(dest, encoding='utf-8', xml_declaration=True, method='xml', short_empty_elements=True)

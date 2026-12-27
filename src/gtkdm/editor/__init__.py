@@ -45,15 +45,26 @@ class Application(Adw.Application):
         actions = [
             ('quit', None, self.on_quit_action),
             ('about', None, self.on_about_action),
+            ('new', None, self.on_new_action),
             ('open', None, self.on_open_action),
             ('save', None, self.on_save_action),
             ('save-as', None, self.on_save_as_action),
+            ('undo', None, self.on_undo_action),
+            ('redo', None, self.on_redo_action),
+            ('delete', None, self.on_delete_action),
             ('open-recent', GLib.VariantType.new('s'), self.on_open_recent),
         ]
         for name, param_type, handler in actions:
             action = Gio.SimpleAction.new(name, parameter_type=param_type)
             action.connect('activate', handler)
             self.add_action(action)
+
+        self.set_accels_for_action('app.new', ['<Control>n'])
+        self.set_accels_for_action('app.open', ['<Control>o'])
+        self.set_accels_for_action('app.save', ['<Control>s'])
+        self.set_accels_for_action('app.undo', ['<Control>z'])
+        self.set_accels_for_action('app.redo', ['<Control><Shift>z', '<Control>y'])
+        self.set_accels_for_action('app.delete', ['Delete'])
 
     def _ensure_ui_resources(self) -> None:
         """Load editor icon resources, editor CSS, and GtkDM widget CSS once."""
@@ -75,6 +86,26 @@ class Application(Adw.Application):
         if self._initial_display is not None and self._initial_display.exists():
             self.window.load_design(self._initial_display)
             self._initial_display = None
+
+    def on_new_action(self, *_args) -> None:
+        """Create a new empty Display document on the design canvas."""
+        if self.window is not None:
+            self.window.new_design()
+
+    def on_undo_action(self, *_args) -> None:
+        """Undo the most recent authoring command."""
+        if self.window is not None:
+            self.window.undo()
+
+    def on_redo_action(self, *_args) -> None:
+        """Redo the most recently undone authoring command."""
+        if self.window is not None:
+            self.window.redo()
+
+    def on_delete_action(self, *_args) -> None:
+        """Remove the currently selected widget from the Display."""
+        if self.window is not None:
+            self.window.delete_selected()
 
     def on_open_action(self, *_args) -> None:
         """Open a file chooser dialog to load a ``.ui`` or ``.blp`` Display."""
