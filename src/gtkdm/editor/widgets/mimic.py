@@ -6,17 +6,7 @@ import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, GObject
 
-
-_BOUNDED_PARAM_TYPES = frozenset({
-    'GParamInt',
-    'GParamUInt',
-    'GParamLong',
-    'GParamULong',
-    'GParamInt64',
-    'GParamUInt64',
-    'GParamFloat',
-    'GParamDouble',
-})
+from gtkdm.editor.inspector.core import BOUNDED_PARAM_TYPES
 
 
 def _create_property_descriptor(pspec) -> GObject.Property:
@@ -56,7 +46,7 @@ def _create_property_descriptor(pspec) -> GObject.Property:
         'getter': getter,
         'setter': setter,
     }
-    if pspec.__gtype__.name in _BOUNDED_PARAM_TYPES:
+    if pspec.__gtype__.name in BOUNDED_PARAM_TYPES:
         if hasattr(pspec, 'minimum'):
             kwargs['minimum'] = pspec.minimum
         if hasattr(pspec, 'maximum'):
@@ -118,12 +108,5 @@ class MimicType(type(GObject.Object)):
         """
         if extra_attrs is None:
             extra_attrs = {}
-
-        try:
-            existing = GObject.type_from_name(name)
-            if existing != GObject.TYPE_INVALID and existing.pytype is not None:
-                return existing.pytype
-        except RuntimeError:
-            pass
 
         return MimicType(name, (target_gtype, base_gtype), extra_attrs)

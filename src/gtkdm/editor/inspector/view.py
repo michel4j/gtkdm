@@ -22,11 +22,18 @@ from gtkdm.editor.inspector.core import (  # noqa: E402
     PropertyDescriptor,
     PropertyKind,
     classify_property,
+    flag_member_nick,
     is_excluded_property,
     serialize_property_value,
 )
 from gtkdm.editor.inspector.editors import CleanupFn, EditorCallbacks, create_editor  # noqa: E402
-from gtkdm.editor.model import Document, EDITOR_CSS_CLASSES, Item  # noqa: E402
+from gtkdm.editor.model import (  # noqa: E402
+    DESIGN_ROOT_CSS_CLASS,
+    Document,
+    EDITOR_CSS_CLASSES,
+    Item,
+    normalize_styles,
+)
 from gtkdm.editor.model.commands import SetIdCommand, SetPropertyCommand, SetStylesCommand  # noqa: E402
 
 __all__ = [
@@ -163,11 +170,12 @@ def introspect_properties(
     if obj is None:
         return []
 
-    if original_class is None and callable(getattr(obj, 'get_class', None)):
+    has_get_class = callable(getattr(obj, 'get_class', None))
+    if original_class is None and has_get_class:
         original_class = obj.get_class()
 
     cls = obj.__class__
-    is_root_mimic = original_class is not None
+    is_root_mimic = original_class is not None or has_get_class
     concrete_group_name = full_name(original_class) if original_class is not None else full_name(cls)
     concrete_owner_short = _short_class_name(original_class or cls)
 
@@ -264,14 +272,12 @@ class _InspectorTable:
         name_cleanups: dict[Gtk.ListItem, CleanupFn],
         cell_cleanups: dict[Gtk.ListItem, CleanupFn],
         make_callbacks: Callable[[PropertyRow], EditorCallbacks],
-        is_syncing: Callable[[], bool],
         syncing_ctx: Callable[[], Any],
     ) -> None:
         self.view = view
         self._name_cleanups = name_cleanups
         self._cell_cleanups = cell_cleanups
         self._make_callbacks = make_callbacks
-        self._is_syncing = is_syncing
         self._syncing_ctx = syncing_ctx
 
         self.raw_store = Gio.ListStore.new(PropertyRow)
@@ -414,8 +420,8 @@ class _InspectorTable:
             cell.set_child(widget)
 
         def _cleanup() -> None:
+            editor_cleanup()
             with self._syncing_ctx():
-                editor_cleanup()
                 cell.set_child(None)
 
         self._cell_cleanups[cell] = _cleanup
@@ -467,7 +473,7 @@ class PropertyInspector:
         self._widget: Gtk.Widget | None = None
         self._layout_child: Gtk.LayoutChild | None = None
         self._sync_depth: int = 0
-        self._pending_debounce: tuple[int, Callable[[], None]] | None = None
+        self._pending_debounce: tuple[int, tuple[bool, str], Callable[[], None]] | None = None
 
         self._name_cleanups: dict[Gtk.ListItem, CleanupFn] = {}
         self._cell_cleanups: dict[Gtk.ListItem, CleanupFn] = {}
@@ -477,7 +483,6 @@ class PropertyInspector:
             name_cleanups=self._name_cleanups,
             cell_cleanups=self._cell_cleanups,
             make_callbacks=self._make_row_callbacks,
-            is_syncing=self._is_syncing,
             syncing_ctx=self._syncing,
         )
         self._layout_table = _InspectorTable(
@@ -485,7 +490,6 @@ class PropertyInspector:
             name_cleanups=self._name_cleanups,
             cell_cleanups=self._cell_cleanups,
             make_callbacks=self._make_row_callbacks,
-            is_syncing=self._is_syncing,
             syncing_ctx=self._syncing,
         )
 
@@ -515,14 +519,14 @@ class PropertyInspector:
     def _cancel_debounce(self) -> None:
         """Cancel any active debounce timer without committing."""
         if self._pending_debounce is not None:
-            source_id, _thunk = self._pending_debounce
+            source_id, _row_key, _thunk = self._pending_debounce
             self._pending_debounce = None
             GLib.source_remove(source_id)
 
     def flush(self) -> None:
         """Cancel any active ``SpinButton`` debounce timer and commit immediately."""
         if self._pending_debounce is not None:
-            source_id, thunk = self._pending_debounce
+            source_id, _row_key, thunk = self._pending_debounce
             self._pending_debounce = None
             GLib.source_remove(source_id)
             thunk()
@@ -569,7 +573,7 @@ class PropertyInspector:
         """
         self.flush()
         resolved_lc = layout_child
-        if resolved_lc is None and not widget.has_css_class('design-root'):
+        if resolved_lc is None and not widget.has_css_class(DESIGN_ROOT_CSS_CLASS):
             parent = widget.get_parent()
             if parent is not None:
                 lm = parent.get_layout_manager()
@@ -697,7 +701,11 @@ class PropertyInspector:
                 pass
         row.value = value
 
-        self._cancel_debounce()
+        row_key = (desc.is_layout, desc.name)
+        if self._pending_debounce is not None and self._pending_debounce[1] != row_key:
+            self.flush()
+        else:
+            self._cancel_debounce()
 
         def _commit_pending() -> None:
             self._commit_row(row, value)
@@ -712,7 +720,7 @@ class PropertyInspector:
             return GLib.SOURCE_REMOVE
 
         source_id = GLib.timeout_add(self._debounce_ms, _on_timer)
-        self._pending_debounce = (source_id, _commit_pending)
+        self._pending_debounce = (source_id, row_key, _commit_pending)
 
     def _commit_row(self, row: PropertyRow, value: Any) -> str | None:
         """Validate, serialize, push undoable command, and live-patch the canvas widget."""
@@ -726,15 +734,7 @@ class PropertyInspector:
 
         # 1. CSS classes → SetStylesCommand
         if desc.kind == PropertyKind.CSS_CLASSES:
-            incoming = list(value) if value is not None else []
-            normalized: list[str] = []
-            seen: set[str] = set()
-            for tok in incoming:
-                clean = str(tok).strip()
-                if not clean or clean in EDITOR_CSS_CLASSES or clean in seen:
-                    continue
-                seen.add(clean)
-                normalized.append(clean)
+            normalized = normalize_styles(value if value is not None else ())
             old_styles = list(item.styles)
             if normalized == old_styles:
                 return None
@@ -796,10 +796,7 @@ class PropertyInspector:
                 flags_val = 0
                 nicks = set(value) if isinstance(value, (list, tuple, set)) else set()
                 for member in row.flags_type:
-                    nick = getattr(member, 'first_value_nick', None) or getattr(member, 'value_nick', None)
-                    if not nick:
-                        nick = member.name.replace('_', '-').lower()
-                    if nick in nicks:
+                    if flag_member_nick(member) in nicks:
                         flags_val |= int(member)
                 try:
                     target.set_property(desc.name, row.flags_type(flags_val))

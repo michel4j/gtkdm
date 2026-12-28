@@ -15,9 +15,12 @@ from gi.repository import Gdk, Gio, GObject, Gtk, Pango  # noqa: E402
 
 from gtkdm import colors as gtkdm_colors  # noqa: E402
 from gtkdm.editor.inspector.core import (  # noqa: E402
+    FLOAT_PARAM_TYPES,
+    INT_PARAM_TYPES,
     PropertyKind,
     calc_digits,
     clamp_adjustment_bounds,
+    flag_member_nick,
     format_css_classes,
     get_asset_filter,
     parse_css_classes,
@@ -43,20 +46,6 @@ __all__ = [
 
 CleanupFn = Callable[[], None]
 EditorFactory = Callable[[Any, 'EditorCallbacks'], tuple[Gtk.Widget, CleanupFn]]
-
-_INT_PARAM_TYPES = frozenset({
-    'GParamInt',
-    'GParamUInt',
-    'GParamLong',
-    'GParamULong',
-    'GParamInt64',
-    'GParamUInt64',
-})
-
-_FLOAT_PARAM_TYPES = frozenset({
-    'GParamFloat',
-    'GParamDouble',
-})
 
 
 @dataclass(frozen=True)
@@ -255,6 +244,11 @@ class MacroEntry(Gtk.Entry):
             summary = ', '.join(f'{k}={v}' for k, v in sorted(parsed.items()))
             self.set_tooltip_text(f'Macros: {summary}')
 
+    def disconnect_signals(self) -> None:
+        """Disconnect internal validation signal handlers."""
+        if GObject.signal_handler_is_connected(self, self._validate_hid):
+            self.disconnect(self._validate_hid)
+
 
 class ColorSequenceEntry(Gtk.Box):
     """Editor for GtkDM :class:`ColorSequence` strings with live color swatches."""
@@ -297,6 +291,11 @@ class ColorSequenceEntry(Gtk.Box):
             chip.set_draw_func(_draw)
             chip.set_tooltip_text(f'{ch}: {hex_col}')
             self.swatches.append(chip)
+
+    def disconnect_signals(self) -> None:
+        """Disconnect internal swatch-refresh signal handlers."""
+        if GObject.signal_handler_is_connected(self.entry, self._swatch_hid):
+            self.entry.disconnect(self._swatch_hid)
 
 
 class AssetPathEntry(Gtk.Box):
@@ -365,6 +364,11 @@ class AssetPathEntry(Gtk.Box):
 
         parent = self.get_root()
         dialog.open(parent if isinstance(parent, Gtk.Window) else None, None, _on_selected)
+
+    def disconnect_signals(self) -> None:
+        """Disconnect internal browse-button signal handlers."""
+        if GObject.signal_handler_is_connected(self.browse_btn, self._browse_hid):
+            self.browse_btn.disconnect(self._browse_hid)
 
 
 class WidgetRefEntry(Gtk.Entry):
@@ -444,6 +448,12 @@ class IconEntry(Gtk.Entry):
             if pop.get_parent() is not None:
                 pop.unparent()
 
+    def disconnect_signals(self) -> None:
+        """Close any active popover and disconnect internal icon-press handlers."""
+        self.close_popover()
+        if GObject.signal_handler_is_connected(self, self._icon_hid):
+            self.disconnect(self._icon_hid)
+
 
 def _make_scalar_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Widget, CleanupFn]:
     """Create a scalar editor (``Switch``, ``SpinButton``, or ``Entry``)."""
@@ -464,11 +474,11 @@ def _make_scalar_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Widge
 
         return switch, _cleanup
 
-    if ptype in _INT_PARAM_TYPES or ptype in _FLOAT_PARAM_TYPES:
+    if ptype in INT_PARAM_TYPES or ptype in FLOAT_PARAM_TYPES:
         raw_min = desc.minimum if desc.minimum is not None else -1e9
         raw_max = desc.maximum if desc.maximum is not None else 1e9
         lower, upper = clamp_adjustment_bounds(raw_min, raw_max)
-        if ptype in _INT_PARAM_TYPES:
+        if ptype in INT_PARAM_TYPES:
             digits, step = 0, 1.0
         else:
             digits, step = calc_digits(raw_min, raw_max, 10)
@@ -486,7 +496,7 @@ def _make_scalar_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Widge
         _remove_controller_type(spin, Gtk.EventControllerScroll)
 
         def _current_val() -> int | float:
-            return int(round(spin.get_value())) if ptype in _INT_PARAM_TYPES else float(spin.get_value())
+            return int(round(spin.get_value())) if ptype in INT_PARAM_TYPES else float(spin.get_value())
 
         def _on_val_changed(_w: Gtk.SpinButton) -> None:
             callbacks.on_preview(_current_val())
@@ -578,10 +588,7 @@ def _make_flags_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Widget
             val = int(member)
             if val == 0:
                 continue
-            nick = getattr(member, 'first_value_nick', None) or getattr(member, 'value_nick', None)
-            if not nick:
-                nick = member.name.replace('_', '-').lower()
-            members.append((member, nick, val))
+            members.append((member, flag_member_nick(member), val))
 
     active_nicks = [nick for _m, nick, val in members if (cur_int & val) == val]
     btn = Gtk.MenuButton(
@@ -679,9 +686,7 @@ def _make_icon_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Widget,
     text_cleanup = _wire_text_commit(entry, callbacks)
 
     def _cleanup() -> None:
-        entry.close_popover()
-        if GObject.signal_handler_is_connected(entry, entry._icon_hid):
-            entry.disconnect(entry._icon_hid)
+        entry.disconnect_signals()
         text_cleanup()
 
     return entry, _cleanup
@@ -700,8 +705,7 @@ def _make_macro_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Widget
     text_cleanup = _wire_text_commit(entry, callbacks, clear_error_on_change=False)
 
     def _cleanup() -> None:
-        if GObject.signal_handler_is_connected(entry, entry._validate_hid):
-            entry.disconnect(entry._validate_hid)
+        entry.disconnect_signals()
         text_cleanup()
 
     return entry, _cleanup
@@ -713,8 +717,7 @@ def _make_color_seq_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Wi
     text_cleanup = _wire_text_commit(widget.entry, callbacks)
 
     def _cleanup() -> None:
-        if GObject.signal_handler_is_connected(widget.entry, widget._swatch_hid):
-            widget.entry.disconnect(widget._swatch_hid)
+        widget.disconnect_signals()
         text_cleanup()
 
     return widget, _cleanup
@@ -732,8 +735,7 @@ def _make_asset_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Widget
     text_cleanup = _wire_text_commit(widget.entry, callbacks)
 
     def _cleanup() -> None:
-        if GObject.signal_handler_is_connected(widget.browse_btn, widget._browse_hid):
-            widget.browse_btn.disconnect(widget._browse_hid)
+        widget.disconnect_signals()
         text_cleanup()
 
     return widget, _cleanup

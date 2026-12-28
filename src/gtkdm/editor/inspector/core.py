@@ -19,10 +19,13 @@ __all__ = [
     'ADJUSTMENT_LOWER_LIMIT',
     'ADJUSTMENT_UPPER_LIMIT',
     'ASSET_PROPERTY_FILTERS',
+    'BOUNDED_PARAM_TYPES',
     'COLOR_SEQ_PROPERTIES',
     'EXCLUDED_EDITOR_PROPERTIES',
     'EXCLUDED_OBJECT_PROPERTIES',
+    'FLOAT_PARAM_TYPES',
     'ICON_SPECS',
+    'INT_PARAM_TYPES',
     'MACRO_PROPERTIES',
     'MutationKind',
     'PV_PROPERTIES',
@@ -33,6 +36,7 @@ __all__ = [
     'categorize_icons',
     'clamp_adjustment_bounds',
     'classify_property',
+    'flag_member_nick',
     'format_css_classes',
     'get_asset_filter',
     'is_excluded_property',
@@ -43,6 +47,22 @@ __all__ = [
 ADJUSTMENT_LOWER_LIMIT: float = -1e9
 ADJUSTMENT_UPPER_LIMIT: float = 1e9
 _MAX_EXACT_SPAN: float = 1e6
+
+INT_PARAM_TYPES: frozenset[str] = frozenset({
+    'GParamInt',
+    'GParamUInt',
+    'GParamLong',
+    'GParamULong',
+    'GParamInt64',
+    'GParamUInt64',
+})
+
+FLOAT_PARAM_TYPES: frozenset[str] = frozenset({
+    'GParamFloat',
+    'GParamDouble',
+})
+
+BOUNDED_PARAM_TYPES: frozenset[str] = INT_PARAM_TYPES | FLOAT_PARAM_TYPES
 
 PV_PROPERTIES: frozenset[str] = frozenset({
     'channel',
@@ -302,18 +322,7 @@ def classify_property(
             return PropertyKind.ICON
         return PropertyKind.SCALAR
 
-    if param_type_name in {
-        'GParamBoolean',
-        'GParamInt',
-        'GParamUInt',
-        'GParamLong',
-        'GParamULong',
-        'GParamInt64',
-        'GParamUInt64',
-        'GParamFloat',
-        'GParamDouble',
-        'GParamUnichar',
-    }:
+    if param_type_name in BOUNDED_PARAM_TYPES or param_type_name in {'GParamBoolean', 'GParamUnichar'}:
         return PropertyKind.SCALAR
 
     return PropertyKind.READONLY
@@ -426,6 +435,18 @@ def _extract_enum_nick(value: Any) -> str | None:
     return str(value)
 
 
+def flag_member_nick(member: Any) -> str:
+    """Return the canonical hyphenated nick for a ``GFlags`` enum member.
+
+    :param member: ``GFlags`` member object.
+    :returns: Canonical hyphenated flag nick.
+    """
+    nick = getattr(member, 'first_value_nick', None) or getattr(member, 'value_nick', None)
+    if nick:
+        return str(nick)
+    return str(member.name).replace('_', '-').lower()
+
+
 def _extract_flags_nicks(value: Any) -> list[str]:
     """Normalize a flags value (sequence of nicks, ``|``-string, or 0) to nick list."""
     if value is None or value == 0 or value == '':
@@ -461,7 +482,7 @@ def serialize_property_value(descriptor: PropertyDescriptor, value: Any) -> str 
             return None
         return 'true' if bval else 'false'
 
-    if ptype in {'GParamInt', 'GParamUInt', 'GParamLong', 'GParamULong', 'GParamInt64', 'GParamUInt64'}:
+    if ptype in INT_PARAM_TYPES:
         if value is None:
             return None
         ival = int(round(float(value)))
@@ -473,7 +494,7 @@ def serialize_property_value(descriptor: PropertyDescriptor, value: Any) -> str 
             return None
         return str(ival)
 
-    if ptype in {'GParamFloat', 'GParamDouble'}:
+    if ptype in FLOAT_PARAM_TYPES:
         if value is None:
             return None
         fval = float(value)
@@ -510,11 +531,11 @@ def serialize_property_value(descriptor: PropertyDescriptor, value: Any) -> str 
 
     if kind == PropertyKind.FLAGS:
         nicks = _extract_flags_nicks(value)
-        if not nicks:
-            return None
         default_nicks = _extract_flags_nicks(descriptor.default)
         if nicks == default_nicks:
             return None
+        if not nicks:
+            return '0'
         return '|'.join(nicks)
 
     if kind == PropertyKind.RGBA:

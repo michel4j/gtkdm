@@ -23,25 +23,54 @@ __all__ = [
     'BlueprintError',
     'CONTAINER_SPECS',
     'ContainerSpec',
+    'DESIGN_CANVAS_CSS_CLASS',
+    'DESIGN_PLACEHOLDER_CSS_CLASS',
+    'DESIGN_ROOT_CSS_CLASS',
     'Document',
     'DocumentParseError',
     'EDITOR_CSS_CLASSES',
     'Item',
+    'ROOT_WIDGET_CSS_CLASS',
+    'ROOT_WINDOW_CSS_CLASS',
     'SELECTED_CSS_CLASS',
     'get_container_spec',
     'is_container',
     'is_free_positioned',
+    'normalize_styles',
 ]
 
 SELECTED_CSS_CLASS: str = 'design-selected'
+DESIGN_ROOT_CSS_CLASS: str = 'design-root'
+ROOT_WINDOW_CSS_CLASS: str = 'root-window'
+ROOT_WIDGET_CSS_CLASS: str = 'root-widget'
+DESIGN_CANVAS_CSS_CLASS: str = 'design-canvas'
+DESIGN_PLACEHOLDER_CSS_CLASS: str = 'design-placeholder'
+
 EDITOR_CSS_CLASSES: frozenset[str] = frozenset({
     SELECTED_CSS_CLASS,
-    'design-root',
-    'root-window',
-    'root-widget',
-    'design-canvas',
-    'design-placeholder',
+    DESIGN_ROOT_CSS_CLASS,
+    ROOT_WINDOW_CSS_CLASS,
+    ROOT_WIDGET_CSS_CLASS,
+    DESIGN_CANVAS_CSS_CLASS,
+    DESIGN_PLACEHOLDER_CSS_CLASS,
 })
+
+
+def normalize_styles(styles: Sequence[str]) -> list[str]:
+    """Strip, filter out empties and :data:`EDITOR_CSS_CLASSES`, and deduplicate in order.
+
+    :param styles: Incoming CSS class names.
+    :returns: Normalized, insertion-order-preserving list of user CSS classes.
+    """
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for raw in styles:
+        token = str(raw).strip()
+        if not token or token in EDITOR_CSS_CLASSES or token in seen:
+            continue
+        seen.add(token)
+        normalized.append(token)
+    return normalized
 
 _BlueprintRunner = Callable[[Sequence[str], bytes | None], bytes]
 
@@ -625,14 +654,7 @@ class Document:
         :raises KeyError: If ``item_uuid`` is not registered.
         """
         item = self._require_item(item_uuid)
-        normalized: list[str] = []
-        seen: set[str] = set()
-        for raw in styles:
-            token = raw.strip()
-            if not token or token in EDITOR_CSS_CLASSES or token in seen:
-                continue
-            seen.add(token)
-            normalized.append(token)
+        normalized = normalize_styles(styles)
         item.styles = normalized
         return list(normalized)
 

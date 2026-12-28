@@ -72,8 +72,6 @@ class Column:
     :param kind: :class:`TableColumn` subclass to instantiate.
     :param field: GObject property name read from each row item.
     :param expand: Whether the column expands horizontally.
-    :param editable: Whether the column is editable.
-    :param resizable: Whether the column is user-resizable.
     :param fixed_width: Optional fixed pixel width (``-1`` for automatic).
     """
 
@@ -81,8 +79,6 @@ class Column:
     kind: type[TableColumn]
     field: str
     expand: bool = True
-    editable: bool = True
-    resizable: bool = False
     fixed_width: int = -1
 
 

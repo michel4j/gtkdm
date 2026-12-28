@@ -8,7 +8,14 @@ from pathlib import Path
 from gi.repository import Gtk, GObject, Adw, Gio, Gdk, GLib
 
 from gtkdm.editor.inspector import MutationKind, PropertyInspector
-from gtkdm.editor.model import Document, Item, SELECTED_CSS_CLASS, is_free_positioned
+from gtkdm.editor.model import (
+    DESIGN_CANVAS_CSS_CLASS,
+    DESIGN_ROOT_CSS_CLASS,
+    Document,
+    Item,
+    SELECTED_CSS_CLASS,
+    is_free_positioned,
+)
 from gtkdm.editor.model.commands import (
     AddWidgetCommand,
     MoveLayoutChildCommand,
@@ -387,7 +394,7 @@ class MainWindow(Adw.ApplicationWindow):
         unique_id = target.get_buildable_id()
         item = self.document.get_item(unique_id) if self.document else None
 
-        if target.has_css_class('design-canvas'):
+        if target.has_css_class(DESIGN_CANVAS_CSS_CLASS):
             return None
         elif not item:
             return self.select_widget(target.get_parent())
@@ -395,7 +402,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.selected = target
         self.selected.add_css_class(SELECTED_CSS_CLASS)
 
-        parent = None if self.selected.has_css_class('design-root') else self.selected.get_parent()
+        parent = None if self.selected.has_css_class(DESIGN_ROOT_CSS_CLASS) else self.selected.get_parent()
         self.template_toggle.set_visible(parent == self.canvas)
 
         self.inspector.inspect(self.document, item, target)

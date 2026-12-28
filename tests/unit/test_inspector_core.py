@@ -285,6 +285,13 @@ class TestXmlSerialization(unittest.TestCase):
         self.assertIsNone(serialize_property_value(flags_desc, 0))
         self.assertEqual(serialize_property_value(flags_desc, ['spellcheck', 'lowercase']), 'spellcheck|lowercase')
 
+        non_empty_flags = PropertyDescriptor(
+            'hints', 'Hints', PropertyKind.FLAGS, 'GParamFlags', 'GtkInputHints', 'GtkEntry',
+            default=['spellcheck'],
+        )
+        self.assertIsNone(serialize_property_value(non_empty_flags, ['spellcheck']))
+        self.assertEqual(serialize_property_value(non_empty_flags, []), '0')
+
     def test_rgba_and_transform_serialization(self) -> None:
         """RGBA and Transform serialize via ``to_string()``; ``None`` and ``'none'`` omit."""
         rgba_desc = PropertyDescriptor('color', 'Color', PropertyKind.RGBA, 'GParamBoxed', 'GdkRGBA', 'Shape', default=None)
