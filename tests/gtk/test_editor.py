@@ -644,6 +644,232 @@ class TestApplicationSeam(GtkTestCase):
         self.assertIn('bad blp', presented[2][1])
         self.assertIn('disk full', presented[4][1])
 
+    def test_end_to_end_action_activation_auto_sync_and_window_title(self) -> None:
+        """``MainWindow(on_state_changed=app.sync_actions)`` auto-syncs actions and updates title."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw, GLib
+        from gtkdm.editor.app import Application
+        from gtkdm.editor.main_window import MainWindow, WINDOW_TITLE
+
+        Adw.init()
+        app = Application()
+        win = MainWindow(on_state_changed=app.sync_actions)
+        self._windows.append(win)
+        app.window = win
+        app.sync_actions()
+
+        def enabled(name: str) -> bool:
+            action = app.lookup_action(name)
+            assert action is not None
+            return action.get_enabled()
+
+        def activate(name: str, param: GLib.Variant | None = None) -> None:
+            action = app.lookup_action(name)
+            assert action is not None
+            action.activate(param)
+
+        self.assertEqual(win.get_title(), WINDOW_TITLE)
+        self.assertFalse(enabled('save'))
+        self.assertFalse(enabled('undo'))
+
+        # Activate app.new via Gio.SimpleAction (no manual sync_actions calls below)
+        activate('new')
+        self.pump_events()
+        self.assertEqual(win.get_title(), f'Untitled — {WINDOW_TITLE}')
+        self.assertTrue(enabled('save'))
+        self.assertTrue(enabled('save-as'))
+        self.assertTrue(enabled('delete'))
+        self.assertFalse(enabled('undo'))
+        self.assertFalse(enabled('redo'))
+
+        # Selecting root auto-disables delete
+        win.select_widget(win.root)
+        self.assertFalse(enabled('delete'))
+
+        # Adding widget auto-enables undo and delete
+        mon = win.add_widget('TextMonitor', properties={'channel': '{P}:VAL'}, obj_id='m1')
+        assert mon is not None
+        self.assertTrue(enabled('undo'))
+        self.assertFalse(enabled('redo'))
+        self.assertTrue(enabled('delete'))
+
+        # Canvas move and inspector rename keep undo enabled
+        self.assertTrue(win.move_selected_layout_child(24, 16, snap=8))
+        self.assertTrue(enabled('undo'))
+        win.object_id.set_text('m1_renamed')
+        win.object_id.emit('apply')
+        self.assertEqual(mon.id, 'm1_renamed')
+        self.assertTrue(enabled('undo'))
+
+        # Activate undo/redo/delete via Gio.SimpleAction
+        activate('undo')
+        self.assertEqual(mon.id, 'm1')
+        self.assertTrue(enabled('redo'))
+
+        activate('redo')
+        self.assertEqual(mon.id, 'm1_renamed')
+        self.assertFalse(enabled('redo'))
+
+        activate('delete')
+        self.assertIsNone(win.document.get_item(mon.uuid))
+        self.assertTrue(enabled('undo'))
+
+        # Save, save in-place via app.save, and open via app.open-recent
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ui_path = Path(tmpdir) / 'beamline.ui'
+            self.assertTrue(app._save_display(ui_path))
+            self.assertEqual(win.get_title(), f'beamline.ui — {WINDOW_TITLE}')
+
+            activate('undo')
+            activate('save')
+            self.assertIn('m1_renamed', ui_path.read_text(encoding='utf-8'))
+
+            activate('new')
+            self.assertEqual(win.get_title(), f'Untitled — {WINDOW_TITLE}')
+
+            activate('open-recent', GLib.Variant('s', str(ui_path)))
+            self.pump_events()
+            self.assertEqual(win.get_title(), f'beamline.ui — {WINDOW_TITLE}')
+            self.assertIsNotNone(win.document.get_item_by_id('m1_renamed'))
+
+    def test_blp_save_and_load_round_trip(self) -> None:
+        """Displays save to and reload from ``.blp`` via ``blueprint-compiler`` and update title."""
+        import shutil
+        import gi
+
+        if shutil.which('blueprint-compiler') is None:
+            self.skipTest('blueprint-compiler not installed on host')
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+        from gtkdm.editor.app import Application
+        from gtkdm.editor.main_window import MainWindow, WINDOW_TITLE
+
+        Adw.init()
+        app = Application()
+        win = MainWindow(on_state_changed=app.sync_actions)
+        self._windows.append(win)
+        app.window = win
+
+        win.new_design()
+        self.pump_events()
+        mon = win.add_widget('TextMonitor', properties={'channel': '{P}:TEMP'}, obj_id='temp_mon')
+        assert mon is not None
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            blp_path = Path(tmpdir) / 'panel.blp'
+            self.assertTrue(app._save_display(blp_path))
+            self.assertTrue(blp_path.exists())
+            self.assertEqual(win.get_title(), f'panel.blp — {WINDOW_TITLE}')
+            blp_text = blp_path.read_text(encoding='utf-8')
+            self.assertIn('TextMonitor', blp_text)
+            self.assertIn('{P}:TEMP', blp_text)
+
+            # Clear and reload from .blp
+            win.new_design()
+            self.assertTrue(app._load_display(blp_path))
+            self.pump_events()
+            self.assertEqual(win.get_title(), f'panel.blp — {WINDOW_TITLE}')
+            reloaded = win.document.get_item_by_id('temp_mon')
+            self.assertIsNotNone(reloaded)
+            assert reloaded is not None
+            self.assertEqual(reloaded.object_class, 'TextMonitor')
+            self.assertEqual(reloaded.properties.get('channel'), '{P}:TEMP')
+
+    def test_recent_files_registration_and_ui_blp_filtering(self) -> None:
+        """``MainWindow`` registers opened/saved Displays and filters recent items by MIME or ``.ui``/``.blp``."""
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+        from gtkdm.editor.main_window import MainWindow
+
+        Adw.init()
+        win = MainWindow()
+        self._windows.append(win)
+
+        mock_manager = MagicMock()
+        win.recent_manager = mock_manager
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            ui_path = tmp / 'saved.ui'
+            blp_path = tmp / 'sample.blp'
+            txt_path = tmp / 'notes.txt'
+            missing_ui = tmp / 'missing.ui'
+            blp_path.write_text('using Gtk 4.0;\nWindow {}\n', encoding='utf-8')
+            txt_path.write_text('ignored', encoding='utf-8')
+
+            win.new_design()
+            win.save_design(ui_path)
+            mock_manager.add_item.assert_called_with(ui_path.resolve().as_uri())
+
+            mock_manager.reset_mock()
+            win.load_design(ui_path)
+            mock_manager.add_item.assert_called_with(ui_path.resolve().as_uri())
+
+            def make_recent(uri: str, mime: str, name: str):
+                return SimpleNamespace(
+                    get_uri=lambda: uri,
+                    get_mime_type=lambda: mime,
+                    get_display_name=lambda: name,
+                )
+
+            stub_manager = SimpleNamespace(
+                get_items=lambda: [
+                    make_recent(ui_path.resolve().as_uri(), 'application/x-designer', 'saved.ui'),
+                    make_recent(blp_path.resolve().as_uri(), 'text/plain', 'sample.blp'),
+                    make_recent(txt_path.resolve().as_uri(), 'text/plain', 'notes.txt'),
+                    make_recent(missing_ui.resolve().as_uri(), 'application/x-designer', 'missing.ui'),
+                    make_recent('https://example.com/remote.ui', 'application/x-designer', 'remote.ui'),
+                ]
+            )
+            win.on_recent_files_changed(stub_manager)
+
+            labels = [
+                win.recent_menu.get_item_attribute_value(i, 'label', None).get_string()
+                for i in range(win.recent_menu.get_n_items())
+            ]
+            self.assertEqual(labels, ['saved.ui', 'sample.blp'])
+
+    def test_present_error_builds_alert_dialog_and_handles_corrupt_files(self) -> None:
+        """``_present_error`` creates an ``Adw.AlertDialog`` with ``OK`` and catches malformed Displays."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+        from gtkdm.editor.app import Application
+        from gtkdm.editor.main_window import MainWindow
+
+        Adw.init()
+        app = Application()
+        win = MainWindow(on_state_changed=app.sync_actions)
+        self._windows.append(win)
+        app.window = win
+
+        dialog = app._present_error('Failed to Open Display', 'Malformed XML')
+        self.assertIsInstance(dialog, Adw.AlertDialog)
+        self.assertEqual(dialog.get_heading(), 'Failed to Open Display')
+        self.assertEqual(dialog.get_body(), 'Malformed XML')
+        self.assertTrue(dialog.has_response('ok'))
+        self.assertEqual(dialog.get_response_label('ok'), 'OK')
+        dialog.force_close()
+        self.pump_events()
+
+        # Real malformed .ui file triggers _present_error without crashing
+        presented: list[tuple[str, str]] = []
+        app._present_error = lambda heading, body: presented.append((heading, body))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bad_ui = Path(tmpdir) / 'corrupt.ui'
+            bad_ui.write_text('<interface><broken', encoding='utf-8')
+            self.assertFalse(app._load_display(bad_ui))
+        self.assertEqual(len(presented), 1)
+        self.assertEqual(presented[0][0], 'Failed to Open Display')
+
 
 if __name__ == '__main__':
     unittest.main()

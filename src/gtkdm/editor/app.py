@@ -316,8 +316,10 @@ class Application(Adw.Application):
         """
         self._ensure_ui_resources()
         if self.window is None:
-            self.window = MainWindow(application=app)
-            self.window.set_title('GtkDM Display Designer')
+            self.window = MainWindow(
+                application=app,
+                on_state_changed=self.sync_actions,
+            )
         self.window.present()
         if self._initial_display is not None:
             initial = self._initial_display

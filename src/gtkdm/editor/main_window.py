@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 from gi.repository import Gtk, GObject, Adw, Gio, GLib
@@ -22,6 +23,9 @@ from gtkdm.editor.projection import ItemRow
 from gtkdm.editor.widgets.editors import gallery
 from gtkdm.editor.widgets import table
 from gtkdm.editor.widgets.theme_switcher import ThemeSwitcher
+
+WINDOW_TITLE = 'GtkDM Display Designer'
+RECENT_DISPLAY_SUFFIXES = frozenset({'.ui', '.blp'})
 
 
 @Gtk.Template.from_file(str(Path(__file__).parent / "resources" / "app.ui"))
@@ -48,8 +52,15 @@ class MainWindow(Adw.ApplicationWindow):
     toggle_expand: Gtk.Button = Gtk.Template.Child()
     document: Document | None = None
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs, title='UI Designer')
+    def __init__(
+        self,
+        *args,
+        on_state_changed: Callable[[], None] | None = None,
+        **kwargs,
+    ):
+        kwargs.setdefault('title', WINDOW_TITLE)
+        super().__init__(*args, **kwargs)
+        self._on_state_changed = on_state_changed
         self.app = self.get_application()
         self.recent_manager = Gtk.RecentManager.get_default()
         self.recent_manager.connect('changed', self.on_recent_files_changed)
@@ -149,20 +160,44 @@ class MainWindow(Adw.ApplicationWindow):
         for obj in self.document.objects:
             self.document_tree.add_item(ItemRow.from_item(obj))
 
+    def _notify_state_changed(self) -> None:
+        """Notify the optional state-change observer (e.g. ``Application.sync_actions``)."""
+        if self._on_state_changed is not None:
+            self._on_state_changed()
+
+    def _update_window_title(self) -> None:
+        """Update the window title to reflect the active Display filename."""
+        if self.document is None:
+            self.set_title(WINDOW_TITLE)
+        elif self.document.path is None:
+            self.set_title(f'Untitled — {WINDOW_TITLE}')
+        else:
+            self.set_title(f'{self.document.path.name} — {WINDOW_TITLE}')
+
+    def _register_recent(self, path: Path) -> None:
+        """Register an opened or saved Display file with :attr:`recent_manager`.
+
+        :param path: Filesystem path of the Display file.
+        """
+        self.recent_manager.add_item(path.resolve().as_uri())
+
     def _on_canvas_selection_changed(self, item: Item | None, widget: Gtk.Widget | None) -> None:
-        """Synchronize :attr:`inspector` and :attr:`template_toggle` with canvas selection."""
+        """Synchronize :attr:`inspector`, :attr:`template_toggle`, and actions with canvas selection."""
         self.inspector.flush()
         self.inspector.clear()
         if item is None or widget is None or self.document is None:
             self.template_toggle.set_visible(False)
+            self._notify_state_changed()
             return
         parent = None if widget.has_css_class(DESIGN_ROOT_CSS_CLASS) else widget.get_parent()
         self.template_toggle.set_visible(parent == self.canvas)
         self.inspector.inspect(self.document, item, widget)
+        self._notify_state_changed()
 
     def _on_canvas_document_mutated(self) -> None:
-        """Refresh :attr:`document_tree` after canvas-initiated command mutations."""
+        """Refresh :attr:`document_tree` and notify observers after canvas-initiated mutations."""
         self._refresh_document_tree()
+        self._notify_state_changed()
 
     def _on_canvas_add_widget_requested(
         self,
@@ -180,6 +215,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.document = Document.new_empty(root_class=root_class, child_class=child_class)
         self.design_canvas.mount(self.document, select_uuid=self.document.root.children[0].uuid)
         self._refresh_document_tree()
+        self._update_window_title()
+        self._notify_state_changed()
 
     def load_design(self, filename):
         """Load a ``.ui`` or ``.blp`` Display file and mount it on the design canvas.
@@ -190,6 +227,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.document = Document.from_file(filename)
         self.design_canvas.mount(self.document)
         self._refresh_document_tree()
+        if self.document.path is not None:
+            self._register_recent(self.document.path)
+        self._update_window_title()
+        self._notify_state_changed()
 
     def rebuild_canvas(self, select_uuid: str | None = None) -> None:
         """Re-instantiate widgets from :attr:`document` after a structural mutation."""
@@ -240,6 +281,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.document.commands.push(cmd)
         created = cmd.created_item
         self.rebuild_canvas(select_uuid=created.uuid if created else None)
+        self._notify_state_changed()
         return created
 
     def delete_selected(self) -> bool:
@@ -253,6 +295,7 @@ class MainWindow(Adw.ApplicationWindow):
         parent_uuid = item.parent.uuid
         self.document.commands.push(RemoveWidgetCommand(self.document, uid))
         self.rebuild_canvas(select_uuid=parent_uuid)
+        self._notify_state_changed()
         return True
 
     def move_selected_layout_child(self, x: float, y: float, snap: int = 8) -> bool:
@@ -267,6 +310,7 @@ class MainWindow(Adw.ApplicationWindow):
         prev_uuid, prev_parent_uuid = self._capture_selection_fallback()
         self.document.commands.undo()
         self.rebuild_canvas(select_uuid=self._resolve_selection_fallback(prev_uuid, prev_parent_uuid))
+        self._notify_state_changed()
         return True
 
     def redo(self) -> bool:
@@ -277,6 +321,7 @@ class MainWindow(Adw.ApplicationWindow):
         prev_uuid, prev_parent_uuid = self._capture_selection_fallback()
         self.document.commands.redo()
         self.rebuild_canvas(select_uuid=self._resolve_selection_fallback(prev_uuid, prev_parent_uuid))
+        self._notify_state_changed()
         return True
 
     def _capture_selection_fallback(self) -> tuple[str | None, str | None]:
@@ -308,6 +353,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._refresh_document_tree()
         elif kind == MutationKind.REBUILD:
             self.rebuild_canvas(select_uuid=self.design_canvas.selected_uuid)
+        self._notify_state_changed()
 
     def on_palette_widget_selected(self, palette, _pspec) -> None:
         """Place the widget activated in the sidebar palette into the selected container."""
@@ -326,15 +372,20 @@ class MainWindow(Adw.ApplicationWindow):
             for child in widget.observe_children():
                 self.foreach_child(child, callback)
 
-    def save_design(self, filename: Path):
-        """Save the current design to a file.
+    def save_design(self, filename: Path | None = None):
+        """Save the current design to a file, update title, and register in recent files.
 
         :param filename: Path of file to save to.
         """
         self.inspector.flush()
         doc = self.document
+        if doc is None:
+            return
         path = doc.path if not filename else filename
-        doc.save_to_file(path)
+        saved_path = doc.save_to_file(path)
+        self._register_recent(saved_path)
+        self._update_window_title()
+        self._notify_state_changed()
 
     def fetch_signal_ids(self, obj):
         """Get a list of all signal IDs supported by ``obj`` and its parent types.
@@ -376,20 +427,25 @@ class MainWindow(Adw.ApplicationWindow):
         return signals
 
     def on_recent_files_changed(self, manager):
-        """Rebuild :attr:`recent_menu` from ``application/x-designer`` entries.
+        """Rebuild :attr:`recent_menu` from ``application/x-designer`` and ``.ui``/``.blp`` entries.
 
         :param manager: ``Gtk.RecentManager`` instance.
         """
         self.recent_menu.remove_all()
         for recent in manager.get_items():
-            if recent.get_mime_type() not in ["application/x-designer"]:
+            try:
+                filename, _host = GLib.filename_from_uri(recent.get_uri())
+            except GLib.Error:
                 continue
-
-            filename, host = GLib.filename_from_uri(recent.get_uri())
-            if not Path(filename).exists():
+            file_path = Path(filename)
+            is_designer_mime = recent.get_mime_type() == 'application/x-designer'
+            is_display_suffix = file_path.suffix.lower() in RECENT_DISPLAY_SUFFIXES
+            if not (is_designer_mime or is_display_suffix):
+                continue
+            if not file_path.exists():
                 continue
 
             item = Gio.MenuItem()
             item.set_label(recent.get_display_name())
-            item.set_action_and_target_value("app.open-recent", GLib.Variant("s", filename))
+            item.set_action_and_target_value('app.open-recent', GLib.Variant('s', filename))
             self.recent_menu.append_item(item)
