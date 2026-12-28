@@ -30,13 +30,7 @@ window.gtkdm, .design-root {
   padding: 1px;
   font-size: 0.9em;
 }
-.gtkdm .tiny entry.combo, .design-root .tiny entry.combo {
-  min-height: 10px;
-  min-width: 10px;
-  padding: 1px;
-  font-size: 0.9em;
-}
-.gtkdm .tiny button.combo, .gtkdm .tiny dropdown > button, .design-root .tiny button.combo, .design-root .tiny dropdown > button {
+.gtkdm .tiny dropdown > button, .design-root .tiny dropdown > button {
   min-height: 10px;
   min-width: 10px;
   padding: 1px 4px;
@@ -52,20 +46,11 @@ window.gtkdm, .design-root {
   background-color: rgba(0, 0, 0, 0.15);
   font-size: 0.85em;
 }
-.gtkdm entry.combo, .design-root entry.combo {
-  font-family: "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
-  font-size: 0.9em;
-  min-height: 14px;
-  border-radius: 3px;
-}
-.gtkdm entry.combo.feedback, .design-root entry.combo.feedback {
-  background-color: rgba(0, 0, 0, 0.15);
-}
 .gtkdm button, .design-root button {
   min-height: 14px;
   border-radius: 3px;
 }
-.gtkdm button.combo, .gtkdm dropdown > button, .design-root button.combo, .design-root dropdown > button {
+.gtkdm dropdown > button, .design-root dropdown > button {
   min-height: 14px;
   border-radius: 3px;
   padding-left: 7px;

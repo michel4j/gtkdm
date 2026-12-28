@@ -4,13 +4,12 @@
   margin: 9px;
 }
 .theme-switcher checkbutton {
-    padding: 0;
     min-height: 44px;
     min-width: 44px;
     padding: 1px;
     background-clip: content-box;
     border-radius: 9999px;
-    box-shadow: inset 0 0 0 1px @borders;
+    box-shadow: inset 0 0 0 1px var(--border-color);
 }
 .theme-switcher checkbutton.system {
   background: linear-gradient(-45deg, #2d2d2d 49.99%, white 50.01%);
@@ -25,7 +24,7 @@
 .theme-switcher checkbutton.light:checked,
 .theme-switcher checkbutton.dark:checked,
 .theme-switcher checkbutton.system:checked {
-  box-shadow: inset 0 0 0 2px @accent_bg_color;
+  box-shadow: inset 0 0 0 2px var(--accent-bg-color);
 }
 
 .theme-switcher checkbutton radio {
@@ -38,8 +37,8 @@
       transform: translate(27px, 14px);
       padding: 2px;
 }
-.theme-switcher checkbutton radio:checked{
+.theme-switcher checkbutton radio:checked {
   -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
-  background-color: @accent_bg_color;
-  color: @accent_fg_color;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
 }

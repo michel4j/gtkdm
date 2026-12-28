@@ -56,13 +56,7 @@ window.gtkdm, .design-root {
 			padding: 1px;
 			font-size: 0.9em;
 		}
-		entry.combo {
-			min-height: $tiny-btn-size;
-			min-width: $tiny-btn-size;
-			padding: 1px;
-			font-size: 0.9em;
-		}
-		button.combo, dropdown > button {
+		dropdown > button {
 			min-height: $tiny-btn-size;
 			min-width: $tiny-btn-size;
 			padding: 1px 4px;
@@ -80,20 +74,11 @@ window.gtkdm, .design-root {
 			font-size: 0.85em;
 		}
 	}
-	entry.combo {
-		font-family: $base-monospace-font;
-		font-size: 0.9em;
-		min-height: $btn-size;
-		border-radius: $border-radius;
-		&.feedback {
-			background-color: rgba(0, 0, 0, 0.15);
-		}
-	}
 	button {
 		min-height: $btn-size;
 		border-radius: $border-radius;
 	}
-	button.combo, dropdown > button {
+	dropdown > button {
 		min-height: $btn-size;
 		border-radius: $border-radius;
 		padding-left: math.div($btn-size, 2);
