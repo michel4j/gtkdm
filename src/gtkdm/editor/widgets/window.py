@@ -2,37 +2,15 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from enum import IntEnum, auto
+import logging
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GObject, Adw, Gdk
-from gtkdm.editor.model import DESIGN_ROOT_CSS_CLASS, ROOT_WIDGET_CSS_CLASS, ROOT_WINDOW_CSS_CLASS
-from gtkdm.editor.utils import log
+from gtkdm.editor.model import DESIGN_ROOT_CSS_CLASS, ROOT_WINDOW_CSS_CLASS
 
-
-class RootWidget(Adw.Bin):
-    __gtype_name__ = "RootWidget"
-    type_name = GObject.Property(type=str, default="")
-    template = GObject.Property(type=bool, default=False)
-    properties = GObject.Property(type=object)
-    default_width = GObject.Property(type=int, minimum=-1, maximum=10000, default=300, nick='Default Width')
-    default_height = GObject.Property(type=int, minimum=-1, maximum=10000, default=200, nick='Default Width')
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.add_css_class(ROOT_WIDGET_CSS_CLASS)
-        self.add_css_class(DESIGN_ROOT_CSS_CLASS)
-
-    def get_class(self):
-        if self.type_name:
-            gtype = GObject.type_from_name(self.type_name)
-            return gtype.pytype
-        return None
-
-    def do_add_child(self, _builder, child, _type_):
-        log.debug(f'Adding child to window: {child.__class__} -> {_type_}')
-        self.set_child(child)
+log = logging.getLogger('gtkdm.editor')
 
 
 class Root(Adw.Bin):
@@ -401,6 +379,3 @@ class RootManager:
 
         if (new_width, new_height) != (init_width, init_height) and self._on_resize_commit is not None:
             self._on_resize_commit(target, new_width, new_height)
-
-
-ROOT_TYPES = (RootWidget, Root, RootManager)

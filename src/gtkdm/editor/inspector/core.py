@@ -262,7 +262,7 @@ def is_excluded_property(prop_name: str, param_type_name: str, is_root_mimic: bo
 
     :param prop_name: Hyphenated GObject property name.
     :param param_type_name: ``GParamSpec`` GType name.
-    :param is_root_mimic: ``True`` when inspecting a ``Root`` / ``RootWidget`` mimic.
+    :param is_root_mimic: ``True`` when inspecting a ``Root`` mimic.
     :returns: ``True`` when excluded.
     """
     norm = prop_name.replace('_', '-')

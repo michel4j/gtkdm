@@ -100,45 +100,6 @@ popover.popup-selector .tools {
     repeating-linear-gradient(-90deg, rgba(.125, .125, .125, .025), rgba(.125, .125, .125, .025) 1px, transparent 1px, transparent 8px);
 }
 
-.design-placeholder {
-  background-color: @theme_bg_color;
-  background-image: repeating-linear-gradient(
-    45deg,
-    transparent,
-    transparent 5px, /* Transparent stripe width */
-    alpha(@borders, 0.5) 5px,         /* Line start point */
-    alpha(@borders, 0.5) 6px          /* Line end point */
-  ),
-  /* Apply the second set of diagonal lines (-45deg) */
-  repeating-linear-gradient(
-    -45deg,
-    transparent,
-    transparent 5px,
-    alpha(@borders, 0.5) 5px,
-    alpha(@borders, 0.5) 6px
-  );
-
-  /* Define the size of each pattern tile */
-  background-size: 8px 8px; /* Controls density/scale of the hatch pattern */
-
-  border-top: solid 1px alpha(@theme_bg_color, 0.5);
-  border-left: solid 1px alpha(@theme_bg_color, 0.5);
-  border-bottom: solid 1px alpha(@borders, 0.25);
-  border-right: solid 1px alpha(@borders, 0.25);
-}
-
-.design-placeholder:hover {
-   background-color: alpha(white, 0.12);
-}
-
-.root-widget {
-    background-color: var(--window-bg-color);
-    border: solid 1px var(--border-color);
-    border-radius: 8px;
-    padding-top: 40px;
-    box-shadow: 0 0 10px #ccc;
-}
-
 .design-selected {
     outline: 4px solid alpha(var(--accent-bg-color), .5);
     outline-offset: -2px;

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
@@ -361,17 +360,6 @@ class MainWindow(Adw.ApplicationWindow):
         if spec is not None:
             self.add_widget(spec.gtype_name)
 
-    def foreach_child(self, widget, callback):
-        """Recursively invoke ``callback`` on ``widget`` and each observed child.
-
-        :param widget: Root GTK widget to traverse.
-        :param callback: Callable invoked for each visited widget.
-        """
-        if widget:
-            callback(widget)
-            for child in widget.observe_children():
-                self.foreach_child(child, callback)
-
     def save_design(self, filename: Path | None = None):
         """Save the current design to a file, update title, and register in recent files.
 
@@ -386,45 +374,6 @@ class MainWindow(Adw.ApplicationWindow):
         self._register_recent(saved_path)
         self._update_window_title()
         self._notify_state_changed()
-
-    def fetch_signal_ids(self, obj):
-        """Get a list of all signal IDs supported by ``obj`` and its parent types.
-
-        :param obj: GObject type or interface type.
-        :returns: List of numeric GObject signal IDs.
-        """
-
-        try:
-            parent_type = GObject.type_parent(obj)
-            parent_signals = self.fetch_signal_ids(parent_type)
-
-        except RuntimeError:
-            parent_signals = []
-
-        return GObject.signal_list_ids(obj) + parent_signals
-
-    def fetch_signals(self, obj) -> dict:
-        """Fetch and return a dictionary of signal metadata grouped by owning type.
-
-        :param obj: GObject type to inspect.
-        :returns: Mapping of type name to list of signal metadata dictionaries.
-        """
-
-        signals = defaultdict(list)
-        for signal_id in self.fetch_signal_ids(obj):
-            spec = GObject.signal_query(signal_id)
-
-            group_name = spec.itype.name
-            signals[group_name].append({
-                "nick": spec.signal_name,
-                "flags": spec.signal_flags,
-                "param_types": spec.param_types,
-                "signal": spec,
-                "group": group_name,
-                "name": spec.signal_name,
-            })
-
-        return signals
 
     def on_recent_files_changed(self, manager):
         """Rebuild :attr:`recent_menu` from ``application/x-designer`` and ``.ui``/``.blp`` entries.
