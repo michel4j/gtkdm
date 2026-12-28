@@ -236,7 +236,7 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
         self.assertEqual(mon_item.layout.get('transform'), 'translate(32, 16)')
 
         # 4. SetIdCommand via object_id apply + undo/redo refreshes document_tree
-        win.select_widget(win._projection.get_widget(mon_item.uuid))
+        win.select_widget(win.design_canvas.get_widget(mon_item.uuid))
         win.object_id.set_text('mon_renamed')
         win.object_id.emit('apply')
         self.assertEqual(mon_item.id, 'mon_renamed')
@@ -256,7 +256,7 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
         self.assertEqual(mon_item.id, 'mon1')
 
         # 5. Delete selected + undo/redo
-        win.select_widget(win._projection.get_widget(mon_item.uuid))
+        win.select_widget(win.design_canvas.get_widget(mon_item.uuid))
         self.assertTrue(win.delete_selected())
         self.assertEqual(len(layout_item.children), 0)
         self.assertTrue(win.undo())
@@ -340,7 +340,7 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
         assert m1 is not None and m2 is not None
 
         # Duplicate object_id raises .error + tooltip without mutating model
-        win.select_widget(win._projection.get_widget(m2.uuid))
+        win.select_widget(win.design_canvas.get_widget(m2.uuid))
         self.assertTrue(win.object_id.get_sensitive())
         win.object_id.set_text('mon_a')
         win.object_id.emit('apply')
@@ -371,6 +371,121 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
         self.assertEqual(win.object_id.get_text(), '')
         self.assertFalse(win.object_id.has_css_class('error'))
         self.assertFalse(win.object_id.get_sensitive())
+
+    def test_main_window_canvas_controllers_do_not_accumulate_across_operations(self) -> None:
+        """Canvas event controllers remain constant across add, move, delete, undo, redo, and load."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+        from gtkdm.editor.main_window import MainWindow
+
+        Adw.init()
+        reset_channel_factory()
+        win = MainWindow()
+        self._windows.append(win)
+
+        initial_controllers = win.canvas.observe_controllers().get_n_items()
+
+        win.new_design()
+        self.pump_events()
+        self.assertEqual(win.canvas.observe_controllers().get_n_items(), initial_controllers)
+
+        mon = win.add_widget('TextMonitor', obj_id='mon1')
+        assert mon is not None
+        self.assertEqual(win.canvas.observe_controllers().get_n_items(), initial_controllers)
+
+        self.assertTrue(win.move_selected_layout_child(40, 24))
+        self.assertEqual(win.canvas.observe_controllers().get_n_items(), initial_controllers)
+
+        self.assertTrue(win.delete_selected())
+        self.assertEqual(win.canvas.observe_controllers().get_n_items(), initial_controllers)
+
+        self.assertTrue(win.undo())
+        self.assertTrue(win.redo())
+        self.assertEqual(win.canvas.observe_controllers().get_n_items(), initial_controllers)
+
+        win.load_design(Path('examples/simple.ui'))
+        self.pump_events()
+        self.assertEqual(win.canvas.observe_controllers().get_n_items(), initial_controllers)
+
+    def test_main_window_root_resize_undo_redo_and_save_reload_persistence(self) -> None:
+        """Root resize via DesignCanvas commits undoably, updates Root size, and persists on reload."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+        from gtkdm.editor.main_window import MainWindow
+
+        Adw.init()
+        reset_channel_factory()
+        win = MainWindow()
+        self._windows.append(win)
+
+        win.new_design()
+        self.pump_events()
+        self.assertEqual(win.root.get_size_request(), (600, 400))
+
+        # Resize smaller than default (verifying shrinking is allowed) and snap to 8px grid
+        self.assertTrue(win.design_canvas.resize_root(443, 299))
+        self.assertEqual(win.document.root.properties.get('default-width'), '440')
+        self.assertEqual(win.document.root.properties.get('default-height'), '296')
+        self.assertEqual(win.root.get_size_request(), (440, 296))
+
+        # Undo restores 600x400; redo re-applies 440x296
+        self.assertTrue(win.undo())
+        self.assertEqual(win.document.root.properties.get('default-width'), '600')
+        self.assertEqual(win.document.root.properties.get('default-height'), '400')
+        self.assertEqual(win.root.get_size_request(), (600, 400))
+
+        self.assertTrue(win.redo())
+        self.assertEqual(win.root.get_size_request(), (440, 296))
+
+        # Save and reload preserves resized dimensions on Root
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / 'resized.ui'
+            win.save_design(out_path)
+            win.load_design(out_path)
+            self.pump_events()
+            self.assertEqual(win.document.root.properties.get('default-width'), '440')
+            self.assertEqual(win.document.root.properties.get('default-height'), '296')
+            self.assertEqual(win.root.get_size_request(), (440, 296))
+
+    def test_main_window_context_menu_widget_selector_inserts_and_syncs_chrome(self) -> None:
+        """Choosing a widget from DesignCanvas's WidgetSelector inserts it and refreshes MainWindow chrome."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+        from gtkdm.editor.main_window import MainWindow
+
+        Adw.init()
+        reset_channel_factory()
+        win = MainWindow()
+        self._windows.append(win)
+
+        win.new_design()
+        self.pump_events()
+        layout_item = win.document.root.children[0]
+        self.assertEqual(len(layout_item.children), 0)
+
+        selector = win.design_canvas.open_widget_selector(64, 48)
+        chosen_spec = selector.gallery.model.get_item(0)
+        self.assertIsNotNone(chosen_spec)
+        selector.on_select(selector.gallery.icon_view, 0)
+        self.pump_events()
+
+        self.assertEqual(len(layout_item.children), 1)
+        created = layout_item.children[0]
+        self.assertEqual(created.object_class, chosen_spec.gtype_name)
+        self.assertIn('transform', created.layout)
+        self.assertIsNotNone(win.selected)
+        self.assertEqual(win.selected.get_buildable_id(), created.uuid)
+
+        root_tree_row = win.document_tree.raw_store.get_item(0)
+        self.assertEqual(len(root_tree_row.children[0].children), 1)
+        self.assertEqual(root_tree_row.children[0].children[0].object_class, chosen_spec.gtype_name)
+        self.assertTrue(win.object_id.get_sensitive())
 
 
 if __name__ == '__main__':
