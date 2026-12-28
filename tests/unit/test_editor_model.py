@@ -15,6 +15,8 @@ import xml.etree.ElementTree as ElementTree
 
 from gtkdm.editor.model import (
     CONTAINER_SPECS,
+    EDITOR_CSS_CLASSES,
+    SELECTED_CSS_CLASS,
     BlueprintError,
     ContainerSpec,
     Document,
@@ -33,6 +35,7 @@ from gtkdm.editor.model.commands import (
     ReparentWidgetCommand,
     SetIdCommand,
     SetPropertyCommand,
+    SetStylesCommand,
     snap_coord,
 )
 
@@ -826,6 +829,84 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
         self.assertEqual(snap_coord(11.9, grid=8), 8)
         self.assertEqual(snap_coord(-20.0, grid=8), 0)
         self.assertEqual(snap_coord(13.4, grid=1), 13)
+
+    def test_editor_css_classes_constants(self) -> None:
+        """Canonical ``EDITOR_CSS_CLASSES`` and ``SELECTED_CSS_CLASS`` cover all editor classes."""
+        self.assertEqual(SELECTED_CSS_CLASS, 'design-selected')
+        self.assertIsInstance(EDITOR_CSS_CLASSES, frozenset)
+        self.assertEqual(
+            EDITOR_CSS_CLASSES,
+            frozenset({
+                'design-selected',
+                'design-root',
+                'root-window',
+                'root-widget',
+                'design-canvas',
+                'design-placeholder',
+            }),
+        )
+
+    def test_document_set_styles_normalizes_dedups_and_filters_editor_classes(self) -> None:
+        """``Document.set_styles`` strips, drops empties/editor classes, preserves order, omits empty ``<style>``."""
+        doc = Document.new_empty()
+        layout = doc.root.children[0]
+        lbl = doc.add_child(layout.uuid, 'GtkLabel', obj_id='lbl1')
+
+        result = doc.set_styles(
+            lbl.uuid,
+            ['  heading ', '', 'design-selected', 'accent', 'heading', 'design-root', 'root-window', '  '],
+        )
+        self.assertEqual(result, ['heading', 'accent'])
+        self.assertEqual(lbl.styles, ['heading', 'accent'])
+        xml_with_styles = doc.to_xml_string()
+        self.assertIn('<style>', xml_with_styles)
+        self.assertIn('name="heading"', xml_with_styles)
+        self.assertIn('name="accent"', xml_with_styles)
+        self.assertNotIn('design-selected', xml_with_styles)
+
+        # Clearing to empty removes <style> from emitted XML
+        cleared = doc.set_styles(lbl.uuid, ['design-selected', '   '])
+        self.assertEqual(cleared, [])
+        self.assertEqual(lbl.styles, [])
+        self.assertNotIn('<style>', doc.to_xml_string())
+
+        with self.assertRaises(KeyError):
+            doc.set_styles('__missing', ['accent'])
+
+    def test_set_styles_command_execute_undo_redo_and_xml_roundtrip(self) -> None:
+        """``SetStylesCommand`` snapshots/restores exact order across execute, undo, redo, and XML."""
+        doc = Document.new_empty()
+        layout = doc.root.children[0]
+        lbl = doc.add_child(layout.uuid, 'GtkLabel', obj_id='lbl1')
+
+        cmd1 = SetStylesCommand(doc, lbl.uuid, ['first', 'second', 'design-selected', 'first'])
+        doc.commands.push(cmd1)
+        self.assertEqual(lbl.styles, ['first', 'second'])
+
+        cmd2 = SetStylesCommand(doc, lbl.uuid, ['third'])
+        doc.commands.push(cmd2)
+        self.assertEqual(lbl.styles, ['third'])
+
+        # Undo restores exact order of prior list
+        doc.commands.undo()
+        self.assertEqual(lbl.styles, ['first', 'second'])
+
+        # Undo again restores empty list
+        doc.commands.undo()
+        self.assertEqual(lbl.styles, [])
+        self.assertNotIn('<style>', doc.to_xml_string())
+
+        # Redo reapplies normalized list and round-trips through XML
+        doc.commands.redo()
+        self.assertEqual(lbl.styles, ['first', 'second'])
+        reparsed = Document.from_xml_string(doc.to_xml_string())
+        reparsed_lbl = reparsed.get_item_by_id('lbl1')
+        assert reparsed_lbl is not None
+        self.assertEqual(reparsed_lbl.styles, ['first', 'second'])
+
+        # Redo second command
+        doc.commands.redo()
+        self.assertEqual(lbl.styles, ['third'])
 
 
 if __name__ == '__main__':

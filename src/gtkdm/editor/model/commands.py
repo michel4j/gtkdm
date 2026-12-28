@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -17,6 +18,7 @@ __all__ = [
     'ReparentWidgetCommand',
     'SetIdCommand',
     'SetPropertyCommand',
+    'SetStylesCommand',
     'snap_coord',
 ]
 
@@ -343,6 +345,33 @@ class SetIdCommand(Command):
     def undo(self) -> None:
         """Restore the previous XML ``id``."""
         self.document.set_id(self.item_uuid, self._old_id)
+
+
+class SetStylesCommand(Command):
+    """Replace the CSS style classes of an :class:`Item` via :meth:`Document.set_styles`.
+
+    :param document: Target display document.
+    :param item_uuid: Target item UUID.
+    :param styles: Desired CSS class names (normalized by ``Document.set_styles``).
+    """
+
+    def __init__(self, document: Document, item_uuid: str, styles: Sequence[str]) -> None:
+        self.document = document
+        self.item_uuid = item_uuid
+        self.styles: list[str] = list(styles)
+        self._old_styles: list[str] = []
+        self.description = f'Set styles on {item_uuid}'
+
+    def execute(self) -> None:
+        """Snapshot the prior styles list and apply ``styles`` via ``Document.set_styles``."""
+        item = self.document._require_item(self.item_uuid)
+        old_styles = list(item.styles)
+        self.document.set_styles(self.item_uuid, self.styles)
+        self._old_styles = old_styles
+
+    def undo(self) -> None:
+        """Restore the exact prior styles list in its original order."""
+        self.document.set_styles(self.item_uuid, self._old_styles)
 
 
 class MoveLayoutChildCommand(Command):

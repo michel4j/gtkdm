@@ -25,11 +25,23 @@ __all__ = [
     'ContainerSpec',
     'Document',
     'DocumentParseError',
+    'EDITOR_CSS_CLASSES',
     'Item',
+    'SELECTED_CSS_CLASS',
     'get_container_spec',
     'is_container',
     'is_free_positioned',
 ]
+
+SELECTED_CSS_CLASS: str = 'design-selected'
+EDITOR_CSS_CLASSES: frozenset[str] = frozenset({
+    SELECTED_CSS_CLASS,
+    'design-root',
+    'root-window',
+    'root-widget',
+    'design-canvas',
+    'design-placeholder',
+})
 
 _BlueprintRunner = Callable[[Sequence[str], bytes | None], bytes]
 
@@ -600,6 +612,29 @@ class Document:
             if existing is not None and existing is not item:
                 raise ValueError(f'Duplicate XML id: {new_id!r}')
         item.id = new_id
+
+    def set_styles(self, item_uuid: str, styles: Sequence[str]) -> list[str]:
+        """Replace the CSS style classes of ``item_uuid`` with a normalized list.
+
+        Strips whitespace per token, drops empty strings and any class in
+        :data:`EDITOR_CSS_CLASSES`, and deduplicates while preserving first-seen order.
+
+        :param item_uuid: Target item's internal UUID.
+        :param styles: Incoming CSS class names.
+        :returns: Normalized list assigned to ``item.styles``.
+        :raises KeyError: If ``item_uuid`` is not registered.
+        """
+        item = self._require_item(item_uuid)
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw in styles:
+            token = raw.strip()
+            if not token or token in EDITOR_CSS_CLASSES or token in seen:
+                continue
+            seen.add(token)
+            normalized.append(token)
+        item.styles = normalized
+        return list(normalized)
 
     def resolve_target_container(self, selected_uuid: str | None = None) -> Item | None:
         """Resolve the container :class:`Item` that should receive a newly placed widget.
