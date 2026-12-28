@@ -1,385 +1,584 @@
+"""Pure-Python Display Document, Item tree, container specs, and ``.ui``/``.blp`` I/O.
+
+This module intentionally has zero ``gi``, GTK, Adwaita, or EPICS imports so
+editor data-model invariants and command-engine tests run in pure Python.
+"""
+
 from __future__ import annotations
 
-import functools
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+import os
+from pathlib import Path
 import re
 import subprocess
+import tempfile
 import uuid
-from pathlib import Path
-from typing import Optional
-
-import gi
-
-from gtkdm.editor.model.commands import CommandStack
-from gtkdm.editor.widgets.mimic import MimicType
-from gtkdm.editor.widgets.window import Root
-
-gi.require_version('Gtk', '4.0')
-
-from gi.repository import Gtk, GObject
-
 import xml.etree.ElementTree as ElementTree
-from gtkdm.editor.utils import log, generate_subclasses
+
+from gtkdm.editor.model.commands import CommandStack, snap_coord
+
+__all__ = [
+    'BlueprintError',
+    'BlueprintRunner',
+    'CONTAINER_SPECS',
+    'ContainerSpec',
+    'Document',
+    'DocumentParseError',
+    'Item',
+    'get_container_spec',
+    'is_container',
+    'is_free_positioned',
+]
+
+BlueprintRunner = Callable[[Sequence[str], bytes | None], bytes]
+
+_WINDOW_CLASSES = frozenset({
+    'GtkWindow',
+    'GtkApplicationWindow',
+    'AdwWindow',
+    'AdwApplicationWindow',
+})
 
 
-@functools.cache
-def get_enum_to_str(enum):
-    return {
-        value: en.value_nick for value, en in enum.__enum_values__.items()
-    }
+class DocumentParseError(ValueError):
+    """Raised when GTK 4 ``.ui`` XML cannot be parsed as a valid GtkDM Display."""
 
 
-_TOP_LEVELS = {}
+class BlueprintError(RuntimeError):
+    """Raised when ``blueprint-compiler`` is missing or fails during ``.blp`` I/O."""
 
 
-class Item(GObject.Object):
-    id: str = GObject.Property(type=str, default='')
-    object_class: str = GObject.Property(type=str, default='')
-    template: bool = GObject.Property(type=bool, default=False)
-    property: bool = GObject.Property(type=bool, default=False)
-    requires: dict = GObject.Property(type=object)
-    parent: "Item" = GObject.Property(type=object)
-    parent_class: str = GObject.Property(type=str, default='')
-    child_name: str = GObject.Property(type=str, default='')
-    uuid: str = GObject.Property(type=str)
-    selected: bool = GObject.Property(type=bool, default=False)
-    properties: dict = GObject.Property(type=object)
-    layout: dict = GObject.Property(type=object)
-    signals: list = GObject.Property(type=object)
-    styles: list = GObject.Property(type=object)
-    children: list = GObject.Property(type=object)
+@dataclass(frozen=True)
+class ContainerSpec:
+    """Layout and child-capacity metadata for a GTK/GtkDM container widget class.
 
-    def __init__(
-            self,
-            *args,
-            requires=None,
-            properties=None,
-            layout=None,
-            signals=None,
-            styles=None,
-            children=None,
-            **kwargs
-    ):
-        properties = properties or {}
-        layout = layout or {}
-        requires = requires or {}
-        signals = signals or []
-        styles = styles or []
-        children = children or []
+    :param free_positioned: Whether children are placed via ``Layout``/``GtkFixed`` coordinates.
+    :param max_children: Maximum number of unnamed children, or ``None`` if unbounded.
+    """
 
-        super().__init__(
-            properties=properties, layout=layout, requires=requires, signals=signals, styles=styles,
-            children=children, **kwargs
-        )
+    free_positioned: bool = False
+    max_children: int | None = None
 
-    @classmethod
-    def new_from_xml_element(
-            cls,
-            root: ElementTree.Element,
-            parent: Optional["Item"] = None,
-            registry: Optional[dict] = None
-    ):
-        """
-        Construct an Item from GTK Builder XML object element
 
-        :param root: a <child>...</child> element or a <interface>...</interface> element
-        :param parent: parent Item to which this object belongs
-        :param registry: A dictionary to store id <-> Item mappings
-        """
-        item = Item()
+CONTAINER_SPECS: dict[str, ContainerSpec] = {
+    # Free-positioned multi-child containers
+    'Layout': ContainerSpec(free_positioned=True, max_children=None),
+    'GtkFixed': ContainerSpec(free_positioned=True, max_children=None),
+    # Layout-managed multi-child containers
+    'GtkBox': ContainerSpec(free_positioned=False, max_children=None),
+    'GtkGrid': ContainerSpec(free_positioned=False, max_children=None),
+    'GtkNotebook': ContainerSpec(free_positioned=False, max_children=None),
+    'GtkOverlay': ContainerSpec(free_positioned=False, max_children=None),
+    'DisplayMenu': ContainerSpec(free_positioned=False, max_children=None),
+    # Two-child containers
+    'GtkPaned': ContainerSpec(free_positioned=False, max_children=2),
+    # Single-child containers
+    'GtkWindow': ContainerSpec(free_positioned=False, max_children=1),
+    'GtkApplicationWindow': ContainerSpec(free_positioned=False, max_children=1),
+    'AdwWindow': ContainerSpec(free_positioned=False, max_children=1),
+    'AdwApplicationWindow': ContainerSpec(free_positioned=False, max_children=1),
+    'GtkFrame': ContainerSpec(free_positioned=False, max_children=1),
+    'GtkScrolledWindow': ContainerSpec(free_positioned=False, max_children=1),
+    'GtkExpander': ContainerSpec(free_positioned=False, max_children=1),
+    'AdwBin': ContainerSpec(free_positioned=False, max_children=1),
+}
 
-        element = root.find('./object')
-        if element is None:
-            element = root.find('./template')
-            if element:
-                item.set_properties(template=True, parent_class=element.get("parent"))
 
-        if not element:
-            log.error('Invalid UI file')
-            item.set_properties(object_class='GtkWindow')
-            return None
+def get_container_spec(object_class: str) -> ContainerSpec | None:
+    """Return the :class:`ContainerSpec` for ``object_class``, or ``None`` if not a container.
 
-        if root.tag == 'property':
-            item.set_properties(property=True, child_name=root.get('name'))
+    :param object_class: GTK or GtkDM GType class name.
+    :returns: Matching :class:`ContainerSpec`, or ``None``.
+    """
+    return CONTAINER_SPECS.get(object_class)
+
+
+def is_container(object_class: str) -> bool:
+    """Return ``True`` if ``object_class`` is a registered container class.
+
+    :param object_class: GTK or GtkDM GType class name.
+    :returns: Whether ``object_class`` accepts child widgets.
+    """
+    return object_class in CONTAINER_SPECS
+
+
+def is_free_positioned(object_class: str) -> bool:
+    """Return ``True`` if ``object_class`` supports free ``(x, y)`` child placement.
+
+    :param object_class: GTK or GtkDM GType class name.
+    :returns: Whether children use ``translate(x, y)`` layout transforms.
+    """
+    spec = CONTAINER_SPECS.get(object_class)
+    return bool(spec and spec.free_positioned)
+
+
+def _new_uuid() -> str:
+    """Generate a new immutable internal ``__<hex>`` registry UUID."""
+    return f'__{uuid.uuid4().hex}'
+
+
+def _default_blueprint_runner(args: Sequence[str], input_bytes: bytes | None = None) -> bytes:
+    """Invoke the system ``blueprint-compiler`` CLI and return stdout bytes."""
+    completed = subprocess.run(
+        ['blueprint-compiler', *args],
+        input=input_bytes,
+        capture_output=True,
+        check=True,
+    )
+    return completed.stdout
+
+
+def _invoke_blueprint(
+    args: Sequence[str],
+    *,
+    input_bytes: bytes | None = None,
+    runner: BlueprintRunner | None = None,
+) -> bytes:
+    """Run ``blueprint-compiler`` via ``runner`` and translate CLI errors to :class:`BlueprintError`."""
+    active_runner = _default_blueprint_runner if runner is None else runner
+    try:
+        return active_runner(args, input_bytes)
+    except FileNotFoundError as exc:
+        raise BlueprintError(
+            'blueprint-compiler was not found on PATH; install blueprint-compiler to use .blp files.'
+        ) from exc
+    except subprocess.CalledProcessError as exc:
+        stderr = (exc.stderr or b'').decode('utf-8', errors='replace').strip()
+        detail = stderr or f'exit status {exc.returncode}'
+        raise BlueprintError(f'blueprint-compiler failed: {detail}') from exc
+
+
+def _unnamed_child_count(parent: Item) -> int:
+    """Count unnamed children (``child.child_name is None``) of ``parent``."""
+    return sum(1 for child in parent.children if child.child_name is None)
+
+
+def _has_container_capacity(item: Item) -> bool:
+    """Return ``True`` if ``item`` is a registered container with remaining unnamed-child capacity."""
+    spec = CONTAINER_SPECS.get(item.object_class)
+    if spec is None:
+        return False
+    if spec.max_children is None:
+        return True
+    return _unnamed_child_count(item) < spec.max_children
+
+
+def _parse_object_element(
+    element: ElementTree.Element,
+    *,
+    parent: Item | None = None,
+    is_property_child: bool = False,
+    child_name: str | None = None,
+) -> Item:
+    """Recursively parse an ``<object>`` element into an :class:`Item` subtree."""
+    object_class = element.get('class')
+    if not object_class:
+        raise DocumentParseError('<object> element is missing required "class" attribute')
+
+    item = Item(
+        uuid=_new_uuid(),
+        object_class=object_class,
+        id=element.get('id') or '',
+        parent=parent,
+        is_property_child=is_property_child,
+        child_name=child_name,
+    )
+
+    for sub in element:
+        if sub.tag == 'property':
+            nested_obj = sub.find('./object')
+            prop_name = sub.get('name')
+            if nested_obj is not None:
+                child_item = _parse_object_element(
+                    nested_obj,
+                    parent=item,
+                    is_property_child=True,
+                    child_name=prop_name,
+                )
+                item.children.append(child_item)
+            elif prop_name is not None:
+                item.properties[prop_name] = '' if sub.text is None else sub.text
+                extra_attrs = {k: v for k, v in sub.attrib.items() if k != 'name'}
+                if extra_attrs:
+                    item.property_attrs[prop_name] = extra_attrs
+        elif sub.tag == 'child':
+            child_obj = sub.find('./object')
+            if child_obj is not None:
+                child_item = _parse_object_element(
+                    child_obj,
+                    parent=item,
+                    is_property_child=False,
+                    child_name=sub.get('type'),
+                )
+                item.children.append(child_item)
+        elif sub.tag == 'layout':
+            for lprop in sub.findall('./property'):
+                lname = lprop.get('name')
+                if lname is not None:
+                    item.layout[lname] = '' if lprop.text is None else lprop.text
+        elif sub.tag == 'style':
+            for cls_el in sub.findall('./class'):
+                cls_name = cls_el.get('name')
+                if cls_name:
+                    item.styles.append(cls_name)
+        elif sub.tag == 'signal':
+            item.signals.append(dict(sub.attrib))
+
+    return item
+
+
+def _emit_item_xml(
+    parent_el: ElementTree.Element,
+    item: Item,
+    *,
+    canvas_mode: bool = False,
+    is_canvas_root: bool = False,
+    canvas_root_class: str | None = None,
+    use_uuid_for_descendants: bool = False,
+) -> None:
+    """Serialize ``item`` under ``parent_el`` in canonical XML order."""
+    if is_canvas_root:
+        assert canvas_root_class is not None
+        attrs: dict[str, str] = {'class': canvas_root_class, 'id': item.uuid}
+    elif canvas_mode:
+        obj_id = item.uuid if use_uuid_for_descendants else (item.id or item.uuid)
+        attrs = {'class': item.object_class, 'id': obj_id}
+    else:
+        attrs = {'class': item.object_class}
+        if item.id:
+            attrs['id'] = item.id
+
+    obj_el = ElementTree.SubElement(parent_el, 'object', attrs)
+
+    # 1. Scalar <property> elements
+    if is_canvas_root:
+        prop_el = ElementTree.SubElement(obj_el, 'property', {'name': 'type_name'})
+        prop_el.text = item.object_class
+    else:
+        for prop_name, value in item.properties.items():
+            prop_attrs = {'name': prop_name}
+            extra = item.property_attrs.get(prop_name)
+            if extra:
+                prop_attrs.update(extra)
+            prop_el = ElementTree.SubElement(obj_el, 'property', prop_attrs)
+            prop_el.text = value
+
+    # 2. <style>
+    if item.styles:
+        style_el = ElementTree.SubElement(obj_el, 'style')
+        for cls_name in item.styles:
+            ElementTree.SubElement(style_el, 'class', {'name': cls_name})
+
+    # 3. <layout>
+    if item.layout:
+        layout_el = ElementTree.SubElement(obj_el, 'layout')
+        for prop_name, value in item.layout.items():
+            lprop_el = ElementTree.SubElement(layout_el, 'property', {'name': prop_name})
+            lprop_el.text = value
+
+    # 4. Children in item.children order
+    for child in item.children:
+        if is_canvas_root and child.child_name:
+            continue
+        if child.is_property_child:
+            wrapper_attrs = {'name': child.child_name} if child.child_name else {}
+            wrapper_el = ElementTree.SubElement(obj_el, 'property', wrapper_attrs)
         else:
-            item.set_properties(child_name=root.get('type'), property=False)
-
-        obj_id = element.get('id') or ''
-        unique_id = f'__{uuid.uuid4().hex}'
-
-        if registry is not None:
-            registry[unique_id] = item
-
-        item.set_properties(
-            id=obj_id,
-            object_class=element.get('class'),
-            parent=parent,
-            uuid=unique_id,
-            requires={prop.get('lib'): prop.get('version') for prop in root.findall('./requires')},
-            properties={
-                prop.get('name'): prop.text for prop in element.findall('./property')
-                if not prop.find('./object')
-            },
-            layout={prop.get('name'): prop.text for prop in element.findall('./layout/property')},
-            styles=[cls.get('name') for cls in element.findall('./style/class')],
-            signals=[signal.attrib for signal in element.findall('./signal')]
+            wrapper_attrs = {'type': child.child_name} if child.child_name else {}
+            wrapper_el = ElementTree.SubElement(obj_el, 'child', wrapper_attrs)
+        _emit_item_xml(
+            wrapper_el,
+            child,
+            canvas_mode=canvas_mode,
+            is_canvas_root=False,
+            use_uuid_for_descendants=use_uuid_for_descendants or is_canvas_root,
         )
 
-        # Special property children first:
-        item.set_properties(
-            children=[
-                Item.new_from_xml_element(prop, parent=item, registry=registry)
-                for prop in element.findall('./property')
-                if prop.find('./object')
-            ] + [
-                Item.new_from_xml_element(child, parent=item, registry=registry)
-                for child in element.findall('./child')
-            ]
-        )
-        return item
-
-    def to_xml(self, root: Optional[ElementTree.Element] = None, output: bool = False) -> ElementTree.ElementTree | None:
-        tag = "object"
-        attrs = {"class": self.object_class, 'id': self.id if output else self.uuid}
-
-        # has_valid_id = bool(self.id) and not self.template
-        # has_valid_id = has_valid_id and not (output and self.id.startswith("__"))
-        # if has_valid_id:
-        #     attrs.update(id=self.id)
-
-        document_node = False
-        if root is None:
-            document_node = True
-            root = ElementTree.Element("interface")
-            for lib, version in self.requires.items():
-                ElementTree.SubElement(root, 'requires', lib=lib, version=version)
-
-            if self.template:
-                tag = "template"
-                attrs.update({"parent": self.parent_class})
-
-        # remove empty attrs
-        attrs = {key: value for key, value in attrs.items() if value not in ['', None]}
-        doc = ElementTree.SubElement(root, tag, **attrs)
-
-        # main properties
-        for key, value in self.properties.items():
-            ElementTree.SubElement(doc, "property", name=key).text = value
-
-        # styles
-        if self.styles:
-            style_element = ElementTree.SubElement(doc, "style")
-            for cls in self.styles:
-                ElementTree.SubElement(style_element, "class", name=cls)
-
-        # add layout properties
-        if self.layout:
-            layout_element = ElementTree.SubElement(doc, "layout")
-            for key, value in self.layout.items():
-                ElementTree.SubElement(layout_element, "property", name=key).text = value
-
-        # add children
-        for child in self.children:
-            if child.property:
-                tag = 'property'
-                child_attrs = {"name": child.child_name}
-            else:
-                tag = 'child'
-                child_attrs = {} if not child.child_name else {"type": child.child_name}
-            child_element = ElementTree.SubElement(doc, tag, **child_attrs)
-            child.to_xml(child_element, output=output)
-
-        # signals:
-        for signal in self.signals:
-            ElementTree.SubElement(doc, "signal", **signal)
-
-        if document_node:
-            tree = ElementTree.ElementTree(root)
-            ElementTree.indent(tree)
-            return tree
-        return None
-
-    def __str__(self):
-        return ElementTree.tostring(self.to_xml().getroot(), encoding='unicode', method='xml', xml_declaration=True)
-
-    @staticmethod
-    def new_from_string(data: str, registry: dict = None) -> 'Item':
-        """
-        Load a display from an xml string and use it to create an Item tree
-
-        :param data: display data
-        :param registry: id -> Item mapping
-        :return: Item instance
-        """
-        root = ElementTree.fromstring(data)
-        return Item.new_from_xml_element(root, registry=registry)
-
-    @staticmethod
-    def new_from_xml(file_path: Path, registry: dict = None) -> 'Item':
-        """
-        Load a display from an XML file and use it to create an Item tree
-
-        :param file_path: absolute or relative path to display file
-        :param registry: id -> Item mapping
-        :return: Item instance
-        """
-        file_path = Path(file_path)
-        if not file_path.exists():
-            log.error(f'Display File {file_path} not found')
-            return Item.new_from_xml_element(ElementTree.Element('empty'), registry=registry)
-
-        log.info(f"Loading: {file_path}...")
-
-        tree = ElementTree.parse(file_path)
-        root = tree.getroot()
-        return Item.new_from_xml_element(root, registry=registry)
-
-    @staticmethod
-    def new_from_blueprint(file_path: Path, registry: Optional[dict] = None) -> 'Item':
-        """
-        Load a display from a Blueprint file and use it to create an Item tree
-        :param file_path: absolute or relative path to display file
-        :param registry: id -> Item mapping
-        :return: Item instance
-        """
-        file_path = Path(file_path)
-        if not file_path.exists():
-            log.error(f'Blueprint File {file_path} not found')
-            return Item.new_from_xml_element(ElementTree.Element('empty'), registry=registry)
-
-        log.info(f"Loading: {file_path}...")
-
-        data = subprocess.check_output(['blueprint-compiler', 'compile', str(file_path)]).decode('utf-8')
-        return Item.new_from_string(data)
-
-    @staticmethod
-    def new_from_widget(widget: Gtk.Widget, parent: Optional["Item"] = None) -> 'Item':
-        """
-        Create an Item instance from a Gtk.Widget instance
-        :param widget: Gtk.Widget instance
-        :param parent: parent Item instance
-        :return: Item instance
-        """
-
-        unique_id = uuid.uuid4().hex
-        item = Item()
-        item.requires = {'gtk': '4.0', 'Adw': '1.0'}
-        item.object_class = widget.__gtype__.name
-        item.parent = parent
-        item.uuid = unique_id
-        builder_id = widget.get_buildable_id()
-        item.id = None if builder_id and builder_id.startswith('___') else builder_id
-        item.properties = {}
-        for spec in widget.list_properties():
-            not_editable = (
-                    (not (spec.flags & GObject.ParamFlags.WRITABLE)) or
-                    (spec.flags & GObject.ParamFlags.CONSTRUCT_ONLY) or
-                    (spec.flags & GObject.ParamFlags.DEPRECATED) or
-                    (not (spec.flags & GObject.ParamFlags.READABLE))
-            )
-            if not_editable:
-                continue
-            value = widget.get_property(spec.name)
-            value_type = spec.default_value.__class__
-            if value != spec.default_value:
-                if isinstance(value, Gtk.Widget):
-                    value = Item.new_from_widget(value, parent=item)
-                    continue
-                if hasattr(value_type, '__enum_values__'):
-                    value = get_enum_to_str(value_type)[value]
-                else:
-                    value = str(value)
-                item.properties[spec.name] = value
-
-        item.styles = widget.get_css_classes()
-        if 'design-selected' in item.styles:
-            item.styles.remove('design-selected')
-        item.properties.pop('css-classes', None)
-        item.properties.pop('layout-manager', None)
-
-        item.children = [
-            Item.new_from_widget(child, parent=item)
-            for child in widget.observe_children()
-        ]
-        return item
+    # 5. <signal> elements (omitted on canvas export)
+    if not canvas_mode:
+        for sig in item.signals:
+            ElementTree.SubElement(obj_el, 'signal', dict(sig))
 
 
-class SwappedTopLevel:
-    def __init__(self, document: Document):
-        self.document = document
+@dataclass
+class Item:
+    """Pure-Python node representing an ``<object>`` element in a Display tree.
 
-    def __enter__(self):
-        self.document.save_top_level()
+    :param uuid: Immutable internal ``__<hex>`` registry identifier.
+    :param object_class: GTK or GtkDM GType class name.
+    :param id: User-facing XML ``id`` attribute (empty string if unset).
+    :param parent: Parent :class:`Item`, or ``None`` for top-level objects.
+    :param is_property_child: ``True`` if wrapped in ``<property name="...">``.
+    :param child_name: Property name or ``<child type="...">`` slot name.
+    :param properties: Scalar XML properties (``{macro}`` tokens preserved verbatim).
+    :param property_attrs: Non-``name`` XML attributes on scalar properties.
+    :param layout: ``<layout><property>`` key-value entries.
+    :param styles: CSS style class names from ``<style><class>``.
+    :param signals: Raw ``<signal>`` attribute dicts preserved on save.
+    :param children: Ordered list of child :class:`Item` nodes.
+    """
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        self.document.restore_top_level()
+    uuid: str
+    object_class: str
+    id: str = ''
+    parent: Item | None = field(default=None, repr=False, compare=False)
+    is_property_child: bool = False
+    child_name: str | None = None
+    properties: dict[str, str] = field(default_factory=dict)
+    property_attrs: dict[str, dict[str, str]] = field(default_factory=dict)
+    layout: dict[str, str] = field(default_factory=dict)
+    styles: list[str] = field(default_factory=list)
+    signals: list[dict[str, str]] = field(default_factory=list)
+    children: list[Item] = field(default_factory=list)
 
 
 class Document:
-    path: Path | None
-    registry: dict
-    top_level: dict
-    root_class: str
-    template: bool
-    model: Item
+    """Pure-Python Display document owning top-level objects, registry, I/O, and undo stack.
 
-    def __init__(self, file_path: Path = None):
-        self.builder = None
-        self.path = file_path
-        self.root = None
-        self.registry = {}
-        self.top_level = {}
-        self.commands = CommandStack()
-        if file_path:
-            self.load_from_file(file_path)
+    :param objects: Initial top-level :class:`Item` objects in XML order.
+    :param requires: Mapping of ``<requires lib="..." version="..."/>`` entries.
+    :param path: Filesystem path associated with this document, if any.
+    """
 
-        self._top_level_names = [
-            obj.__gtype__.name for obj in generate_subclasses(Gtk.Window)
-        ]
+    def __init__(
+        self,
+        *,
+        objects: list[Item] | None = None,
+        requires: dict[str, str] | None = None,
+        path: Path | None = None,
+    ) -> None:
+        self.requires: dict[str, str] = dict(requires) if requires is not None else {}
+        self.objects: list[Item] = []
+        self.registry: dict[str, Item] = {}
+        self.path: Path | None = Path(path).resolve() if path is not None else None
+        self.commands: CommandStack = CommandStack()
+
+        if objects:
+            for obj in objects:
+                self._validate_subtree_for_register(obj)
+                self.objects.append(obj)
+                self._register_subtree(obj)
+
+    @property
+    def root(self) -> Item:
+        """Primary Display root :class:`Item` (window class when multi-root, else ``objects[0]``)."""
+        if not self.objects:
+            raise ValueError('Document contains no top-level objects')
+        if len(self.objects) > 1:
+            for obj in self.objects:
+                if obj.object_class in _WINDOW_CLASSES:
+                    return obj
+        return self.objects[0]
 
     @classmethod
-    def new_empty(cls, root_class: str = 'GtkWindow', child_class: str = 'Layout') -> 'Document':
-        """Create a new empty GTK 4 Display document containing a root container.
+    def new_empty(cls, root_class: str = 'GtkWindow', child_class: str = 'Layout') -> Document:
+        """Create a new empty GTK 4 Display document containing a root window and container.
 
         :param root_class: Top-level window class (default ``'GtkWindow'``).
-        :param child_class: Initial container inside the window (default ``'Layout'``).
-        :returns: Newly constructed :class:`Document` with an active ``Gtk.Builder``.
+        :param child_class: Initial container class inside the window (default ``'Layout'``).
+        :returns: Newly constructed pure-Python :class:`Document`.
         """
-        doc = cls()
-        root_uuid = f'__{uuid.uuid4().hex}'
-        child_uuid = f'__{uuid.uuid4().hex}'
         root_item = Item(
-            id='',
+            uuid=_new_uuid(),
             object_class=root_class,
-            uuid=root_uuid,
-            requires={'gtk': '4.0'},
-            properties={'title': 'New Display', 'default-width': '600', 'default-height': '400'},
+            id='',
+            properties={
+                'title': 'New Display',
+                'default-width': '600',
+                'default-height': '400',
+            },
         )
         child_item = Item(
-            id='layout1',
+            uuid=_new_uuid(),
             object_class=child_class,
+            id='layout1',
             parent=root_item,
-            uuid=child_uuid,
         )
         root_item.children.append(child_item)
-        doc.registry[root_uuid] = root_item
-        doc.registry[child_uuid] = child_item
-        doc.model = root_item
-        doc.root_class = root_class
-        doc.template = False
-        doc.make_builder()
+        return cls(objects=[root_item], requires={'gtk': '4.0'})
+
+    @classmethod
+    def from_xml_string(cls, data: str) -> Document:
+        """Parse a GTK 4 ``.ui`` XML string into a validated :class:`Document`.
+
+        :param data: GTK 4 ``.ui`` XML text.
+        :returns: Parsed :class:`Document`.
+        :raises DocumentParseError: If XML is malformed, not ``<interface>``, uses ``<template>``, or has no objects.
+        :raises ValueError: If duplicate non-empty XML ``id`` values are present.
+        """
+        try:
+            root_el = ElementTree.fromstring(data)
+        except ElementTree.ParseError as exc:
+            raise DocumentParseError(f'Malformed XML: {exc}') from exc
+
+        if root_el.tag != 'interface':
+            raise DocumentParseError(f'Expected <interface> root element, got <{root_el.tag}>')
+
+        if root_el.find('.//template') is not None:
+            raise DocumentParseError('<template> elements are not supported in GtkDM Displays')
+
+        requires: dict[str, str] = {}
+        for req in root_el.findall('./requires'):
+            lib = req.get('lib')
+            version = req.get('version')
+            if lib is not None and version is not None:
+                requires[lib] = version
+
+        obj_elements = root_el.findall('./object')
+        if not obj_elements:
+            raise DocumentParseError('<interface> contains no top-level <object> elements')
+
+        objects = [_parse_object_element(el) for el in obj_elements]
+        return cls(objects=objects, requires=requires)
+
+    @classmethod
+    def from_file(
+        cls,
+        path: Path | str,
+        *,
+        blueprint_runner: BlueprintRunner | None = None,
+    ) -> Document:
+        """Load a Display from a ``.ui`` XML or ``.blp`` Blueprint file.
+
+        :param path: Path to the ``.ui`` or ``.blp`` Display file.
+        :param blueprint_runner: Optional callable overriding ``blueprint-compiler`` execution.
+        :returns: Parsed :class:`Document` with :attr:`path` set to the resolved path.
+        :raises FileNotFoundError: If ``path`` does not exist.
+        :raises BlueprintError: If ``blueprint-compiler`` is missing or fails for a ``.blp`` file.
+        :raises DocumentParseError: If the loaded XML is invalid.
+        """
+        resolved = Path(path).resolve()
+        if not resolved.exists():
+            raise FileNotFoundError(f'Display file not found: {resolved}')
+
+        if resolved.suffix.lower() == '.blp':
+            xml_bytes = _invoke_blueprint(['compile', str(resolved)], runner=blueprint_runner)
+            xml_text = xml_bytes.decode('utf-8')
+        else:
+            xml_text = resolved.read_text(encoding='utf-8')
+
+        doc = cls.from_xml_string(xml_text)
+        doc.path = resolved
         return doc
+
+    def _iter_subtree(self, item: Item):
+        """Yield ``item`` and all descendants in pre-order."""
+        yield item
+        for child in item.children:
+            yield from self._iter_subtree(child)
+
+    def _validate_subtree_for_register(self, item: Item) -> None:
+        """Validate UUID and non-empty XML ``id`` uniqueness before registering ``item``."""
+        seen_uuids: set[str] = set()
+        seen_ids: set[str] = set()
+        existing_ids = {node.id for node in self.registry.values() if node.id}
+
+        for node in self._iter_subtree(item):
+            if node.uuid in self.registry or node.uuid in seen_uuids:
+                raise ValueError(f'Duplicate item UUID: {node.uuid!r}')
+            seen_uuids.add(node.uuid)
+            if node.id:
+                if node.id in existing_ids or node.id in seen_ids:
+                    raise ValueError(f'Duplicate XML id: {node.id!r}')
+                seen_ids.add(node.id)
 
     def _register_subtree(self, item: Item) -> None:
         """Register ``item`` and all descendants in :attr:`registry`."""
-        self.registry[item.uuid] = item
-        for child in item.children:
-            self._register_subtree(child)
+        for node in self._iter_subtree(item):
+            self.registry[node.uuid] = node
 
     def _unregister_subtree(self, item: Item) -> None:
         """Remove ``item`` and all descendants from :attr:`registry`."""
-        self.registry.pop(item.uuid, None)
-        for child in item.children:
-            self._unregister_subtree(child)
+        for node in self._iter_subtree(item):
+            self.registry.pop(node.uuid, None)
+
+    def _check_container_accepts_child(
+        self,
+        parent: Item,
+        *,
+        incoming_child_name: str | None = None,
+        ignore_capacity: bool = False,
+    ) -> None:
+        """Verify ``parent`` is a registered container with capacity for the incoming child."""
+        spec = CONTAINER_SPECS.get(parent.object_class)
+        if spec is None:
+            raise ValueError(f'{parent.object_class!r} is not a registered container')
+        if not ignore_capacity and incoming_child_name is None and spec.max_children is not None:
+            if _unnamed_child_count(parent) >= spec.max_children:
+                raise ValueError(
+                    f'Container {parent.object_class!r} is at capacity ({spec.max_children})'
+                )
+
+    def get_item(self, item_uuid: str) -> Item | None:
+        """Return the :class:`Item` registered under ``item_uuid``, or ``None``.
+
+        :param item_uuid: Internal ``__<hex>`` UUID key.
+        :returns: Matching :class:`Item` or ``None``.
+        """
+        return self.registry.get(item_uuid)
+
+    def get_item_by_id(self, xml_id: str) -> Item | None:
+        """Return the :class:`Item` with non-empty XML ``id`` equal to ``xml_id``, or ``None``.
+
+        :param xml_id: User-facing XML ``id`` attribute.
+        :returns: Matching :class:`Item` or ``None``.
+        """
+        if not xml_id:
+            return None
+        for item in self.registry.values():
+            if item.id == xml_id:
+                return item
+        return None
+
+    def set_id(self, item_uuid: str, new_id: str) -> None:
+        """Update the user-facing XML ``id`` of ``item_uuid``, enforcing non-empty uniqueness.
+
+        :param item_uuid: Target item's internal UUID.
+        :param new_id: New XML ``id`` (empty string clears the ID).
+        :raises KeyError: If ``item_uuid`` is not registered.
+        :raises ValueError: If ``new_id`` is non-empty and already used by another item.
+        """
+        item = self.registry.get(item_uuid)
+        if item is None:
+            raise KeyError(f'Unknown item UUID: {item_uuid!r}')
+        if new_id:
+            existing = self.get_item_by_id(new_id)
+            if existing is not None and existing is not item:
+                raise ValueError(f'Duplicate XML id: {new_id!r}')
+        item.id = new_id
+
+    def resolve_target_container(self, selected_uuid: str | None = None) -> Item | None:
+        """Resolve the container :class:`Item` that should receive a newly placed widget.
+
+        Walks up from ``selected_uuid`` to the nearest registered container with remaining
+        unnamed-child capacity; if none is found, falls back to the first eligible container
+        in pre-order traversal of :attr:`root` and its unnamed children.
+
+        :param selected_uuid: Currently selected item UUID, or ``None``.
+        :returns: Eligible target container :class:`Item`, or ``None`` if no container has capacity.
+        """
+        if selected_uuid is not None:
+            cur = self.registry.get(selected_uuid)
+            while cur is not None:
+                if _has_container_capacity(cur):
+                    return cur
+                cur = cur.parent
+
+        if not self.objects:
+            return None
+
+        def _preorder_unnamed(node: Item) -> Item | None:
+            if _has_container_capacity(node):
+                return node
+            for child in node.children:
+                if child.child_name is None:
+                    found = _preorder_unnamed(child)
+                    if found is not None:
+                        return found
+            return None
+
+        return _preorder_unnamed(self.root)
 
     def add_child(
         self,
@@ -390,15 +589,29 @@ class Document:
         layout: dict[str, str] | None = None,
         obj_id: str = '',
     ) -> Item:
-        """Create and append a new child :class:`Item` under ``parent_uuid``."""
+        """Create and append a new child :class:`Item` under ``parent_uuid``.
+
+        :param parent_uuid: Target parent container UUID.
+        :param object_class: GTK or GtkDM class name for the new child.
+        :param properties: Optional initial scalar properties.
+        :param layout: Optional initial layout properties.
+        :param obj_id: Optional XML ``id`` (must be unique if non-empty).
+        :returns: Newly created and registered :class:`Item`.
+        :raises KeyError: If ``parent_uuid`` is unknown.
+        :raises ValueError: If parent is not a container, is at capacity, or ``obj_id`` duplicates an existing ID.
+        """
         parent = self.registry.get(parent_uuid)
         if parent is None:
-            raise KeyError(f'Unknown parent UUID: {parent_uuid}')
+            raise KeyError(f'Unknown parent UUID: {parent_uuid!r}')
+        self._check_container_accepts_child(parent)
+        if obj_id and self.get_item_by_id(obj_id) is not None:
+            raise ValueError(f'Duplicate XML id: {obj_id!r}')
+
         item = Item(
-            id=obj_id,
+            uuid=_new_uuid(),
             object_class=object_class,
+            id=obj_id,
             parent=parent,
-            uuid=f'__{uuid.uuid4().hex}',
             properties=dict(properties or {}),
             layout=dict(layout or {}),
         )
@@ -407,10 +620,22 @@ class Document:
         return item
 
     def insert_existing_child(self, parent_uuid: str, item: Item, index: int | None = None) -> None:
-        """Re-attach an existing :class:`Item` subtree under ``parent_uuid``."""
+        """Attach an unparented :class:`Item` subtree under ``parent_uuid``.
+
+        :param parent_uuid: Target parent container UUID.
+        :param item: Detached :class:`Item` subtree to attach.
+        :param index: Optional insertion index within ``parent.children``.
+        :raises KeyError: If ``parent_uuid`` is unknown.
+        :raises ValueError: If ``item`` is already parented, has duplicate UUID/ID, or parent rejects child.
+        """
         parent = self.registry.get(parent_uuid)
         if parent is None:
-            raise KeyError(f'Unknown parent UUID: {parent_uuid}')
+            raise KeyError(f'Unknown parent UUID: {parent_uuid!r}')
+        if item.parent is not None:
+            raise ValueError(f'Item {item.uuid!r} is already attached to a parent')
+        self._check_container_accepts_child(parent, incoming_child_name=item.child_name)
+        self._validate_subtree_for_register(item)
+
         item.parent = parent
         if index is None or index < 0 or index >= len(parent.children):
             parent.children.append(item)
@@ -418,16 +643,26 @@ class Document:
             parent.children.insert(index, item)
         self._register_subtree(item)
 
-    def remove_item(self, item_uuid: str) -> Item | None:
-        """Remove a non-root :class:`Item` subtree from the document."""
+    def remove_item(self, item_uuid: str) -> tuple[Item, Item, int]:
+        """Remove a non-top-level :class:`Item` subtree and unregister all its descendants.
+
+        :param item_uuid: UUID of the item to remove.
+        :returns: Tuple of ``(removed_item, old_parent, old_index)``.
+        :raises KeyError: If ``item_uuid`` is unknown.
+        :raises ValueError: If ``item_uuid`` refers to a top-level object.
+        """
         item = self.registry.get(item_uuid)
-        if item is None or item.parent is None:
-            return None
-        if item in item.parent.children:
-            item.parent.children.remove(item)
+        if item is None:
+            raise KeyError(f'Unknown item UUID: {item_uuid!r}')
+        if item.parent is None:
+            raise ValueError(f'Cannot remove top-level object {item_uuid!r}')
+
+        old_parent = item.parent
+        old_index = old_parent.children.index(item)
+        old_parent.children.pop(old_index)
         item.parent = None
         self._unregister_subtree(item)
-        return item
+        return (item, old_parent, old_index)
 
     def reparent_item(
         self,
@@ -436,155 +671,254 @@ class Document:
         *,
         layout: dict[str, str] | None = None,
         index: int | None = None,
-    ) -> bool:
-        """Move ``item_uuid`` from its current parent to ``new_parent_uuid``."""
+    ) -> None:
+        """Move ``item_uuid`` from its current parent to ``new_parent_uuid``.
+
+        Clears ``item.layout`` on cross-container-class moves unless ``layout`` is explicitly
+        provided; preserves ``item.layout`` across same-class moves.
+
+        :param item_uuid: UUID of the item to move.
+        :param new_parent_uuid: UUID of the destination container.
+        :param layout: Optional explicit replacement layout dictionary.
+        :param index: Optional insertion index within the destination container.
+        :raises KeyError: If ``item_uuid`` or ``new_parent_uuid`` is unknown.
+        :raises ValueError: On top-level move, cycle, non-container target, or capacity overflow.
+        """
         item = self.registry.get(item_uuid)
+        if item is None:
+            raise KeyError(f'Unknown item UUID: {item_uuid!r}')
         new_parent = self.registry.get(new_parent_uuid)
-        if item is None or new_parent is None or item.parent is None or item is new_parent:
-            return False
-        if item in item.parent.children:
-            item.parent.children.remove(item)
+        if new_parent is None:
+            raise KeyError(f'Unknown parent UUID: {new_parent_uuid!r}')
+        if item.parent is None:
+            raise ValueError(f'Cannot reparent top-level object {item_uuid!r}')
+
+        # Cycle check: new_parent cannot be item or any descendant of item
+        ancestor: Item | None = new_parent
+        while ancestor is not None:
+            if ancestor is item:
+                raise ValueError('Cannot reparent an item into itself or one of its descendants')
+            ancestor = ancestor.parent
+
+        old_parent = item.parent
+        same_parent = new_parent is old_parent
+        self._check_container_accepts_child(
+            new_parent,
+            incoming_child_name=item.child_name,
+            ignore_capacity=same_parent,
+        )
+
+        old_parent.children.remove(item)
         item.parent = new_parent
+
         if layout is not None:
             item.layout = dict(layout)
+        elif new_parent.object_class != old_parent.object_class:
+            item.layout.clear()
+
         if index is None or index < 0 or index >= len(new_parent.children):
             new_parent.children.append(item)
         else:
             new_parent.children.insert(index, item)
-        return True
 
     @staticmethod
     def parse_translate(transform: str | None) -> tuple[float, float]:
-        """Parse a ``translate(x, y)`` GskTransform string into ``(x, y)`` floats."""
+        """Parse a ``translate(x, y)`` GskTransform string into ``(x, y)`` floats.
+
+        :param transform: Transform string, or ``None``.
+        :returns: ``(x, y)`` coordinate pair, defaulting to ``(0.0, 0.0)``.
+        """
         if not transform:
             return (0.0, 0.0)
-        match = re.search(r'translate\(\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\)', transform)
+        match = re.search(
+            r'translate\(\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\)',
+            transform,
+        )
         if not match:
             return (0.0, 0.0)
         return (float(match.group(1)), float(match.group(2)))
 
-    def move_layout_child(self, item_uuid: str, x: float, y: float) -> None:
-        """Update ``item_uuid``'s ``Layout``/``GtkFixed`` transform to ``translate(x, y)``."""
+    def move_layout_child(
+        self,
+        item_uuid: str,
+        x: float,
+        y: float,
+        *,
+        snap: int = 8,
+    ) -> str:
+        """Update ``item_uuid``'s ``translate(x, y)`` layout transform inside a free-positioned parent.
+
+        :param item_uuid: UUID of the child item to position.
+        :param x: Target horizontal pixel coordinate.
+        :param y: Target vertical pixel coordinate.
+        :param snap: Grid spacing in pixels (values ``<= 1`` disable snapping).
+        :returns: The formatted ``translate(x, y)`` string written to ``item.layout['transform']``.
+        :raises KeyError: If ``item_uuid`` is unknown.
+        :raises ValueError: If ``item`` has no parent or its parent is not free-positioned.
+        """
         item = self.registry.get(item_uuid)
         if item is None:
-            return
-        item.layout['transform'] = f'translate({int(round(x))}, {int(round(y))})'
+            raise KeyError(f'Unknown item UUID: {item_uuid!r}')
+        if item.parent is None or not is_free_positioned(item.parent.object_class):
+            parent_cls = item.parent.object_class if item.parent is not None else None
+            raise ValueError(
+                f'Cannot move item inside non-free-positioned parent {parent_cls!r}'
+            )
+        sx = snap_coord(x, snap)
+        sy = snap_coord(y, snap)
+        transform = f'translate({sx}, {sy})'
+        item.layout['transform'] = transform
+        return transform
 
-    def get_root(self):
-        return self.root
+    def set_property(
+        self,
+        item_uuid: str,
+        prop_name: str,
+        value: str | None,
+        *,
+        is_layout: bool = False,
+        attrs: dict[str, str] | None = None,
+    ) -> None:
+        """Set or remove a scalar or layout property on ``item_uuid``.
 
-    def set_property(self, widget_name: str, prop_name: str, value):
-        item = self.registry.get(widget_name)
-        if item:
-            item.properties[prop_name] = value
-
-    def set_layout(self, widget_name: str, prop_name: str, value):
-        item = self.registry.get(widget_name)
-        if item:
-            item.layout[prop_name] = value
-
-    def get_widget(self, name: str) -> Gtk.Widget:
-        return self.builder.get_object(name)
-
-    def get_item(self, name: str) -> Item:
-        return self.registry.get(name)
-
-    def get_model(self) -> Item:
-        return self.model
-
-    def save_top_level(self):
+        :param item_uuid: Target item UUID.
+        :param prop_name: Property name.
+        :param value: New string value, or ``None`` to remove the property (and prune ``property_attrs``).
+        :param is_layout: If ``True``, edit ``item.layout`` instead of ``item.properties``.
+        :param attrs: Optional replacement XML attribute dict for scalar properties.
+        :raises KeyError: If ``item_uuid`` is unknown.
         """
-        Save the top level object class name
-        """
-
-        self.top_level = {
-            'object_class': self.model.object_class,
-            'template': self.model.template,
-            'properties': self.model.properties,
-            'children': self.model.children
-        }
-        new_top_level = f'Mimic{self.model.object_class}'
-        if new_top_level not in _TOP_LEVELS:
-            _TOP_LEVELS[new_top_level] = MimicType.create(new_top_level, self.model.object_class, Root)
-
-        self.model.object_class = new_top_level
-        self.model.template = False
-        self.model.children = [child for child in self.top_level['children'] if not child.child_name]
-        self.model.properties = {
-            'type_name': self.top_level['object_class'],
-        }
-
-    def restore_top_level(self):
-        """
-        Restore the top level object class name
-        """
-        if self.top_level:
-            self.model.object_class = self.top_level['object_class']
-            self.model.template = self.top_level['template']
-            self.model.properties = self.top_level['properties']
-            self.model.children = self.top_level['children']
-
-    def make_builder(self):
-        """
-        Get Gtk.Builder instance from loaded display data
-        :return: Gtk.Builder instance
-        """
-        log.debug('Creating builder from display data')
-        with SwappedTopLevel(self):
-            data = ElementTree.tostring(self.model.to_xml().getroot(), encoding='unicode', method='xml')
-
-        self.builder = Gtk.Builder.new()
-        success = self.builder.add_from_string(data)
-        if not success:
-            log.error('Failed to create builder from display data')
-            return
-
-        self.root = self.builder.get_object(self.model.uuid)
-        for prop_name, raw_val in self.model.properties.items():
-            pspec = self.root.find_property(prop_name)
-            if pspec is None or not (pspec.flags & GObject.ParamFlags.WRITABLE):
-                continue
-            vtype = pspec.value_type
-            try:
-                if vtype == GObject.TYPE_BOOLEAN:
-                    val = str(raw_val).strip().lower() in {'true', '1', 'yes'}
-                elif vtype in (GObject.TYPE_INT, GObject.TYPE_UINT, GObject.TYPE_INT64, GObject.TYPE_UINT64):
-                    val = int(raw_val)
-                elif vtype in (GObject.TYPE_FLOAT, GObject.TYPE_DOUBLE):
-                    val = float(raw_val)
-                elif vtype == GObject.TYPE_STRING:
-                    val = str(raw_val)
-                else:
-                    continue
-                self.root.set_property(prop_name, val)
-            except (TypeError, ValueError):
-                continue
-
-    def load_from_file(self, path: Path | str):
-        """
-        Load a display from a file and use it to create a DisplayModel instance
-
-        :param path: absolute or relative path to display file
-        :return: DisplayModel instance
-        """
-        self.path = Path(path).resolve()
-        self.model = Item.new_from_xml(path, self.registry)
-        self.root_class = self.model.object_class
-        self.template = self.model.template
-        self.make_builder()
-
-    def save_to_file(self, path: Path | str):
-        """Save the display model to a ``.ui`` XML or ``.blp`` Blueprint file.
-
-        :param path: Destination file path.
-        """
-        dest = Path(path)
-        self.path = dest
-        self.restore_top_level()
-        tree = self.model.to_xml(output=True)
-        if dest.suffix == '.blp':
-            xml_bytes = ElementTree.tostring(tree.getroot(), encoding='utf-8', xml_declaration=True)
-            blp = subprocess.check_output(['blueprint-compiler', 'decompile', '/dev/stdin'], input=xml_bytes)
-            dest.write_bytes(blp)
+        item = self.registry.get(item_uuid)
+        if item is None:
+            raise KeyError(f'Unknown item UUID: {item_uuid!r}')
+        target = item.layout if is_layout else item.properties
+        if value is None:
+            target.pop(prop_name, None)
+            if not is_layout:
+                item.property_attrs.pop(prop_name, None)
         else:
-            tree.write(dest, encoding='utf-8', xml_declaration=True, method='xml', short_empty_elements=True)
+            target[prop_name] = str(value)
+            if not is_layout and attrs is not None:
+                if attrs:
+                    item.property_attrs[prop_name] = dict(attrs)
+                else:
+                    item.property_attrs.pop(prop_name, None)
+
+    def to_xml(self) -> ElementTree.ElementTree:
+        """Serialize this document into a canonical 2-space indented :class:`ElementTree.ElementTree`.
+
+        :returns: Canonical GTK 4 ``<interface>`` XML tree.
+        """
+        interface = ElementTree.Element('interface')
+        for lib, version in self.requires.items():
+            ElementTree.SubElement(interface, 'requires', {'lib': lib, 'version': version})
+        for obj in self.objects:
+            _emit_item_xml(interface, obj, canvas_mode=False)
+        tree = ElementTree.ElementTree(interface)
+        ElementTree.indent(tree, space='  ')
+        return tree
+
+    def to_xml_string(self) -> str:
+        """Serialize this document to canonical UTF-8 GTK 4 ``.ui`` XML text.
+
+        :returns: Formatted XML string with ``<?xml version="1.0" encoding="UTF-8"?>`` and trailing newline.
+        """
+        tree = self.to_xml()
+        body = ElementTree.tostring(
+            tree.getroot(),
+            encoding='unicode',
+            method='xml',
+            xml_declaration=False,
+            short_empty_elements=True,
+        )
+        return f'<?xml version="1.0" encoding="UTF-8"?>\n{body}\n'
+
+    def to_canvas_xml(self, root_class: str) -> str:
+        """Export side-effect-free XML tailored for ``Gtk.Builder`` design-canvas preview.
+
+        Substitutes :attr:`root`'s class with ``root_class``, emits ``type_name`` as the only
+        root property, strips named children on :attr:`root`, assigns UUIDs to :attr:`root` and
+        its descendants, retains sibling top-level objects with ``id=item.id or item.uuid``,
+        and omits all ``<signal>`` elements without mutating this document.
+
+        :param root_class: Mimic GType class name for the preview root (e.g. ``'MimicGtkWindow'``).
+        :returns: Canvas-ready XML string.
+        """
+        interface = ElementTree.Element('interface')
+        for lib, version in self.requires.items():
+            ElementTree.SubElement(interface, 'requires', {'lib': lib, 'version': version})
+
+        primary_root = self.root
+        for obj in self.objects:
+            if obj is primary_root:
+                _emit_item_xml(
+                    interface,
+                    obj,
+                    canvas_mode=True,
+                    is_canvas_root=True,
+                    canvas_root_class=root_class,
+                )
+            else:
+                _emit_item_xml(
+                    interface,
+                    obj,
+                    canvas_mode=True,
+                    is_canvas_root=False,
+                    use_uuid_for_descendants=False,
+                )
+
+        tree = ElementTree.ElementTree(interface)
+        ElementTree.indent(tree, space='  ')
+        body = ElementTree.tostring(
+            tree.getroot(),
+            encoding='unicode',
+            method='xml',
+            xml_declaration=False,
+            short_empty_elements=True,
+        )
+        return f'<?xml version="1.0" encoding="UTF-8"?>\n{body}\n'
+
+    def save_to_file(
+        self,
+        path: Path | str | None = None,
+        *,
+        blueprint_runner: BlueprintRunner | None = None,
+    ) -> Path:
+        """Atomically write this document to a ``.ui`` XML or ``.blp`` Blueprint file.
+
+        :param path: Destination file path, or ``None`` to use :attr:`path`.
+        :param blueprint_runner: Optional callable overriding ``blueprint-compiler`` execution.
+        :returns: Resolved destination :class:`Path`.
+        :raises ValueError: If both ``path`` and :attr:`path` are ``None``.
+        :raises BlueprintError: If ``blueprint-compiler`` is missing or fails when saving ``.blp``.
+        """
+        target = Path(path) if path is not None else self.path
+        if target is None:
+            raise ValueError('No destination path specified and Document.path is None')
+        dest = target.resolve()
+
+        xml_bytes = self.to_xml_string().encode('utf-8')
+        if dest.suffix.lower() == '.blp':
+            payload = _invoke_blueprint(
+                ['decompile', '/dev/stdin'],
+                input_bytes=xml_bytes,
+                runner=blueprint_runner,
+            )
+        else:
+            payload = xml_bytes
+
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=f'.{dest.name}.', suffix='.tmp', dir=dest.parent)
+        try:
+            with os.fdopen(fd, 'wb') as handle:
+                handle.write(payload)
+            os.replace(tmp_name, dest)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+        self.path = dest
+        return dest
