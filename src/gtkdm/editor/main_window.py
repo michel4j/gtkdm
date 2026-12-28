@@ -38,7 +38,6 @@ class MainWindow(Adw.ApplicationWindow):
     canvas: Gtk.Fixed = Gtk.Template.Child()
     property_view: Gtk.ColumnView = Gtk.Template.Child()
     layout_view: Gtk.ColumnView = Gtk.Template.Child()
-    signals_view: Gtk.ColumnView = Gtk.Template.Child()
     gallery_view: Gtk.Box = Gtk.Template.Child()
     objects_view: Gtk.ColumnView = Gtk.Template.Child()
     menu_button: Gtk.MenuButton = Gtk.Template.Child()

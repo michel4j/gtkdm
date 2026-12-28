@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from pathlib import Path
+import sys
 from typing import TYPE_CHECKING
 
 import gi
@@ -15,10 +17,156 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 import gtkdm  # noqa: E402
 from gtkdm import channels, widgets as _gtkdm_widgets  # noqa: E402, F401
 from gtkdm.editor.main_window import MainWindow  # noqa: E402
-from gtkdm.editor.widgets import files  # noqa: E402
+from gtkdm.editor.model import BlueprintError, DocumentParseError  # noqa: E402
 
 if TYPE_CHECKING:
     from gtkdm.editor.model import Document
+
+DISPLAY_FILE_FILTERS: tuple[tuple[str, tuple[str, ...], str | None], ...] = (
+    ('Display Files (*.ui, *.blp)', ('*.ui', '*.blp'), 'application/x-designer'),
+    ('GTK Builder UI Files (*.ui)', ('*.ui',), None),
+    ('Blueprint Files (*.blp)', ('*.blp',), None),
+    ('All Files (*)', ('*',), None),
+)
+
+_DISPLAY_IO_ERRORS = (BlueprintError, DocumentParseError, OSError)
+
+
+def build_file_filter(
+    name: str,
+    patterns: Sequence[str],
+    mime_type: str | None = None,
+) -> Gtk.FileFilter:
+    """Create a ``Gtk.FileFilter`` matching glob patterns and an optional MIME type.
+
+    :param name: User-visible filter label.
+    :param patterns: Filename glob patterns to accept.
+    :param mime_type: Optional MIME type added on non-Windows platforms.
+    :returns: Configured ``Gtk.FileFilter``.
+    """
+    file_filter = Gtk.FileFilter.new()
+    file_filter.set_name(name)
+    for pattern in patterns:
+        file_filter.add_pattern(pattern)
+    if mime_type and sys.platform != 'win32':
+        file_filter.add_mime_type(mime_type)
+    return file_filter
+
+
+def build_display_filters() -> Gio.ListStore:
+    """Build the ordered ``Gio.ListStore`` of Display file filters for Open/Save dialogs.
+
+    :returns: ``Gio.ListStore`` containing the four canonical ``Gtk.FileFilter`` entries.
+    """
+    store = Gio.ListStore.new(Gtk.FileFilter)
+    for name, patterns, mime_type in DISPLAY_FILE_FILTERS:
+        store.append(build_file_filter(name, patterns, mime_type))
+    return store
+
+
+def build_open_dialog(
+    title: str = 'Open Display File',
+    initial_folder: Path | None = None,
+) -> Gtk.FileDialog:
+    """Configure a ``Gtk.FileDialog`` for opening ``.ui`` or ``.blp`` Display files.
+
+    :param title: Dialog window title.
+    :param initial_folder: Optional directory to open initially.
+    :returns: Configured ``Gtk.FileDialog`` ready for ``open()``.
+    """
+    dialog = Gtk.FileDialog.new()
+    dialog.set_title(title)
+    filters = build_display_filters()
+    dialog.set_filters(filters)
+    dialog.set_default_filter(filters.get_item(0))
+    if initial_folder is not None:
+        dialog.set_initial_folder(Gio.File.new_for_path(str(initial_folder.resolve())))
+    return dialog
+
+
+def build_save_dialog(
+    title: str = 'Save Display File',
+    filename: Path | None = None,
+) -> Gtk.FileDialog:
+    """Configure a ``Gtk.FileDialog`` for saving a Display to ``.ui`` or ``.blp``.
+
+    When ``filename`` is ``None`` (an unsaved Display), suggests ``untitled.ui``
+    via ``set_initial_name()`` instead of calling ``set_initial_file()``.
+
+    :param title: Dialog window title.
+    :param filename: Existing Display path, or ``None`` for an unsaved Display.
+    :returns: Configured ``Gtk.FileDialog`` ready for ``save()``.
+    """
+    dialog = Gtk.FileDialog.new()
+    dialog.set_title(title)
+    filters = build_display_filters()
+    dialog.set_filters(filters)
+    dialog.set_default_filter(filters.get_item(0))
+    if filename is None:
+        dialog.set_initial_name('untitled.ui')
+    else:
+        dialog.set_initial_file(Gio.File.new_for_path(str(filename.resolve())))
+    return dialog
+
+
+def open_file_dialog(
+    title: str,
+    handler: Callable[[Path], None],
+    parent: Gtk.Window | None = None,
+    initial_folder: Path | None = None,
+) -> Gtk.FileDialog:
+    """Present an Open Display ``Gtk.FileDialog`` and invoke ``handler`` with the chosen path.
+
+    :param title: Dialog window title.
+    :param handler: Callback invoked with the selected :class:`~pathlib.Path`.
+    :param parent: Optional transient parent window.
+    :param initial_folder: Optional starting directory.
+    :returns: Presented ``Gtk.FileDialog``.
+    """
+    dialog = build_open_dialog(title=title, initial_folder=initial_folder)
+
+    def _on_response(file_dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        if result.had_error():
+            return
+        try:
+            chosen = file_dialog.open_finish(result)
+        except GLib.Error:
+            return
+        if chosen is not None and chosen.get_path():
+            handler(Path(chosen.get_path()))
+
+    dialog.open(parent=parent, cancellable=None, callback=_on_response)
+    return dialog
+
+
+def save_file_dialog(
+    title: str,
+    filename: Path | None,
+    handler: Callable[[Path], None],
+    parent: Gtk.Window | None = None,
+) -> Gtk.FileDialog:
+    """Present a Save Display ``Gtk.FileDialog`` and invoke ``handler`` with the chosen path.
+
+    :param title: Dialog window title.
+    :param filename: Current Display path, or ``None`` for an unsaved Display.
+    :param handler: Callback invoked with the target :class:`~pathlib.Path`.
+    :param parent: Optional transient parent window.
+    :returns: Presented ``Gtk.FileDialog``.
+    """
+    dialog = build_save_dialog(title=title, filename=filename)
+
+    def _on_response(file_dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        if result.had_error():
+            return
+        try:
+            chosen = file_dialog.save_finish(result)
+        except GLib.Error:
+            return
+        if chosen is not None and chosen.get_path():
+            handler(Path(chosen.get_path()))
+
+    dialog.save(parent=parent, cancellable=None, callback=_on_response)
+    return dialog
 
 
 class Application(Adw.Application):
@@ -68,9 +216,88 @@ class Application(Adw.Application):
         self.set_accels_for_action('app.new', ['<Control>n'])
         self.set_accels_for_action('app.open', ['<Control>o'])
         self.set_accels_for_action('app.save', ['<Control>s'])
+        self.set_accels_for_action('app.save-as', ['<Control><Shift>s'])
         self.set_accels_for_action('app.undo', ['<Control>z'])
         self.set_accels_for_action('app.redo', ['<Control><Shift>z', '<Control>y'])
         self.set_accels_for_action('app.delete', ['Delete'])
+        self.set_accels_for_action('app.quit', ['<Control>q'])
+        self.sync_actions()
+
+    def _set_action_enabled(self, name: str, enabled: bool) -> None:
+        """Set enabled state on a registered ``Gio.SimpleAction`` if present."""
+        action = self.lookup_action(name)
+        if isinstance(action, Gio.SimpleAction):
+            action.set_enabled(enabled)
+
+    def sync_actions(self) -> None:
+        """Synchronize ``undo``, ``redo``, ``delete``, ``save``, and ``save-as`` enabled states."""
+        doc = self.get_document()
+        has_doc = doc is not None
+        can_undo = bool(doc is not None and doc.commands.can_undo)
+        can_redo = bool(doc is not None and doc.commands.can_redo)
+
+        can_delete = False
+        if doc is not None and self.window is not None:
+            canvas = getattr(self.window, 'design_canvas', None)
+            uid = canvas.selected_uuid if canvas is not None else None
+            if uid:
+                selected_item = doc.get_item(uid)
+                can_delete = selected_item is not None and selected_item.parent is not None
+
+        self._set_action_enabled('undo', can_undo)
+        self._set_action_enabled('redo', can_redo)
+        self._set_action_enabled('delete', can_delete)
+        self._set_action_enabled('save', has_doc)
+        self._set_action_enabled('save-as', has_doc)
+
+    def _present_error(self, heading: str, body: str) -> Adw.AlertDialog:
+        """Present a modal ``Adw.AlertDialog`` with a single ``OK`` response.
+
+        :param heading: Short error summary heading.
+        :param body: Detailed error message.
+        :returns: Presented ``Adw.AlertDialog``.
+        """
+        dialog = Adw.AlertDialog.new(heading, body)
+        dialog.add_response('ok', 'OK')
+        dialog.set_default_response('ok')
+        dialog.set_close_response('ok')
+        parent = self.window if self.window is not None else self.get_active_window()
+        dialog.present(parent)
+        return dialog
+
+    def _load_display(self, path: Path) -> bool:
+        """Load a Display file into :attr:`window`, presenting an error alert on failure.
+
+        :param path: Filesystem path of the ``.ui`` or ``.blp`` Display to open.
+        :returns: ``True`` if loading succeeded, ``False`` otherwise.
+        """
+        if self.window is None:
+            return False
+        try:
+            self.window.load_design(path)
+            return True
+        except _DISPLAY_IO_ERRORS as err:
+            self._present_error('Failed to Open Display', str(err))
+            return False
+        finally:
+            self.sync_actions()
+
+    def _save_display(self, path: Path) -> bool:
+        """Save the active Display to ``path``, presenting an error alert on failure.
+
+        :param path: Target ``.ui`` or ``.blp`` filesystem path.
+        :returns: ``True`` if saving succeeded, ``False`` otherwise.
+        """
+        if self.window is None:
+            return False
+        try:
+            self.window.save_design(path)
+            return True
+        except _DISPLAY_IO_ERRORS as err:
+            self._present_error('Failed to Save Display', str(err))
+            return False
+        finally:
+            self.sync_actions()
 
     def _ensure_ui_resources(self) -> None:
         """Load editor icon resources, editor CSS, and GtkDM widget CSS once."""
@@ -92,37 +319,47 @@ class Application(Adw.Application):
             self.window = MainWindow(application=app)
             self.window.set_title('GtkDM Display Designer')
         self.window.present()
-        if self._initial_display is not None and self._initial_display.exists():
-            self.window.load_design(self._initial_display)
+        if self._initial_display is not None:
+            initial = self._initial_display
             self._initial_display = None
+            self._load_display(initial)
+        self.sync_actions()
 
     def on_new_action(self, *_args) -> None:
         """Create a new empty Display document on the design canvas."""
         if self.window is not None:
             self.window.new_design()
+            self.sync_actions()
 
     def on_undo_action(self, *_args) -> None:
         """Undo the most recent authoring command."""
         if self.window is not None:
             self.window.undo()
+            self.sync_actions()
 
     def on_redo_action(self, *_args) -> None:
         """Redo the most recently undone authoring command."""
         if self.window is not None:
             self.window.redo()
+            self.sync_actions()
 
     def on_delete_action(self, *_args) -> None:
         """Remove the currently selected widget from the Display."""
         if self.window is not None:
             self.window.delete_selected()
+            self.sync_actions()
 
     def on_open_action(self, *_args) -> None:
         """Open a file chooser dialog to load a ``.ui`` or ``.blp`` Display."""
-        files.open_file_dialog(
+        if self.window is None:
+            return
+        doc = self.get_document()
+        initial_folder = doc.path.parent if (doc is not None and doc.path is not None) else None
+        open_file_dialog(
             title='Open Display File',
-            handler=self.window.load_design,
-            filters=files.FILTER,
+            handler=self._load_display,
             parent=self.window,
+            initial_folder=initial_folder,
         )
 
     def on_open_recent(self, _action, param: GLib.Variant) -> None:
@@ -131,24 +368,33 @@ class Application(Adw.Application):
         :param _action: Triggered ``Gio.SimpleAction``.
         :param param: Variant holding the filesystem path string.
         """
-        self.window.load_design(Path(param.get_string()).resolve())
+        if self.window is None:
+            return
+        self._load_display(Path(param.get_string()).resolve())
 
     def on_save_action(self, *_args) -> None:
         """Save the active Display to its current path or prompt for a new path."""
+        if self.window is None:
+            return
         doc = self.get_document()
-        if doc is None or doc.path is None:
+        if doc is None:
+            return
+        if doc.path is None:
             self.on_save_as_action()
         else:
-            self.window.save_design(doc.path)
+            self._save_display(doc.path)
 
     def on_save_as_action(self, *_args) -> None:
         """Open a save dialog to write the active Display to a new path."""
+        if self.window is None:
+            return
         doc = self.get_document()
-        files.save_file_dialog(
+        if doc is None:
+            return
+        save_file_dialog(
             title='Save Display File',
-            filename=doc.path if doc else None,
-            handler=self.window.save_design,
-            filters=files.FILTER,
+            filename=doc.path,
+            handler=self._save_display,
             parent=self.window,
         )
 

@@ -488,5 +488,162 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
         self.assertTrue(win.object_id.get_sensitive())
 
 
+class TestApplicationSeam(GtkTestCase):
+    """Verify ``Application`` action sync, accelerators, folded file dialogs, guards, and error alerts."""
+
+    def tearDown(self) -> None:
+        reset_channel_factory()
+        super().tearDown()
+
+    def test_application_registers_accelerators_and_initial_disabled_actions(self) -> None:
+        """``Application`` owns all accelerators and disables document-scoped actions on init."""
+        from gi.repository import Gtk
+        from gtkdm.editor.app import Application
+
+        app = Application()
+
+        def parsed(action_name: str) -> list[tuple[bool, int, int]]:
+            return [Gtk.accelerator_parse(a) for a in app.get_accels_for_action(action_name)]
+
+        self.assertEqual(parsed('app.save-as'), [Gtk.accelerator_parse('<Control><Shift>s')])
+        self.assertEqual(parsed('app.quit'), [Gtk.accelerator_parse('<Control>q')])
+        self.assertEqual(parsed('app.undo'), [Gtk.accelerator_parse('<Control>z')])
+        self.assertEqual(
+            parsed('app.redo'),
+            [Gtk.accelerator_parse('<Control><Shift>z'), Gtk.accelerator_parse('<Control>y')],
+        )
+        self.assertEqual(parsed('app.delete'), [Gtk.accelerator_parse('Delete')])
+
+        for name in ('undo', 'redo', 'delete', 'save', 'save-as'):
+            action = app.lookup_action(name)
+            self.assertIsNotNone(action, f'Missing action {name}')
+            self.assertFalse(action.get_enabled(), f'{name} must start disabled with no document')
+
+    def test_sync_actions_tracks_document_stack_and_selection_state(self) -> None:
+        """``Application.sync_actions()`` updates ``undo``/``redo``/``delete``/``save``/``save-as``."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+        from gtkdm.editor.app import Application
+        from gtkdm.editor.main_window import MainWindow
+
+        Adw.init()
+        app = Application()
+        win = MainWindow()
+        self._windows.append(win)
+        app.window = win
+        app.sync_actions()
+
+        def enabled(name: str) -> bool:
+            action = app.lookup_action(name)
+            assert action is not None
+            return action.get_enabled()
+
+        # No document open
+        self.assertFalse(enabled('save'))
+        self.assertFalse(enabled('save-as'))
+        self.assertFalse(enabled('undo'))
+        self.assertFalse(enabled('redo'))
+        self.assertFalse(enabled('delete'))
+
+        # New Display selects child Layout (non-root) with empty command stack
+        app.on_new_action()
+        self.pump_events()
+        self.assertTrue(enabled('save'))
+        self.assertTrue(enabled('save-as'))
+        self.assertFalse(enabled('undo'))
+        self.assertFalse(enabled('redo'))
+        self.assertTrue(enabled('delete'))
+
+        # Selecting root GtkWindow disables delete
+        win.select_widget(win.root)
+        app.sync_actions()
+        self.assertFalse(enabled('delete'))
+
+        # Adding widget enables undo and delete, keeps redo disabled
+        win.add_widget('TextMonitor', obj_id='m1')
+        app.sync_actions()
+        self.assertTrue(enabled('undo'))
+        self.assertFalse(enabled('redo'))
+        self.assertTrue(enabled('delete'))
+
+        # Undo disables undo and enables redo
+        app.on_undo_action()
+        self.assertFalse(enabled('undo'))
+        self.assertTrue(enabled('redo'))
+
+    def test_display_filters_and_file_dialogs_support_blp_and_filename_none(self) -> None:
+        """Folded dialog helpers expose 4 ordered filters and handle ``filename=None`` Save As safely."""
+        from gtkdm.editor.app import (
+            build_display_filters,
+            build_open_dialog,
+            build_save_dialog,
+        )
+
+        filters = build_display_filters()
+        names = [filters.get_item(i).get_name() for i in range(filters.get_n_items())]
+        self.assertEqual(
+            names,
+            [
+                'Display Files (*.ui, *.blp)',
+                'GTK Builder UI Files (*.ui)',
+                'Blueprint Files (*.blp)',
+                'All Files (*)',
+            ],
+        )
+
+        # Save As with filename=None sets untitled.ui and does not crash
+        unsaved_dialog = build_save_dialog(title='Save Display File', filename=None)
+        self.assertEqual(unsaved_dialog.get_initial_name(), 'untitled.ui')
+        self.assertIsNone(unsaved_dialog.get_initial_folder())
+        self.assertEqual(unsaved_dialog.get_default_filter().get_name(), 'Display Files (*.ui, *.blp)')
+
+        # Save As with existing path sets initial folder + filename via set_initial_file
+        sample = Path('examples/simple.ui')
+        saved_dialog = build_save_dialog(title='Save Display File', filename=sample)
+        self.assertIsNotNone(saved_dialog.get_initial_folder())
+        self.assertEqual(Path(saved_dialog.get_initial_folder().get_path()), sample.parent.resolve())
+        self.assertEqual(saved_dialog.get_initial_name(), sample.name)
+
+        # Open dialog with initial_folder sets initial_folder
+        open_dialog = build_open_dialog(title='Open Display File', initial_folder=sample.parent)
+        self.assertIsNotNone(open_dialog.get_initial_folder())
+        self.assertEqual(Path(open_dialog.get_initial_folder().get_path()), sample.parent.resolve())
+        self.assertEqual(open_dialog.get_default_filter().get_name(), 'Display Files (*.ui, *.blp)')
+
+    def test_window_none_guards_and_error_alert_reporting(self) -> None:
+        """File actions guard ``self.window is None`` and surface I/O/parse/Blueprint errors via ``_present_error``."""
+        from unittest.mock import MagicMock
+        from gi.repository import GLib
+        from gtkdm.editor.app import Application
+        from gtkdm.editor.model import BlueprintError, DocumentParseError
+
+        app = Application()
+        # No window: none of these should raise
+        app.on_open_action()
+        app.on_save_action()
+        app.on_save_as_action()
+        app.on_open_recent(None, GLib.Variant('s', '/nonexistent/display.ui'))
+
+        # Error reporting on load/save
+        presented: list[tuple[str, str]] = []
+        app._present_error = lambda heading, body: presented.append((heading, body))
+
+        stub_window = MagicMock()
+        app.window = stub_window
+
+        for exc in (DocumentParseError('bad xml'), BlueprintError('bad blp'), OSError('disk full')):
+            stub_window.load_design.side_effect = exc
+            app._load_display(Path('/tmp/bad.ui'))
+            stub_window.save_design.side_effect = exc
+            app._save_display(Path('/tmp/bad.ui'))
+
+        self.assertEqual(len(presented), 6)
+        self.assertIn('bad xml', presented[0][1])
+        self.assertIn('bad blp', presented[2][1])
+        self.assertIn('disk full', presented[4][1])
+
+
 if __name__ == '__main__':
     unittest.main()
