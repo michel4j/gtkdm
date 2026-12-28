@@ -26,6 +26,14 @@ RENAME: dict[str, dict[str, dict[str, str]]] = {
 # GTK 3 properties removed in GTK 4 (keyed by normalized hyphenated name)
 GTK3_REMOVED_GLOBAL_PROPS: set[str] = {
     'events',
+    'double-buffered',
+    'app-paintable',
+    'no-show-all',
+    'can-default',
+    'has-default',
+    'is-focus',
+    'expand',
+    'resize-mode',
 }
 
 GTK3_REMOVED_BY_CLASS: dict[str, set[str]] = {
@@ -33,9 +41,13 @@ GTK3_REMOVED_BY_CLASS: dict[str, set[str]] = {
         'window-position',
         'type-hint',
         'skip-taskbar-hint',
+        'skip-pager-hint',
         'has-resize-grip',
         'gravity',
         'icon-name',
+        'urgency-hint',
+        'accept-focus',
+        'focus-on-map',
     },
     'GtkButton': {'always-show-image', 'relief', 'image-position', 'use-stock', 'receives-default'},
     'GtkToggleButton': {'always-show-image', 'relief', 'image-position', 'use-stock', 'receives-default', 'draw-indicator'},
@@ -43,6 +55,15 @@ GTK3_REMOVED_BY_CLASS: dict[str, set[str]] = {
     'GtkFrame': {'shadow-type'},
     'GtkViewport': {'shadow-type'},
     'GtkEntry': {'shadow-type'},
+    'GtkLabel': {'angle', 'track-visited-links', 'xpad', 'ypad'},
+    'GtkImage': {'stock', 'icon-size'},
+}
+
+ALIGNMENT_PADDING_MAP: dict[str, str] = {
+    'top-padding': 'margin-top',
+    'bottom-padding': 'margin-bottom',
+    'left-padding': 'margin-start',
+    'right-padding': 'margin-end',
 }
 
 GRID_PACKING_MAP: dict[str, str] = {
@@ -290,6 +311,96 @@ def _migrate_object_properties(obj: ET.Element) -> bool:
     return modified
 
 
+def _align_from_float(value: str | None) -> str:
+    """Map a GTK 3 ``GtkAlignment`` float alignment (0..1) to a GTK 4 ``GtkAlign`` name."""
+    try:
+        num = float((value or '').strip())
+    except ValueError:
+        return 'center'
+    if num <= 0.0:
+        return 'start'
+    if num >= 1.0:
+        return 'end'
+    return 'center'
+
+
+def _add_margin(obj: ET.Element, name: str, delta: str) -> None:
+    """Add integer ``delta`` to ``obj``'s margin property ``name`` (or set it if absent)."""
+    val = delta.strip()
+    if not val or val == '0':
+        return
+    existing = _get_prop(obj, _norm(name))
+    if existing is None:
+        _ensure_prop(obj, name, val)
+        return
+    try:
+        existing.text = str(int((existing.text or '0').strip()) + int(val))
+    except ValueError:
+        pass
+
+
+def _unwrap_alignments(root: ET.Element) -> bool:
+    """Replace removed GTK 3 ``GtkAlignment`` wrappers with their child widget.
+
+    Transfers padding, margins, alignment, expand flags, and ``<layout>``
+    constraints from each ``GtkAlignment`` onto its wrapped child object.
+    """
+    modified = False
+    # Walk parents bottom-up so nested GtkAlignment widgets unwrap cleanly.
+    nodes = list(root.iter())
+    for parent in reversed(nodes):
+        for idx, elem in enumerate(list(parent)):
+            if elem.tag != 'object' or elem.get('class') != 'GtkAlignment':
+                continue
+            inner_child = elem.find('./child')
+            inner_obj = inner_child.find('./object') if inner_child is not None else None
+            if inner_obj is None:
+                parent.remove(elem)
+                modified = True
+                continue
+
+            props = {
+                _norm(p.get('name', '')): (p.text or '').strip()
+                for p in elem.findall('./property')
+            }
+
+            for pad_prop, margin_prop in ALIGNMENT_PADDING_MAP.items():
+                if pad_prop in props:
+                    _add_margin(inner_obj, margin_prop, props[pad_prop])
+
+            for margin_prop in ('margin-top', 'margin-bottom', 'margin-start', 'margin-end'):
+                if margin_prop in props:
+                    _add_margin(inner_obj, margin_prop, props[margin_prop])
+
+            for passthrough in ('halign', 'valign', 'hexpand', 'vexpand'):
+                if passthrough in props:
+                    _ensure_prop(inner_obj, passthrough, props[passthrough])
+
+            if 'xscale' in props:
+                try:
+                    if float(props['xscale']) == 0.0:
+                        _ensure_prop(inner_obj, 'halign', _align_from_float(props.get('xalign', '0.5')))
+                except ValueError:
+                    pass
+
+            if 'yscale' in props:
+                try:
+                    if float(props['yscale']) == 0.0:
+                        _ensure_prop(inner_obj, 'valign', _align_from_float(props.get('yalign', '0.5')))
+                except ValueError:
+                    pass
+
+            layout = elem.find('./layout')
+            if layout is not None and inner_obj.find('./layout') is None:
+                inner_obj.append(layout)
+
+            parent.remove(elem)
+            parent.insert(idx, inner_obj)
+            modified = True
+
+    return modified
+
+
 def migrate_tree(tree: ET.ElementTree) -> bool:
     """Migrate a parsed ``.ui`` ``ElementTree`` in place from GTK 3 to GTK 4.
 
@@ -318,6 +429,9 @@ def migrate_tree(tree: ET.ElementTree) -> bool:
             modified = True
         if _migrate_packing(obj):
             modified = True
+
+    if _unwrap_alignments(root):
+        modified = True
 
     return modified
 

@@ -123,6 +123,47 @@ class TestGtk3To4Migrations(unittest.TestCase):
         tab = page.find('./property[@name="tab"]/object[@id="tab1"]')
         self.assertIsNotNone(tab)
 
+    def test_removes_frame_shadow_type_double_buffered_and_unwraps_alignment(self) -> None:
+        """Strips GtkFrame.shadow-type and double-buffered, and unwraps GtkAlignment."""
+        src = (
+            '<interface><requires lib="gtk+" version="3.22"/>'
+            '<object class="GtkFrame">'
+            '  <property name="shadow-type">in</property>'
+            '  <child>'
+            '    <object class="GtkAlignment">'
+            '      <property name="left-padding">12</property>'
+            '      <property name="valign">start</property>'
+            '      <property name="xalign">0</property>'
+            '      <property name="xscale">0</property>'
+            '      <child>'
+            '        <object class="GtkGrid" id="g1">'
+            '          <property name="double-buffered">False</property>'
+            '        </object>'
+            '      </child>'
+            '    </object>'
+            '  </child>'
+            '</object>'
+            '</interface>'
+        )
+        out, modified = migrate_xml(src)
+        self.assertTrue(modified)
+        root = ET.fromstring(out)
+
+        frame = root.find('./object[@class="GtkFrame"]')
+        self.assertIsNone(frame.find('./property[@name="shadow-type"]'))
+        self.assertIsNone(root.find('.//object[@class="GtkAlignment"]'))
+
+        grid = frame.find('./child/object[@id="g1"]')
+        self.assertIsNotNone(grid)
+        self.assertIsNone(grid.find('./property[@name="double-buffered"]'))
+        self.assertEqual(grid.find('./property[@name="margin-start"]').text, '12')
+        self.assertEqual(grid.find('./property[@name="valign"]').text, 'start')
+        self.assertEqual(grid.find('./property[@name="halign"]').text, 'start')
+
+        # Idempotent on second pass
+        _out2, modified2 = migrate_xml(out)
+        self.assertFalse(modified2)
+
 
 if __name__ == '__main__':
     unittest.main()

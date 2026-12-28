@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <gresources>
-    <gresource prefix="/org/apps4j/GtkWright">
+    <gresource prefix="/org/apps4j/gtkdm">
         <file>icons/scalable/chevrons-in-vertical-symbolic.svg</file>
         <file>icons/scalable/chevrons-out-vertical-symbolic.svg</file>
         <file>icons/scalable/app-settings-symbolic.svg</file>
         <file>icons/scalable/app-code-symbolic.svg</file>
-
     </gresource>
 </gresources>
 

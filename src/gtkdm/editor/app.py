@@ -456,7 +456,7 @@ class Application(Adw.Application):
         display = Gdk.Display.get_default()
         if display is not None:
             self.icon_theme = Gtk.IconTheme.get_for_display(display)
-            self.icon_theme.add_resource_path('/org/apps4j/GtkWright/icons/scalable')
+            self.icon_theme.add_resource_path('/org/apps4j/gtkdm/icons/scalable')
 
     def get_document(self) -> Document | None:
         """Return the active :class:`~gtkdm.editor.model.Document`, if any."""
