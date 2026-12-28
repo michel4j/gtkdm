@@ -3,7 +3,7 @@
   <requires lib="gtk" version="4.0" />
   <object class="GtkWindow">
     <property name="can-focus">False</property>
-    <property name="title" translatable="yes">SIM1 Beamline Slits</property>
+    <property name="title">SIM1 Beamline Slits</property>
     <child>
       <object class="GtkBox">
         <property name="can-focus">False</property>
@@ -54,11 +54,19 @@
                     <property name="margin-bottom">8</property>
                     <property name="margin-start">8</property>
                     <property name="margin-end">8</property>
+                    <style>
+                      <class name="vertical" />
+                    </style>
                     <child>
                       <object class="GtkGrid">
                         <property name="can-focus">False</property>
                         <property name="row-spacing">6</property>
                         <property name="column-spacing">8</property>
+                        <property name="row-homogeneous">True</property>
+                        <property name="column-homogeneous">True</property>
+                        <style>
+                          <class name="horizontal" />
+                        </style>
                         <child>
                           <object class="TextLabel">
                             <property name="can-focus">False</property>
@@ -72,12 +80,17 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="width-request">180</property>
                             <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit1Ht2.C</property>
                             <property name="tgt-channel">SIM1:Slit1Hsize</property>
                             <property name="prec">3</property>
                             <property name="xalign">1</property>
+                            <property name="width-request">100</property>
+                            <property name="height-request">28</property>
+                            <style>
+                              <class name="linked" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">1</property>
                               <property name="row">0</property>
@@ -102,6 +115,10 @@
                             <property name="can-focus">False</property>
                             <property name="text">H Center</property>
                             <property name="xalign">1</property>
+                            <style>
+                              <class name="md" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">0</property>
                               <property name="row">1</property>
@@ -110,12 +127,15 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="width-request">180</property>
                             <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit1Ht2.D</property>
                             <property name="tgt-channel">SIM1:Slit1Hcenter</property>
                             <property name="prec">3</property>
                             <property name="xalign">1</property>
+                            <style>
+                              <class name="linked" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">1</property>
                               <property name="row">1</property>
@@ -127,6 +147,10 @@
                             <property name="can-focus">False</property>
                             <property name="text">V Size</property>
                             <property name="xalign">1</property>
+                            <style>
+                              <class name="md" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">0</property>
                               <property name="row">2</property>
@@ -135,12 +159,15 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="width-request">180</property>
                             <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit1Vt2.C</property>
                             <property name="tgt-channel">SIM1:Slit1Vsize</property>
                             <property name="prec">3</property>
                             <property name="xalign">1</property>
+                            <style>
+                              <class name="linked" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">1</property>
                               <property name="row">2</property>
@@ -173,12 +200,15 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="width-request">180</property>
                             <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit1Vt2.D</property>
                             <property name="tgt-channel">SIM1:Slit1Vcenter</property>
                             <property name="prec">3</property>
                             <property name="xalign">1</property>
+                            <style>
+                              <class name="linked" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">1</property>
                               <property name="row">3</property>
@@ -268,11 +298,19 @@
                     <property name="margin-bottom">8</property>
                     <property name="margin-start">8</property>
                     <property name="margin-end">8</property>
+                    <style>
+                      <class name="vertical" />
+                    </style>
                     <child>
                       <object class="GtkGrid">
                         <property name="can-focus">False</property>
                         <property name="row-spacing">6</property>
                         <property name="column-spacing">8</property>
+                        <property name="row-homogeneous">True</property>
+                        <property name="column-homogeneous">True</property>
+                        <style>
+                          <class name="horizontal" />
+                        </style>
                         <child>
                           <object class="TextLabel">
                             <property name="can-focus">False</property>
@@ -286,12 +324,16 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="width-request">180</property>
                             <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit2HtRev.C</property>
                             <property name="tgt-channel">SIM1:Slit2Hsize</property>
                             <property name="prec">3</property>
                             <property name="xalign">1</property>
+                            <property name="height-request">28</property>
+                            <style>
+                              <class name="linked" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">1</property>
                               <property name="row">0</property>
@@ -324,12 +366,15 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="width-request">180</property>
                             <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit2HtRev.D</property>
                             <property name="tgt-channel">SIM1:Slit2Hcenter</property>
                             <property name="prec">3</property>
                             <property name="xalign">1</property>
+                            <style>
+                              <class name="linked" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">1</property>
                               <property name="row">1</property>
@@ -355,6 +400,10 @@
                             <property name="can-focus">False</property>
                             <property name="text">V Size</property>
                             <property name="xalign">1</property>
+                            <style>
+                              <class name="md" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">0</property>
                               <property name="row">2</property>
@@ -363,12 +412,15 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="width-request">180</property>
                             <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit2VtRev.C</property>
                             <property name="tgt-channel">SIM1:Slit2Vsize</property>
                             <property name="prec">3</property>
                             <property name="xalign">1</property>
+                            <style>
+                              <class name="linked" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">1</property>
                               <property name="row">2</property>
@@ -401,12 +453,15 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="width-request">180</property>
                             <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit2VtRev.D</property>
                             <property name="tgt-channel">SIM1:Slit2Vcenter</property>
                             <property name="prec">3</property>
                             <property name="xalign">1</property>
+                            <style>
+                              <class name="linked" />
+                              <class name="horizontal" />
+                            </style>
                             <layout>
                               <property name="column">1</property>
                               <property name="row">3</property>
