@@ -233,10 +233,6 @@ class ChartConfigTable(Table):
         'units': Column(title='Units', type=ColumnType.TEXT, text='{}', expand=False, editable=True, min_width=75),
         'comments': Column(title='Comments', type=ColumnType.TEXT, text='{}', expand=True, editable=True, min_width=75),
     }
-    parent = 'name'
-    sortable = False
-    flat = True
-    single_click = True
 
 
 @Gtk.Template.from_file(get_relative_path('resources/chart-config.ui'))
@@ -277,10 +273,6 @@ class ConfigForm(Form):
                 FormField('dark', form.dark_toggle, Validator.Bool(default=False)),
             )
         )
-
-    def monitor_changes(self, field, name, value) -> None:
-        """Propagate validated field edits."""
-        super().monitor_changes(field, name, value)
 
 
 class ChartWindow(Adw.ApplicationWindow):

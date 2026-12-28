@@ -1,12 +1,10 @@
-"""Shared GTK 4 table and form helpers for GtkDM charting and editor UIs."""
+"""GTK 4 table and form helpers for the Strip Chart configuration dialog."""
 
 from __future__ import annotations
 
-import contextlib
-import re
-import unicodedata
 from collections import namedtuple
-from enum import Enum, EnumMeta
+from collections.abc import Sequence
+from enum import Enum
 from typing import Any
 
 import gi
@@ -15,6 +13,8 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, Gio, GObject, Gtk  # noqa: E402
 
+from . import colors
+
 Column = namedtuple('Column', ['title', 'type', 'text', 'expand', 'editable', 'min_width'])
 Column.__new__.__defaults__ = (None,) * len(Column._fields)
 
@@ -22,17 +22,7 @@ Column.__new__.__defaults__ = (None,) * len(Column._fields)
 class ColumnType(Enum):
     """Supported column value types for :class:`Table`."""
 
-    TEXT, TOGGLE, ICON, FLOAT, INT, COLOR = range(6)
-
-
-DATA_TYPES = {
-    ColumnType.TEXT: str,
-    ColumnType.TOGGLE: bool,
-    ColumnType.ICON: str,
-    ColumnType.INT: int,
-    ColumnType.FLOAT: float,
-    ColumnType.COLOR: str,
-}
+    TEXT, TOGGLE, FLOAT, COLOR = range(4)
 
 
 class TableRow(GObject.Object):
@@ -41,52 +31,24 @@ class TableRow(GObject.Object):
     __gtype_name__ = 'GtkDMTableRow'
 
     def __init__(self, data: dict[str, Any]) -> None:
+        """Initialize a row item copying ``data``."""
         super().__init__()
         self.data = dict(data)
 
 
-def _rgba_to_hex(rgba: Gdk.RGBA) -> str:
-    """Convert a ``Gdk.RGBA`` into a ``#rrggbb`` hex color string."""
-    r = max(0, min(255, round(rgba.red * 255)))
-    g = max(0, min(255, round(rgba.green * 255)))
-    b = max(0, min(255, round(rgba.blue * 255)))
-    return f'#{r:02x}{g:02x}{b:02x}'
+class Table:
+    """GTK 4 ``Gtk.ColumnView`` + ``Gio.ListStore`` table controller for Strip Chart."""
 
+    Columns: dict[str, Column] = {}
 
-class Table(GObject.GObject):
-    """GTK 4 ``Gtk.ColumnView`` + ``Gio.ListStore`` table controller.
+    def __init__(self, view: Gtk.ColumnView) -> None:
+        """Bind declarative :attr:`Columns` to ``view`` with single-row selection.
 
-    Provides declarative ``Columns`` definitions with editable text, numeric,
-    toggle, icon, and color cells shared between Strip Chart configuration and
-    editor inspectors.
-    """
-
-    Columns: dict[str, Column] = {
-        'a': Column(title='A', type=ColumnType.TEXT, text='{}', expand=True, editable=False),
-        'b': Column(title='B', type=ColumnType.TOGGLE, text='{:0.3f}', expand=False, editable=False),
-    }
-    Icons: dict[str, tuple[str, str]] = {}
-    tooltips = None
-    parent = 'a'
-    flat = True
-    single_click = False
-    select_multiple = False
-    sortable = False
-
-    __gsignals__ = {
-        'row-changed': (GObject.SignalFlags.RUN_FIRST, None, (object,)),
-    }
-
-    def __init__(self, view: Gtk.ColumnView, model: Gio.ListStore | None = None, colormap=None) -> None:
-        super().__init__()
+        :param view: Target ``Gtk.ColumnView`` widget.
+        """
         self.keys = tuple(self.Columns.keys())
-        self.types = tuple(DATA_TYPES[c.type] for c in self.Columns.values())
-        self.store = model if model is not None else Gio.ListStore.new(TableRow)
-        self.selection = (
-            Gtk.MultiSelection.new(self.store)
-            if self.select_multiple
-            else Gtk.SingleSelection.new(self.store)
-        )
+        self.store = Gio.ListStore.new(TableRow)
+        self.selection = Gtk.SingleSelection.new(self.store)
         self.view = view
         self.view.set_model(self.selection)
         self.view.set_show_column_separators(True)
@@ -121,8 +83,6 @@ class Table(GObject.GObject):
             widget = Gtk.CheckButton(halign=Gtk.Align.CENTER)
         elif spec.type == ColumnType.COLOR:
             widget = Gtk.ColorDialogButton(dialog=self._color_dialog)
-        elif spec.type == ColumnType.ICON:
-            widget = Gtk.Image()
         elif spec.editable:
             widget = Gtk.Entry(has_frame=False, hexpand=True)
         else:
@@ -147,7 +107,6 @@ class Table(GObject.GObject):
 
             def _on_toggled(btn: Gtk.CheckButton) -> None:
                 row.data[key] = btn.get_active()
-                self.emit('row-changed', row.data)
 
             handlers.append(widget.connect('toggled', _on_toggled))
         elif spec.type == ColumnType.COLOR:
@@ -157,12 +116,10 @@ class Table(GObject.GObject):
             widget.set_rgba(rgba)
 
             def _on_color(btn: Gtk.ColorDialogButton, _pspec: Any) -> None:
-                row.data[key] = _rgba_to_hex(btn.get_rgba())
-                self.emit('row-changed', row.data)
+                chosen = btn.get_rgba()
+                row.data[key] = colors.rgb_to_hex(chosen.red, chosen.green, chosen.blue)
 
             handlers.append(widget.connect('notify::rgba', _on_color))
-        elif spec.type == ColumnType.ICON:
-            widget.set_from_icon_name(str(val or ''))
         elif spec.editable:
             fmt = spec.text or '{}'
             text = '' if val is None else fmt.format(val)
@@ -173,11 +130,8 @@ class Table(GObject.GObject):
                 try:
                     if spec.type == ColumnType.FLOAT:
                         row.data[key] = float(raw)
-                    elif spec.type == ColumnType.INT:
-                        row.data[key] = int(raw)
                     else:
                         row.data[key] = raw
-                    self.emit('row-changed', row.data)
                 except ValueError:
                     pass
 
@@ -209,11 +163,10 @@ class Table(GObject.GObject):
         """Remove all rows from the table."""
         self.store.remove_all()
 
-    def add_item(self, item: dict[str, Any], add_parent: bool = True) -> TableRow:
+    def add_item(self, item: dict[str, Any]) -> TableRow:
         """Append a single dictionary row to the table.
 
         :param item: Mapping of column keys to row values.
-        :param add_parent: Retained for API compatibility.
         :returns: Appended :class:`TableRow` instance.
         """
         row_data = {key: item.get(key) for key in self.keys}
@@ -221,7 +174,7 @@ class Table(GObject.GObject):
         self.store.append(row)
         return row
 
-    def add_items(self, items: list[dict[str, Any]]) -> int:
+    def add_items(self, items: Sequence[dict[str, Any]]) -> int:
         """Append multiple dictionary rows to the table.
 
         :param items: Sequence of row dictionaries.
@@ -239,15 +192,14 @@ class Table(GObject.GObject):
         ]
 
     def remove_selected(self) -> bool:
-        """Remove the currently selected row (single-selection mode).
+        """Remove the currently selected row.
 
         :returns: ``True`` if a row was removed, ``False`` otherwise.
         """
-        if isinstance(self.selection, Gtk.SingleSelection):
-            pos = self.selection.get_selected()
-            if pos != Gtk.INVALID_LIST_POSITION and pos < self.store.get_n_items():
-                self.store.remove(pos)
-                return True
+        pos = self.selection.get_selected()
+        if pos != Gtk.INVALID_LIST_POSITION and pos < self.store.get_n_items():
+            self.store.remove(pos)
+            return True
         return False
 
 
@@ -255,16 +207,25 @@ class Validator:
     """Input validators and formatters used by :class:`FormField`."""
 
     class Clip:
-        """Base numeric/type converter clamping values to ``[lo, hi]``."""
+        """Base numeric converter clamping values to ``[lo, hi]``."""
 
-        def __init__(self, conv, lo=None, hi=None, default=None, fmt='{}'):
+        def __init__(self, conv, lo=None, hi=None, default=None, fmt: str = '{}') -> None:
+            """Initialize a clamping converter.
+
+            :param conv: Callable converting raw input to the target numeric type.
+            :param lo: Optional inclusive lower bound.
+            :param hi: Optional inclusive upper bound.
+            :param default: Fallback value returned when conversion fails.
+            :param fmt: Format string used by :meth:`format`.
+            """
             self.lo = lo
             self.hi = hi
             self.conv = conv
             self.default = default
             self.fmt = fmt
 
-        def clean(self, val):
+        def clean(self, val: Any) -> Any:
+            """Convert and clamp ``val``, falling back to ``default`` on error."""
             try:
                 val = self.conv(val)
             except (TypeError, ValueError):
@@ -277,155 +238,79 @@ class Validator:
                     val = min(self.hi, val)
             return val
 
-        def format(self, val):
+        def format(self, val: Any) -> str:
+            """Clean and format ``val`` for text entry display."""
             clean_val = self.clean(val)
             return '' if clean_val is None else self.fmt.format(clean_val)
 
     class Float(Clip):
         """Floating-point validator with optional bounds and format string."""
 
-        def __init__(self, lo=None, hi=None, default=None, fmt='{:0.3f}'):
+        def __init__(self, lo=None, hi=None, default=None, fmt: str = '{:0.3f}') -> None:
+            """Initialize a floating-point validator."""
             super().__init__(float, lo=lo, hi=hi, default=default, fmt=fmt)
 
     class Int(Clip):
         """Integer validator with optional bounds and format string."""
 
-        def __init__(self, lo=None, hi=None, default=None, fmt='{:d}'):
+        def __init__(self, lo=None, hi=None, default=None, fmt: str = '{:d}') -> None:
+            """Initialize an integer validator."""
             super().__init__(int, lo=lo, hi=hi, default=default, fmt=fmt)
-
-    class String:
-        """String validator with optional length limit and whitespace cleanup."""
-
-        def __init__(self, length=None, default=''):
-            self.length = length
-            self.default = default
-
-        def clean(self, val):
-            val = '' if val is None else str(val)
-            if self.length is not None:
-                val = val[:self.length]
-            return val
-
-        def format(self, val):
-            return self.clean(val)
-
-    class Slug(String):
-        """Slug string validator normalizing text to lowercase hyphenated ASCII."""
-
-        def clean(self, val):
-            val = super().clean(val)
-            val = unicodedata.normalize('NFKD', val).encode('ascii', 'ignore').decode('ascii')
-            val = re.sub(r'[^\w\s-]', '', val).strip().lower()
-            return re.sub(r'[-\s]+', '-', val)
-
-    class Enum:
-        """Enum validator supporting value or member-name modes."""
-
-        def __init__(self, enum_cls: EnumMeta, default=None, mode='value'):
-            self.conv = enum_cls
-            self.default = default
-            self.mode = mode
-
-        def clean(self, val):
-            if isinstance(val, self.conv):
-                return val
-            try:
-                if self.mode == 'value':
-                    return self.conv(int(val))
-                return self.conv[str(val)]
-            except (TypeError, ValueError, KeyError):
-                return self.default
-
-        def format(self, val):
-            clean_value = self.clean(val)
-            if self.mode == 'value':
-                return clean_value.value
-            return clean_value.name
 
     class Bool:
         """Boolean validator."""
 
-        def __init__(self, default=False):
+        def __init__(self, default: bool = False) -> None:
+            """Initialize a boolean validator.
+
+            :param default: Fallback boolean value on conversion failure.
+            """
             self.default = default
 
-        def clean(self, val):
+        def clean(self, val: Any) -> bool:
+            """Convert ``val`` to ``bool``, falling back to ``default`` on error."""
             try:
                 return bool(val)
             except (TypeError, ValueError):
                 return self.default
 
-        def format(self, value):
-            return '{}'.format(int(self.clean(value)))
-
-    class Value:
-        """Generic conversion validator."""
-
-        def __init__(self, conv, default=None):
-            self.conv = conv
-            self.default = default
-
-        def clean(self, val):
-            try:
-                return self.conv(val)
-            except (TypeError, ValueError):
-                return self.default
-
-        def format(self, value):
-            return '{}'.format(self.clean(value))
-
-    class Pass(Clip):
-        """Pass-through validator performing no conversion."""
-
-        def __init__(self):
-            super().__init__(lambda v: v)
-
-        def clean(self, val):
-            return val
-
-        def format(self, value):
-            return '{}'.format(value)
+        def format(self, value: Any) -> str:
+            """Format cleaned boolean as ``"0"`` or ``"1"``."""
+            return f'{int(self.clean(value))}'
 
 
 class FieldType(Enum):
     """Widget interaction categories recognized by :class:`FormField`."""
 
-    ENTRY, VALUE, TOGGLE, TEXT, CHOICES = range(5)
+    ENTRY, VALUE, TOGGLE = range(3)
 
 
-class FormField(GObject.GObject):
+class FormField:
     """Specification and controller for a single GTK 4 form input field."""
 
     FIELD_TYPES = {
         Gtk.Switch: FieldType.TOGGLE,
         Gtk.CheckButton: FieldType.TOGGLE,
         Gtk.ToggleButton: FieldType.TOGGLE,
-        Gtk.TextView: FieldType.TEXT,
         Gtk.SpinButton: FieldType.VALUE,
-        Gtk.Scale: FieldType.VALUE,
-        Gtk.DropDown: FieldType.CHOICES,
         Gtk.Entry: FieldType.ENTRY,
     }
 
-    __gsignals__ = {
-        'changed': (GObject.SignalFlags.RUN_FIRST, None, (object,))
-    }
+    def __init__(self, name: str, widget: Gtk.Widget, validator: Validator.Clip | Validator.Bool) -> None:
+        """Bind ``widget`` under ``name`` using ``validator``.
 
-    def __init__(self, name: str, widget: Gtk.Widget, validator=None) -> None:
-        super().__init__()
+        :param name: Field key in the owning :class:`Form`.
+        :param widget: GTK 4 input widget (``Entry``, ``SpinButton``, or toggle).
+        :param validator: Validator converting and formatting field values.
+        """
         self.name = name
         self.widget = widget
-        self.validator = validator if validator is not None else Validator.Pass()
-        self.type = None
+        self.validator = validator
+        self.type: FieldType | None = None
         for cls, kind in self.FIELD_TYPES.items():
             if isinstance(widget, cls):
                 self.type = kind
                 break
-        self._paused = False
-        self.monitor = self.start_monitor()
-
-    def set_validator(self, converter) -> None:
-        """Replace the validator used by this field."""
-        self.validator = converter
 
     def set_value(self, value: Any) -> None:
         """Validate and update the GUI widget value."""
@@ -433,13 +318,8 @@ class FormField(GObject.GObject):
             self.widget.set_text(self.validator.format(value))
         elif self.type == FieldType.TOGGLE:
             self.widget.set_active(self.validator.clean(value))
-        elif self.type == FieldType.CHOICES:
-            self.widget.set_selected(int(self.validator.clean(value)))
         elif self.type == FieldType.VALUE:
             self.widget.set_value(self.validator.clean(value))
-        elif self.type == FieldType.TEXT:
-            buf = self.widget.get_buffer()
-            buf.set_text(self.validator.clean(value))
 
     def get_value(self) -> Any:
         """Read and return the validated value from the GUI widget."""
@@ -448,93 +328,24 @@ class FormField(GObject.GObject):
             value = self.widget.get_text()
         elif self.type == FieldType.TOGGLE:
             value = self.widget.get_active()
-        elif self.type == FieldType.CHOICES:
-            value = self.widget.get_selected()
         elif self.type == FieldType.VALUE:
             value = self.widget.get_value()
-        elif self.type == FieldType.TEXT:
-            buf = self.widget.get_buffer()
-            start, end = buf.get_bounds()
-            value = buf.get_text(start, end, False)
         return self.validator.clean(value)
-
-    def default(self) -> Any:
-        """Return the validator's default value, if defined."""
-        return getattr(self.validator, 'default', None)
-
-    def start_monitor(self):
-        """Connect widget change signals to :meth:`send_change`."""
-        if self.type == FieldType.ENTRY:
-            return self.widget.connect('activate', self.send_change)
-        if self.type == FieldType.TOGGLE:
-            sig = 'notify::active' if isinstance(self.widget, Gtk.Switch) else 'toggled'
-            return self.widget.connect(sig, self.send_change)
-        if self.type == FieldType.CHOICES:
-            return self.widget.connect('notify::selected', self.send_change)
-        if self.type == FieldType.VALUE:
-            return self.widget.connect('value-changed', self.send_change)
-        if self.type == FieldType.TEXT:
-            ctrl = Gtk.EventControllerFocus()
-            ctrl.connect('leave', self.send_change)
-            self.widget.add_controller(ctrl)
-            return None
-        return None
-
-    @contextlib.contextmanager
-    def monitor_paused(self):
-        """Context manager suppressing change notifications during programmatic updates."""
-        prev = self._paused
-        self._paused = True
-        try:
-            if self.monitor:
-                with self.widget.handler_block(self.monitor):
-                    yield
-            else:
-                yield
-        finally:
-            self._paused = prev
-
-    def send_change(self, *_args) -> None:
-        """Emit ``changed`` with the cleaned widget value."""
-        if not self._paused:
-            self.emit('changed', self.get_value())
 
 
 class Form:
     """Controller managing a collection of :class:`FormField` instances."""
 
-    def __init__(self, fields=(), disabled=()) -> None:
+    def __init__(self, fields: Sequence[FormField] = ()) -> None:
+        """Register ``fields`` by name."""
         self.fields = {field.name: field for field in fields}
-        self.disabled = disabled
-        for name, field in self.fields.items():
-            if name in self.disabled:
-                field.widget.set_sensitive(False)
-            field.connect('changed', self.monitor_changes, name)
 
-    def set_values(self, signal: bool = False, **kwargs) -> None:
+    def set_values(self, **kwargs: Any) -> None:
         """Populate form fields from keyword arguments."""
         for name, value in kwargs.items():
-            if name not in self.fields:
-                continue
-            if signal:
+            if name in self.fields:
                 self.fields[name].set_value(value)
-            else:
-                with self.fields[name].monitor_paused():
-                    self.fields[name].set_value(value)
 
     def get_values(self) -> dict[str, Any]:
         """Return a dictionary of all validated field values."""
         return {name: field.get_value() for name, field in self.fields.items()}
-
-    def get_defaults(self) -> dict[str, Any]:
-        """Return a dictionary of default field values."""
-        return {name: field.default() for name, field in self.fields.items()}
-
-    def monitor_changes(self, field: FormField, name: str, value: Any) -> None:
-        """Run optional ``clean_<name>`` hook when a field value changes."""
-        cleaned_data = self.get_values()
-        clean_func_name = f'clean_{name}'
-        if hasattr(self, clean_func_name):
-            clean_func = getattr(self, clean_func_name)
-            values = clean_func(value, cleaned_data)
-            self.set_values(**values, signal=False)

@@ -1,4 +1,4 @@
-"""Tier 2 GTK 4 tests for Strip Chart (gtkdm.charting) and shared ColumnView Table/Form (gtkdm.gui)."""
+"""Tier 2 GTK 4 tests for Strip Chart (gtkdm.charting) and its ColumnView Table/Form (gtkdm.gui)."""
 
 from __future__ import annotations
 
@@ -62,6 +62,44 @@ class TestChartingAndGuiGtk4(GtkTestCase):
         self.assertTrue(vals['x_grid'])
         self.assertFalse(vals['y_grid'])
         self.assertTrue(vals['dark'])
+
+    def test_gui_validators_and_pruned_api(self) -> None:
+        """Validator clamping/defaults work and unused generic gui.py machinery is removed."""
+        from gtkdm import charting, gui
+
+        v_float = gui.Validator.Float(lo=0.1, hi=10.0, default=1.0, fmt='{:0.1f}')
+        self.assertEqual(v_float.clean('2.5'), 2.5)
+        self.assertEqual(v_float.clean(-5.0), 0.1)
+        self.assertEqual(v_float.clean(99.0), 10.0)
+        self.assertEqual(v_float.clean('bad'), 1.0)
+        self.assertEqual(v_float.format(2.5), '2.5')
+
+        v_int = gui.Validator.Int(lo=1, hi=100, default=10)
+        self.assertEqual(v_int.clean('42'), 42)
+        self.assertEqual(v_int.clean(0), 1)
+        self.assertEqual(v_int.clean(500), 100)
+        self.assertEqual(v_int.clean('nope'), 10)
+        self.assertEqual(v_int.format(42), '42')
+
+        v_bool = gui.Validator.Bool(default=True)
+        self.assertTrue(v_bool.clean(1))
+        self.assertFalse(v_bool.clean(0))
+        self.assertEqual(v_bool.format(True), '1')
+        self.assertEqual(v_bool.format(False), '0')
+
+        self.assertFalse(hasattr(gui, 'DATA_TYPES'))
+        for removed in ('String', 'Slug', 'Enum', 'Value', 'Pass'):
+            self.assertFalse(hasattr(gui.Validator, removed))
+        for removed in ('ICON', 'INT'):
+            self.assertFalse(hasattr(gui.ColumnType, removed))
+        for removed in ('TEXT', 'CHOICES'):
+            self.assertFalse(hasattr(gui.FieldType, removed))
+        for removed in ('monitor_changes', 'get_defaults'):
+            self.assertFalse(hasattr(gui.Form, removed))
+        for removed in ('set_validator', 'default', 'start_monitor', 'monitor_paused', 'send_change'):
+            self.assertFalse(hasattr(gui.FormField, removed))
+        for removed in ('parent', 'sortable', 'flat', 'single_click'):
+            self.assertFalse(hasattr(charting.ChartConfigTable, removed))
 
     def test_legend_item_select_and_middle_click_copy(self) -> None:
         """LegendItem toggles selected CSS class and copies PV name on middle-click."""

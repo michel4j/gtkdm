@@ -1,8 +1,11 @@
+"""Color Sequence palettes, ANSI terminal helpers, and pure-Python hex/RGB utilities."""
+
+from __future__ import annotations
 
 import colorsys
-from matplotlib import colors
+from collections.abc import Sequence
 
-# Lower case letters represet lighter version of same color
+# Lower case letters represent lighter version of same color
 COLOR_NAMES = {
     'R': 'red',
     'G': 'green',
@@ -41,7 +44,6 @@ DEFAULT = {
     'c': '#17becf',
     'w': '#ffffff',
     'm': '#88419d',
-
 }
 
 TANGO = {
@@ -97,50 +99,25 @@ SOLAR = {
 }
 
 
-def is_string(obj):
-    """
-    Is the given object a string?
-    """
-    return isinstance(obj, str)
+def color_code(spec: str | int, base: int) -> str:
+    """Encode a 256-color ANSI SGR parameter sequence.
 
-
-def _join(*values):
+    :param spec: 8-bit ANSI color index (0..255); other values reset to default.
+    :param base: ANSI base code (30 for foreground, 40 for background).
+    :returns: Semicolon-delimited ANSI SGR parameter string.
     """
-    Join a series of values with semicolons. The values
-    are either integers or strings, so stringify each for
-    good measure. Worth breaking out as its own function
-    because semicolon-joined lists are core to ANSI coding.
-    """
-    return ';'.join(str(v) for v in values)
-
-
-def color_code(spec, base):
-    """
-    Encode a color.
-    :param str|int spec: Color specification
-    :param int base: Either 30 or 40, signifying the base value
-        for color encoding (foreground and background respectively).
-        Low values are added directly to the base. Higher values use `
-        base + 8` (i.e. 38 or 48) then extended codes.
-    :returns: ANSI color encoding.
-    :rtype: str
-    """
-
     if isinstance(spec, int) and 0 <= spec <= 255:
-        return ';'.join(str(v) for v in [base + 8, 5, spec])
-    else:
-        return ';'.join(str(v) for v in [base + 9])
+        return ';'.join(str(v) for v in (base + 8, 5, spec))
+    return str(base + 9)
 
 
-def color(s, fg=None, bg=None):
-    """
-    Add ANSI colors and styles to a string.
-    :param str s: String to format.
-    :param str|int|tuple fg: Foreground color specification.
-    :param str|int|tuple bg: Background color specification.
-    :param str: Style names, separated by '+'
-    :returns: Formatted string.
-    :rtype: str (or unicode in Python 2, if s is unicode)
+def color(s: str, fg: str | int | None = None, bg: str | int | None = None) -> str:
+    """Wrap a string with ANSI foreground and/or background color codes.
+
+    :param s: String to format.
+    :param fg: Optional foreground color specification.
+    :param bg: Optional background color specification.
+    :returns: ANSI-formatted string, or ``s`` unchanged when no colors are given.
     """
     codes = []
 
@@ -150,40 +127,83 @@ def color(s, fg=None, bg=None):
         codes.append(color_code(bg, 40))
 
     if codes:
-        template = '\x1b[{0}m{1}\x1b[0m'
-        return template.format(';'.join(codes), s)
-    else:
-        return s
+        return '\x1b[{0}m{1}\x1b[0m'.format(';'.join(codes), s)
+    return s
 
 
-def str_to_hex(values, bits: int = 8):
+def _clamp_byte(value: float) -> int:
+    """Clamp a normalized ``[0.0, 1.0]`` channel float and round to ``0..255``."""
+    return round(max(0.0, min(1.0, float(value))) * 255)
+
+
+def rgb_to_hex(r: float, g: float, b: float) -> str:
+    """Convert normalized RGB channel floats in ``[0.0, 1.0]`` to ``#rrggbb``.
+
+    Out-of-range channel values are clamped to ``[0.0, 1.0]`` before rounding.
+
+    :param r: Red channel value.
+    :param g: Green channel value.
+    :param b: Blue channel value.
+    :returns: Lowercase hexadecimal color string such as ``"#ff00dd"``.
     """
-    Convert a tuple/list of strings of color values to an HTML color specification
-    :param values: tuple of strings
-    :param bits:  color depth, default is 8-bit
-    :return: single string like "#ff00dd"
+    return f'#{_clamp_byte(r):02x}{_clamp_byte(g):02x}{_clamp_byte(b):02x}'
 
+
+def str_to_hex(values: Sequence[str | float], bits: int = 8) -> str:
+    """Convert a 3-element sequence of channel values to a ``#rrggbb`` hex string.
+
+    :param values: Sequence of three numeric strings or numbers ``(r, g, b)``.
+    :param bits: Bit depth per channel (e.g. 8 or 16).
+    :returns: Lowercase hexadecimal color string such as ``"#ff00dd"``.
     """
-    max_value = (2**bits - 1)
-    rgb = tuple(float(v)/max_value for v in values)
-    return colors.to_hex(rgb)
+    max_value = (1 << bits) - 1
+    r, g, b = (float(v) / max_value for v in values)
+    return rgb_to_hex(r, g, b)
 
 
-def rgb_to_hex(r, g, b):
-    return colors.to_hex((r,g,b))
+def _parse_rgb(spec: str | Sequence[float]) -> tuple[float, float, float]:
+    """Parse a hex string or normalized RGB/RGBA tuple into ``(r, g, b)`` floats."""
+    if isinstance(spec, str):
+        if not spec.startswith('#'):
+            raise ValueError(f'Unsupported color string: {spec!r}')
+        raw = spec[1:]
+        if len(raw) == 3:
+            try:
+                return tuple(int(ch * 2, 16) / 255.0 for ch in raw)  # type: ignore[return-value]
+            except ValueError as err:
+                raise ValueError(f'Invalid hex color: {spec!r}') from err
+        if len(raw) in (6, 8):
+            try:
+                return (
+                    int(raw[0:2], 16) / 255.0,
+                    int(raw[2:4], 16) / 255.0,
+                    int(raw[4:6], 16) / 255.0,
+                )
+            except ValueError as err:
+                raise ValueError(f'Invalid hex color: {spec!r}') from err
+        raise ValueError(f'Invalid hex color length: {spec!r}')
+
+    if isinstance(spec, (tuple, list)) and len(spec) in (3, 4):
+        try:
+            r, g, b = (max(0.0, min(1.0, float(v))) for v in spec[:3])
+        except (TypeError, ValueError) as err:
+            raise ValueError(f'Invalid RGB tuple: {spec!r}') from err
+        return (r, g, b)
+
+    raise ValueError(f'Unsupported color specification: {spec!r}')
 
 
-def darker(color1, color2):
+def darker(color1: str | Sequence[float], color2: str | Sequence[float]) -> bool:
+    """Test whether ``color1`` has lower HLS lightness than ``color2``.
+
+    Accepts ``#rgb``, ``#rrggbb``, ``#rrggbbaa`` hex strings (alpha ignored)
+    and 3- or 4-element normalized RGB/RGBA float tuples.
+
+    :param color1: First color specification.
+    :param color2: Second color specification.
+    :returns: ``True`` if ``color1`` is darker than ``color2``.
+    :raises ValueError: If either color specification is invalid.
     """
-    Test if one color is darker than another
-    :param color1: first color
-    :param color2: second color
-    :return: True if color1 is darker than color2
-    """
-    c1 = colors.to_rgb(color1)
-    c2 = colors.to_rgb(color2)
-
-    hls1 = colorsys.rgb_to_hls(*c1)
-    hls2 = colorsys.rgb_to_hls(*c2)
-
-    return hls1[1] < hls2[1]
+    c1 = _parse_rgb(color1)
+    c2 = _parse_rgb(color2)
+    return colorsys.rgb_to_hls(*c1)[1] < colorsys.rgb_to_hls(*c2)[1]
