@@ -1,3 +1,5 @@
+"""Main designer window for the in-process GtkDM GTK 4 Display Designer."""
+
 from __future__ import annotations
 
 from collections import defaultdict
@@ -152,6 +154,13 @@ class MainWindow(Adw.ApplicationWindow):
         widget.set_icon_name(icon_name)
 
     def on_widget_selected(self, table, model, row, item):
+        """Select the canvas widget corresponding to a clicked hierarchy-tree row.
+
+        :param table: Source widget-hierarchy :class:`~gtkdm.editor.widgets.table.Table`.
+        :param model: Active ``Gtk.SelectionModel``.
+        :param row: Selected ``Gtk.TreeListRow``, or ``None``.
+        :param item: Selected :class:`~gtkdm.editor.projection.ItemRow` snapshot.
+        """
         if self._projection is None or item is None:
             return
         widget = self._projection.get_widget(item.uuid)
@@ -195,6 +204,10 @@ class MainWindow(Adw.ApplicationWindow):
         self._mount_document_root(select_uuid=self.document.root.children[0].uuid)
 
     def load_design(self, filename):
+        """Load a ``.ui`` or ``.blp`` Display file and mount it on the design canvas.
+
+        :param filename: Path to the Display file to open.
+        """
         self.document = Document.from_file(filename)
         self._mount_document_root()
 
@@ -319,6 +332,10 @@ class MainWindow(Adw.ApplicationWindow):
         doc.save_to_file(path)
 
     def connect_gestures(self, widget):
+        """Attach selection, context-menu, and free-position drag gestures recursively.
+
+        :param widget: Root or descendant GTK widget on the design canvas.
+        """
         self.add_mouse_gestures(widget, Gdk.BUTTON_SECONDARY, self.on_context_menu, Gtk.PropagationPhase.BUBBLE)
         self.add_mouse_gestures(widget, Gdk.BUTTON_PRIMARY, self.on_select_gesture, Gtk.PropagationPhase.BUBBLE)
 
@@ -397,6 +414,10 @@ class MainWindow(Adw.ApplicationWindow):
             table_.add_item(item)
 
     def select_widget(self, target: Gtk.Widget):
+        """Highlight ``target`` on the canvas and populate the property/layout inspectors.
+
+        :param target: Canvas widget to select.
+        """
         if not target:
             return None
 

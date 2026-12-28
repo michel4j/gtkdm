@@ -27,6 +27,8 @@ class Application(Adw.Application):
     Keeps the process-level Channel provider on :class:`~gtkdm.channels.NoOpChannel`
     so all 35 custom GtkDM widgets render live on the design canvas without
     initiating live EPICS Channel Access connections.
+
+    :param display_path: Optional Display file to open automatically on activation.
     """
 
     window: MainWindow | None

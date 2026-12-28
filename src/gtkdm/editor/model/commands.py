@@ -223,9 +223,7 @@ class ReparentWidgetCommand(Command):
 
     def execute(self) -> None:
         """Capture prior parent/layout state and reparent the item."""
-        item = self.document.get_item(self.item_uuid)
-        if item is None:
-            raise KeyError(f'Unknown item UUID: {self.item_uuid!r}')
+        item = self.document._require_item(self.item_uuid)
         if item.parent is None:
             raise ValueError(f'Cannot reparent top-level object {self.item_uuid!r}')
         old_parent = item.parent
@@ -284,9 +282,7 @@ class SetPropertyCommand(Command):
 
     def execute(self) -> None:
         """Record the prior property value/attributes and apply the update via ``Document``."""
-        item = self.document.get_item(self.item_uuid)
-        if item is None:
-            raise KeyError(f'Unknown item UUID: {self.item_uuid!r}')
+        item = self.document._require_item(self.item_uuid)
         target = item.layout if self.is_layout else item.properties
         self._had_old = self.prop_name in target
         self._old_value = target.get(self.prop_name)
@@ -339,9 +335,7 @@ class SetIdCommand(Command):
 
     def execute(self) -> None:
         """Capture the previous XML ``id`` and apply ``new_id`` via :meth:`Document.set_id`."""
-        item = self.document.get_item(self.item_uuid)
-        if item is None:
-            raise KeyError(f'Unknown item UUID: {self.item_uuid!r}')
+        item = self.document._require_item(self.item_uuid)
         old_id = item.id
         self.document.set_id(self.item_uuid, self.new_id)
         self._old_id = old_id
@@ -372,6 +366,7 @@ class MoveLayoutChildCommand(Command):
     ) -> None:
         self.document = document
         self.item_uuid = item_uuid
+        self.snap = snap
         self.new_x = snap_coord(new_x, snap)
         self.new_y = snap_coord(new_y, snap)
         self._old_transform: str | None = None
@@ -380,12 +375,10 @@ class MoveLayoutChildCommand(Command):
 
     def execute(self) -> None:
         """Record the previous transform and apply the snapped coordinates."""
-        item = self.document.get_item(self.item_uuid)
-        if item is None:
-            raise KeyError(f'Unknown item UUID: {self.item_uuid!r}')
+        item = self.document._require_item(self.item_uuid)
         had_transform = 'transform' in item.layout
         old_transform = item.layout.get('transform')
-        self.document.move_layout_child(self.item_uuid, self.new_x, self.new_y, snap=1)
+        self.document.move_layout_child(self.item_uuid, self.new_x, self.new_y, snap=self.snap)
         self._had_transform = had_transform
         self._old_transform = old_transform
 

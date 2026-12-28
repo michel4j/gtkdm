@@ -248,9 +248,20 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
         root_tree_row = win.document_tree.raw_store.get_item(0)
         self.assertEqual(root_tree_row.children[0].children[0].id, 'mon1')
 
+        self.assertTrue(win.redo())
+        self.assertEqual(mon_item.id, 'mon_renamed')
+        root_tree_row = win.document_tree.raw_store.get_item(0)
+        self.assertEqual(root_tree_row.children[0].children[0].id, 'mon_renamed')
+        self.assertTrue(win.undo())
+        self.assertEqual(mon_item.id, 'mon1')
+
         # 5. Delete selected + undo/redo
         win.select_widget(win._projection.get_widget(mon_item.uuid))
         self.assertTrue(win.delete_selected())
+        self.assertEqual(len(layout_item.children), 0)
+        self.assertTrue(win.undo())
+        self.assertEqual(len(layout_item.children), 1)
+        self.assertTrue(win.redo())
         self.assertEqual(len(layout_item.children), 0)
         self.assertTrue(win.undo())
         self.assertEqual(len(layout_item.children), 1)

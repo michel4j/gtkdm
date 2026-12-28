@@ -284,17 +284,50 @@ class TestDocumentParseAndValidation(unittest.TestCase):
             doc.set_id('__unknown', 'x')
 
     def test_strict_registry_sync_rejects_duplicate_uuid_or_already_parented_item(self) -> None:
-        """Attaching an already-parented item or duplicate UUID raises ``ValueError``."""
+        """Registry stays synchronized across multi-node subtree remove/insert and rejects collisions."""
         doc = Document.new_empty()
         layout = doc.root.children[0]
-        existing = doc.add_child(layout.uuid, 'GtkLabel', obj_id='lbl1')
+        box = doc.add_child(layout.uuid, 'GtkBox', obj_id='box1')
+        child = doc.add_child(box.uuid, 'GtkLabel', obj_id='lbl1')
 
         with self.assertRaises(ValueError):
-            doc.insert_existing_child(layout.uuid, existing)
+            doc.insert_existing_child(layout.uuid, box)
 
-        dup_uuid_item = Item(uuid=existing.uuid, object_class='GtkButton')
+        dup_uuid_item = Item(uuid=child.uuid, object_class='GtkButton')
         with self.assertRaises(ValueError):
             doc.insert_existing_child(layout.uuid, dup_uuid_item)
+
+        # Removing a multi-node subtree unregisters parent and all descendants
+        removed, old_parent, old_idx = doc.remove_item(box.uuid)
+        self.assertIs(removed, box)
+        self.assertIs(old_parent, layout)
+        self.assertEqual(old_idx, 0)
+        self.assertNotIn(box.uuid, doc.registry)
+        self.assertNotIn(child.uuid, doc.registry)
+        self.assertIsNone(doc.get_item_by_id('lbl1'))
+
+        # Re-inserting a subtree whose descendant collides on XML id fails atomically
+        conflict = doc.add_child(layout.uuid, 'GtkLabel', obj_id='lbl1')
+        with self.assertRaises(ValueError):
+            doc.insert_existing_child(layout.uuid, removed)
+        self.assertNotIn(box.uuid, doc.registry)
+        self.assertNotIn(child.uuid, doc.registry)
+        self.assertEqual(layout.children, [conflict])
+
+        # Removing conflicting item allows full subtree re-insertion and re-registration
+        doc.remove_item(conflict.uuid)
+        doc.insert_existing_child(layout.uuid, removed, index=old_idx)
+        self.assertIs(doc.get_item(box.uuid), box)
+        self.assertIs(doc.get_item(child.uuid), child)
+        self.assertIs(doc.get_item_by_id('lbl1'), child)
+
+        # Subtree with descendant UUID collision fails atomically
+        fresh_parent = Item(uuid='__fresh_parent', object_class='GtkBox')
+        bad_descendant = Item(uuid=child.uuid, object_class='GtkLabel', parent=fresh_parent)
+        fresh_parent.children.append(bad_descendant)
+        with self.assertRaises(ValueError):
+            doc.insert_existing_child(layout.uuid, fresh_parent)
+        self.assertNotIn('__fresh_parent', doc.registry)
 
 
 class TestDocumentSerializationAndIO(unittest.TestCase):
@@ -690,9 +723,16 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
         self.assertTrue(stack.can_undo)
         self.assertTrue(stack.can_redo)
 
-        # Redo then undo both remaining commands (c1 was evicted)
-        self.assertIs(stack.redo(), c3)
-        self.assertIs(stack.undo(), c3)
+        # Pushing a succeeding command after undo invalidates redo history
+        c4 = AddWidgetCommand(doc, layout.uuid, 'GtkLabel', obj_id='l4')
+        stack.push(c4)
+        self.assertFalse(stack.can_redo)
+        self.assertIsNone(stack.redo())
+
+        # Undo both remaining commands (c1 was evicted by max_depth=2)
+        self.assertIs(stack.undo(), c4)
+        self.assertIs(stack.redo(), c4)
+        self.assertIs(stack.undo(), c4)
         self.assertIs(stack.undo(), c2)
         self.assertIsNone(stack.undo())
         self.assertFalse(stack.can_undo)
@@ -703,58 +743,76 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
         layout = doc.root.children[0]
         box = doc.add_child(layout.uuid, 'GtkBox', obj_id='box1')
 
-        # 1. AddWidgetCommand
+        # 1. AddWidgetCommand (execute, undo, redo)
         add_cmd = AddWidgetCommand(doc, layout.uuid, 'GtkLabel', properties={'label': 'Hi'}, obj_id='lbl1')
         doc.commands.push(add_cmd)
         lbl = add_cmd.created_item
         assert lbl is not None
         self.assertIn(lbl, layout.children)
+        doc.commands.undo()
+        self.assertNotIn(lbl, layout.children)
+        doc.commands.redo()
+        self.assertIn(lbl, layout.children)
 
-        # 2. MoveLayoutChildCommand
+        # 2. MoveLayoutChildCommand (execute, undo, redo)
         move_cmd = MoveLayoutChildCommand(doc, lbl.uuid, 35, 19, snap=8)
         doc.commands.push(move_cmd)
         self.assertEqual(lbl.layout.get('transform'), 'translate(32, 16)')
+        doc.commands.undo()
+        self.assertNotIn('transform', lbl.layout)
+        doc.commands.redo()
+        self.assertEqual(lbl.layout.get('transform'), 'translate(32, 16)')
 
-        # 3. ReparentWidgetCommand (clears layout on cross-container, restores on undo)
+        # 3. ReparentWidgetCommand (clears layout on cross-container, restores on undo, re-clears on redo)
         rep_cmd = ReparentWidgetCommand(doc, lbl.uuid, box.uuid)
         doc.commands.push(rep_cmd)
         self.assertIs(lbl.parent, box)
         self.assertEqual(lbl.layout, {})
-
         doc.commands.undo()
         self.assertIs(lbl.parent, layout)
         self.assertEqual(lbl.layout, {'transform': 'translate(32, 16)'})
+        doc.commands.redo()
+        self.assertIs(lbl.parent, box)
+        self.assertEqual(lbl.layout, {})
+        doc.commands.undo()
 
-        # 4. SetPropertyCommand (including None pruning property_attrs and restoring on undo)
+        # 4. SetPropertyCommand (including None pruning property_attrs, undo, redo)
         lbl.property_attrs['label'] = {'translatable': 'yes'}
         clear_prop = SetPropertyCommand(doc, lbl.uuid, 'label', None)
         doc.commands.push(clear_prop)
         self.assertNotIn('label', lbl.properties)
         self.assertNotIn('label', lbl.property_attrs)
-
         doc.commands.undo()
         self.assertEqual(lbl.properties['label'], 'Hi')
         self.assertEqual(lbl.property_attrs.get('label'), {'translatable': 'yes'})
+        doc.commands.redo()
+        self.assertNotIn('label', lbl.properties)
+        self.assertNotIn('label', lbl.property_attrs)
+        doc.commands.undo()
 
-        # 5. SetIdCommand
+        # 5. SetIdCommand (execute, undo, redo)
         id_cmd = SetIdCommand(doc, lbl.uuid, 'lbl_renamed')
         doc.commands.push(id_cmd)
         self.assertEqual(lbl.id, 'lbl_renamed')
         self.assertIs(doc.get_item_by_id('lbl_renamed'), lbl)
-
         doc.commands.undo()
         self.assertEqual(lbl.id, 'lbl1')
         self.assertIs(doc.get_item_by_id('lbl1'), lbl)
+        doc.commands.redo()
+        self.assertEqual(lbl.id, 'lbl_renamed')
+        doc.commands.undo()
 
-        # 6. RemoveWidgetCommand
+        # 6. RemoveWidgetCommand (execute, undo, redo)
         rem_cmd = RemoveWidgetCommand(doc, lbl.uuid)
         doc.commands.push(rem_cmd)
         self.assertNotIn(lbl.uuid, doc.registry)
         self.assertNotIn(lbl, layout.children)
-
         doc.commands.undo()
         self.assertIn(lbl.uuid, doc.registry)
         self.assertIn(lbl, layout.children)
+        doc.commands.redo()
+        self.assertNotIn(lbl.uuid, doc.registry)
+        doc.commands.undo()
 
         # Invalid command fails fast without polluting undo stack
         with self.assertRaises(ValueError):

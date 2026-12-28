@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from enum import Enum, auto
 import os
 from pathlib import Path
 import re
@@ -20,7 +21,6 @@ from gtkdm.editor.model.commands import CommandStack, snap_coord
 
 __all__ = [
     'BlueprintError',
-    'BlueprintRunner',
     'CONTAINER_SPECS',
     'ContainerSpec',
     'Document',
@@ -31,7 +31,7 @@ __all__ = [
     'is_free_positioned',
 ]
 
-BlueprintRunner = Callable[[Sequence[str], bytes | None], bytes]
+_BlueprintRunner = Callable[[Sequence[str], bytes | None], bytes]
 
 _WINDOW_CLASSES = frozenset({
     'GtkWindow',
@@ -133,7 +133,7 @@ def _invoke_blueprint(
     args: Sequence[str],
     *,
     input_bytes: bytes | None = None,
-    runner: BlueprintRunner | None = None,
+    runner: _BlueprintRunner | None = None,
 ) -> bytes:
     """Run ``blueprint-compiler`` via ``runner`` and translate CLI errors to :class:`BlueprintError`."""
     active_runner = _default_blueprint_runner if runner is None else runner
@@ -228,22 +228,71 @@ def _parse_object_element(
     return item
 
 
+class _XmlEmitMode(Enum):
+    """Serialization mode for :func:`_emit_item_xml`."""
+
+    CANONICAL = auto()
+    CANVAS_DESCENDANT = auto()
+    CANVAS_SIBLING = auto()
+
+
+def _emit_children_xml(
+    obj_el: ElementTree.Element,
+    children: Sequence[Item],
+    *,
+    mode: _XmlEmitMode,
+    skip_named: bool = False,
+) -> None:
+    """Serialize ``children`` under ``obj_el`` preserving property/child wrapper tags."""
+    for child in children:
+        if skip_named and child.child_name:
+            continue
+        if child.is_property_child:
+            wrapper_attrs = {'name': child.child_name} if child.child_name else {}
+            wrapper_el = ElementTree.SubElement(obj_el, 'property', wrapper_attrs)
+        else:
+            wrapper_attrs = {'type': child.child_name} if child.child_name else {}
+            wrapper_el = ElementTree.SubElement(obj_el, 'child', wrapper_attrs)
+        _emit_item_xml(wrapper_el, child, mode=mode)
+
+
+def _emit_style_and_layout_xml(obj_el: ElementTree.Element, item: Item) -> None:
+    """Serialize optional ``<style>`` and ``<layout>`` blocks under ``obj_el``."""
+    if item.styles:
+        style_el = ElementTree.SubElement(obj_el, 'style')
+        for cls_name in item.styles:
+            ElementTree.SubElement(style_el, 'class', {'name': cls_name})
+    if item.layout:
+        layout_el = ElementTree.SubElement(obj_el, 'layout')
+        for prop_name, value in item.layout.items():
+            lprop_el = ElementTree.SubElement(layout_el, 'property', {'name': prop_name})
+            lprop_el.text = value
+
+
+def _emit_canvas_root_xml(
+    parent_el: ElementTree.Element,
+    item: Item,
+    root_class: str,
+) -> None:
+    """Serialize :attr:`Document.root` as a mimic canvas root without mutating ``item``."""
+    obj_el = ElementTree.SubElement(parent_el, 'object', {'class': root_class, 'id': item.uuid})
+    prop_el = ElementTree.SubElement(obj_el, 'property', {'name': 'type_name'})
+    prop_el.text = item.object_class
+    _emit_style_and_layout_xml(obj_el, item)
+    _emit_children_xml(obj_el, item.children, mode=_XmlEmitMode.CANVAS_DESCENDANT, skip_named=True)
+
+
 def _emit_item_xml(
     parent_el: ElementTree.Element,
     item: Item,
     *,
-    canvas_mode: bool = False,
-    is_canvas_root: bool = False,
-    canvas_root_class: str | None = None,
-    use_uuid_for_descendants: bool = False,
+    mode: _XmlEmitMode = _XmlEmitMode.CANONICAL,
 ) -> None:
     """Serialize ``item`` under ``parent_el`` in canonical XML order."""
-    if is_canvas_root:
-        assert canvas_root_class is not None
-        attrs: dict[str, str] = {'class': canvas_root_class, 'id': item.uuid}
-    elif canvas_mode:
-        obj_id = item.uuid if use_uuid_for_descendants else (item.id or item.uuid)
-        attrs = {'class': item.object_class, 'id': obj_id}
+    if mode is _XmlEmitMode.CANVAS_DESCENDANT:
+        attrs: dict[str, str] = {'class': item.object_class, 'id': item.uuid}
+    elif mode is _XmlEmitMode.CANVAS_SIBLING:
+        attrs = {'class': item.object_class, 'id': item.id or item.uuid}
     else:
         attrs = {'class': item.object_class}
         if item.id:
@@ -252,53 +301,52 @@ def _emit_item_xml(
     obj_el = ElementTree.SubElement(parent_el, 'object', attrs)
 
     # 1. Scalar <property> elements
-    if is_canvas_root:
-        prop_el = ElementTree.SubElement(obj_el, 'property', {'name': 'type_name'})
-        prop_el.text = item.object_class
-    else:
-        for prop_name, value in item.properties.items():
-            prop_attrs = {'name': prop_name}
-            extra = item.property_attrs.get(prop_name)
-            if extra:
-                prop_attrs.update(extra)
-            prop_el = ElementTree.SubElement(obj_el, 'property', prop_attrs)
-            prop_el.text = value
+    for prop_name, value in item.properties.items():
+        prop_attrs = {'name': prop_name}
+        extra = item.property_attrs.get(prop_name)
+        if extra:
+            prop_attrs.update(extra)
+        prop_el = ElementTree.SubElement(obj_el, 'property', prop_attrs)
+        prop_el.text = value
 
-    # 2. <style>
-    if item.styles:
-        style_el = ElementTree.SubElement(obj_el, 'style')
-        for cls_name in item.styles:
-            ElementTree.SubElement(style_el, 'class', {'name': cls_name})
-
-    # 3. <layout>
-    if item.layout:
-        layout_el = ElementTree.SubElement(obj_el, 'layout')
-        for prop_name, value in item.layout.items():
-            lprop_el = ElementTree.SubElement(layout_el, 'property', {'name': prop_name})
-            lprop_el.text = value
+    # 2. <style> and 3. <layout>
+    _emit_style_and_layout_xml(obj_el, item)
 
     # 4. Children in item.children order
-    for child in item.children:
-        if is_canvas_root and child.child_name:
-            continue
-        if child.is_property_child:
-            wrapper_attrs = {'name': child.child_name} if child.child_name else {}
-            wrapper_el = ElementTree.SubElement(obj_el, 'property', wrapper_attrs)
-        else:
-            wrapper_attrs = {'type': child.child_name} if child.child_name else {}
-            wrapper_el = ElementTree.SubElement(obj_el, 'child', wrapper_attrs)
-        _emit_item_xml(
-            wrapper_el,
-            child,
-            canvas_mode=canvas_mode,
-            is_canvas_root=False,
-            use_uuid_for_descendants=use_uuid_for_descendants or is_canvas_root,
-        )
+    _emit_children_xml(obj_el, item.children, mode=mode)
 
     # 5. <signal> elements (omitted on canvas export)
-    if not canvas_mode:
+    if mode is _XmlEmitMode.CANONICAL:
         for sig in item.signals:
             ElementTree.SubElement(obj_el, 'signal', dict(sig))
+
+
+def _build_interface_element(requires: dict[str, str]) -> ElementTree.Element:
+    """Create an ``<interface>`` element populated with ``<requires>`` children."""
+    interface = ElementTree.Element('interface')
+    for lib, version in requires.items():
+        ElementTree.SubElement(interface, 'requires', {'lib': lib, 'version': version})
+    return interface
+
+
+def _format_xml_tree(tree: ElementTree.ElementTree) -> str:
+    """Format an indented XML tree with the canonical UTF-8 XML declaration."""
+    body = ElementTree.tostring(
+        tree.getroot(),
+        encoding='unicode',
+        method='xml',
+        xml_declaration=False,
+        short_empty_elements=True,
+    )
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n{body}\n'
+
+
+def _insert_child_at(parent: Item, item: Item, index: int | None) -> None:
+    """Insert ``item`` into ``parent.children`` at clamped ``index`` (or append)."""
+    if index is None or index < 0 or index >= len(parent.children):
+        parent.children.append(item)
+    else:
+        parent.children.insert(index, item)
 
 
 @dataclass
@@ -437,7 +485,7 @@ class Document:
         cls,
         path: Path | str,
         *,
-        blueprint_runner: BlueprintRunner | None = None,
+        blueprint_runner: _BlueprintRunner | None = None,
     ) -> Document:
         """Load a Display from a ``.ui`` XML or ``.blp`` Blueprint file.
 
@@ -510,6 +558,13 @@ class Document:
                     f'Container {parent.object_class!r} is at capacity ({spec.max_children})'
                 )
 
+    def _require_item(self, item_uuid: str, *, label: str = 'item') -> Item:
+        """Return the registered :class:`Item` for ``item_uuid`` or raise :class:`KeyError`."""
+        item = self.registry.get(item_uuid)
+        if item is None:
+            raise KeyError(f'Unknown {label} UUID: {item_uuid!r}')
+        return item
+
     def get_item(self, item_uuid: str) -> Item | None:
         """Return the :class:`Item` registered under ``item_uuid``, or ``None``.
 
@@ -539,9 +594,7 @@ class Document:
         :raises KeyError: If ``item_uuid`` is not registered.
         :raises ValueError: If ``new_id`` is non-empty and already used by another item.
         """
-        item = self.registry.get(item_uuid)
-        if item is None:
-            raise KeyError(f'Unknown item UUID: {item_uuid!r}')
+        item = self._require_item(item_uuid)
         if new_id:
             existing = self.get_item_by_id(new_id)
             if existing is not None and existing is not item:
@@ -600,9 +653,7 @@ class Document:
         :raises KeyError: If ``parent_uuid`` is unknown.
         :raises ValueError: If parent is not a container, is at capacity, or ``obj_id`` duplicates an existing ID.
         """
-        parent = self.registry.get(parent_uuid)
-        if parent is None:
-            raise KeyError(f'Unknown parent UUID: {parent_uuid!r}')
+        parent = self._require_item(parent_uuid, label='parent')
         self._check_container_accepts_child(parent)
         if obj_id and self.get_item_by_id(obj_id) is not None:
             raise ValueError(f'Duplicate XML id: {obj_id!r}')
@@ -628,19 +679,14 @@ class Document:
         :raises KeyError: If ``parent_uuid`` is unknown.
         :raises ValueError: If ``item`` is already parented, has duplicate UUID/ID, or parent rejects child.
         """
-        parent = self.registry.get(parent_uuid)
-        if parent is None:
-            raise KeyError(f'Unknown parent UUID: {parent_uuid!r}')
+        parent = self._require_item(parent_uuid, label='parent')
         if item.parent is not None:
             raise ValueError(f'Item {item.uuid!r} is already attached to a parent')
         self._check_container_accepts_child(parent, incoming_child_name=item.child_name)
         self._validate_subtree_for_register(item)
 
         item.parent = parent
-        if index is None or index < 0 or index >= len(parent.children):
-            parent.children.append(item)
-        else:
-            parent.children.insert(index, item)
+        _insert_child_at(parent, item, index)
         self._register_subtree(item)
 
     def remove_item(self, item_uuid: str) -> tuple[Item, Item, int]:
@@ -651,9 +697,7 @@ class Document:
         :raises KeyError: If ``item_uuid`` is unknown.
         :raises ValueError: If ``item_uuid`` refers to a top-level object.
         """
-        item = self.registry.get(item_uuid)
-        if item is None:
-            raise KeyError(f'Unknown item UUID: {item_uuid!r}')
+        item = self._require_item(item_uuid)
         if item.parent is None:
             raise ValueError(f'Cannot remove top-level object {item_uuid!r}')
 
@@ -684,12 +728,8 @@ class Document:
         :raises KeyError: If ``item_uuid`` or ``new_parent_uuid`` is unknown.
         :raises ValueError: On top-level move, cycle, non-container target, or capacity overflow.
         """
-        item = self.registry.get(item_uuid)
-        if item is None:
-            raise KeyError(f'Unknown item UUID: {item_uuid!r}')
-        new_parent = self.registry.get(new_parent_uuid)
-        if new_parent is None:
-            raise KeyError(f'Unknown parent UUID: {new_parent_uuid!r}')
+        item = self._require_item(item_uuid)
+        new_parent = self._require_item(new_parent_uuid, label='parent')
         if item.parent is None:
             raise ValueError(f'Cannot reparent top-level object {item_uuid!r}')
 
@@ -716,10 +756,7 @@ class Document:
         elif new_parent.object_class != old_parent.object_class:
             item.layout.clear()
 
-        if index is None or index < 0 or index >= len(new_parent.children):
-            new_parent.children.append(item)
-        else:
-            new_parent.children.insert(index, item)
+        _insert_child_at(new_parent, item, index)
 
     @staticmethod
     def parse_translate(transform: str | None) -> tuple[float, float]:
@@ -756,9 +793,7 @@ class Document:
         :raises KeyError: If ``item_uuid`` is unknown.
         :raises ValueError: If ``item`` has no parent or its parent is not free-positioned.
         """
-        item = self.registry.get(item_uuid)
-        if item is None:
-            raise KeyError(f'Unknown item UUID: {item_uuid!r}')
+        item = self._require_item(item_uuid)
         if item.parent is None or not is_free_positioned(item.parent.object_class):
             parent_cls = item.parent.object_class if item.parent is not None else None
             raise ValueError(
@@ -788,9 +823,7 @@ class Document:
         :param attrs: Optional replacement XML attribute dict for scalar properties.
         :raises KeyError: If ``item_uuid`` is unknown.
         """
-        item = self.registry.get(item_uuid)
-        if item is None:
-            raise KeyError(f'Unknown item UUID: {item_uuid!r}')
+        item = self._require_item(item_uuid)
         target = item.layout if is_layout else item.properties
         if value is None:
             target.pop(prop_name, None)
@@ -809,11 +842,9 @@ class Document:
 
         :returns: Canonical GTK 4 ``<interface>`` XML tree.
         """
-        interface = ElementTree.Element('interface')
-        for lib, version in self.requires.items():
-            ElementTree.SubElement(interface, 'requires', {'lib': lib, 'version': version})
+        interface = _build_interface_element(self.requires)
         for obj in self.objects:
-            _emit_item_xml(interface, obj, canvas_mode=False)
+            _emit_item_xml(interface, obj, mode=_XmlEmitMode.CANONICAL)
         tree = ElementTree.ElementTree(interface)
         ElementTree.indent(tree, space='  ')
         return tree
@@ -823,15 +854,7 @@ class Document:
 
         :returns: Formatted XML string with ``<?xml version="1.0" encoding="UTF-8"?>`` and trailing newline.
         """
-        tree = self.to_xml()
-        body = ElementTree.tostring(
-            tree.getroot(),
-            encoding='unicode',
-            method='xml',
-            xml_declaration=False,
-            short_empty_elements=True,
-        )
-        return f'<?xml version="1.0" encoding="UTF-8"?>\n{body}\n'
+        return _format_xml_tree(self.to_xml())
 
     def to_canvas_xml(self, root_class: str) -> str:
         """Export side-effect-free XML tailored for ``Gtk.Builder`` design-canvas preview.
@@ -844,45 +867,23 @@ class Document:
         :param root_class: Mimic GType class name for the preview root (e.g. ``'MimicGtkWindow'``).
         :returns: Canvas-ready XML string.
         """
-        interface = ElementTree.Element('interface')
-        for lib, version in self.requires.items():
-            ElementTree.SubElement(interface, 'requires', {'lib': lib, 'version': version})
-
+        interface = _build_interface_element(self.requires)
         primary_root = self.root
         for obj in self.objects:
             if obj is primary_root:
-                _emit_item_xml(
-                    interface,
-                    obj,
-                    canvas_mode=True,
-                    is_canvas_root=True,
-                    canvas_root_class=root_class,
-                )
+                _emit_canvas_root_xml(interface, obj, root_class)
             else:
-                _emit_item_xml(
-                    interface,
-                    obj,
-                    canvas_mode=True,
-                    is_canvas_root=False,
-                    use_uuid_for_descendants=False,
-                )
+                _emit_item_xml(interface, obj, mode=_XmlEmitMode.CANVAS_SIBLING)
 
         tree = ElementTree.ElementTree(interface)
         ElementTree.indent(tree, space='  ')
-        body = ElementTree.tostring(
-            tree.getroot(),
-            encoding='unicode',
-            method='xml',
-            xml_declaration=False,
-            short_empty_elements=True,
-        )
-        return f'<?xml version="1.0" encoding="UTF-8"?>\n{body}\n'
+        return _format_xml_tree(tree)
 
     def save_to_file(
         self,
         path: Path | str | None = None,
         *,
-        blueprint_runner: BlueprintRunner | None = None,
+        blueprint_runner: _BlueprintRunner | None = None,
     ) -> Path:
         """Atomically write this document to a ``.ui`` XML or ``.blp`` Blueprint file.
 
