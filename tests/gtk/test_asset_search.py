@@ -175,8 +175,8 @@ class TestDisplayAssetSearch(GtkTestCase):
 
             self.assertIsNotNone(sym.frames)
             self.assertIsNotNone(sym.image)
-            self.assertEqual(plot.info['specs'].get('x-label'), 'Time')
-            self.assertEqual(plot_missing.info['specs'], {})
+            self.assertEqual(plot.spec.x_label, 'Time')
+            self.assertTrue(plot_missing.spec.is_empty)
 
     def test_display_button_and_menu_item_open_sibling_displays(self) -> None:
         """``DisplayButton`` and ``DisplayMenuItem`` resolve related displays in parent display's folder."""

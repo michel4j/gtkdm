@@ -19,7 +19,6 @@ import cairo
 import gi
 import matplotlib
 import numpy
-import yaml
 
 from math import atan2, pi, cos, sin, ceil
 
@@ -30,10 +29,8 @@ from gi.repository import Gtk, GObject, Gdk, Gio, GdkPixbuf, GLib, PangoCairo, P
 matplotlib.use('Gtk4Agg')
 
 from matplotlib.backends.backend_gtk4agg import FigureCanvasGTK4Agg as FigureCanvas
-from matplotlib.figure import Figure
-from matplotlib.style import context as style_context
 
-from . import colors, loader, utils, version, PLUGIN_DIR
+from . import charts, colors, loader, utils, version, PLUGIN_DIR
 from .binding import MultiPVBinding, PVBinding, format_value
 from .channels import Alarm as ChannelAlarm, is_live_channel_factory
 from .gtk_binding import apply_alarm_classes, attach_widget
@@ -2844,11 +2841,9 @@ class HideSwitch(Gtk.Box):
         # self.btn.set_active(self.default)
 
 
-Y_AXIS_OFFSET = 60
-AXIS_SPACE = 0.92
-
-
 class Plot(Gtk.Box):
+    """Embedded Display widget rendering live XY or strip-mode plots via :mod:`gtkdm.charts`."""
+
     __gtype_name__ = 'Plot'
 
     scheme = GObject.Property(type=str, default="default", nick='Plot Style')
@@ -2873,97 +2868,48 @@ class Plot(Gtk.Box):
         self.connect('unrealize', self._on_unrealize)
         self.figure = None
         self.canvas = None
-        self.info = {
-            'specs': {},
-            'data': [],
-            'plots': [],
-            'axes': {},
-            'selectors': []
-        }
+        self.controller: charts.EmbeddedPlotController | None = None
+        self.spec: charts.PlotSpec = charts.PlotSpec()
+        self.samplers: list[StripSampler | XYSampler] = []
 
     def _on_unrealize(self, *_args):
-        for data in self.info['data']:
-            data.destroy()
-        self.info['data'].clear()
+        for sampler in self.samplers:
+            sampler.destroy()
+        self.samplers.clear()
 
-    def load_specs(self):
-        if not self.specs.strip():
-            return {}
-
-        full_spec_path = Manager.find_display(self.specs, root_path=Manager.get_display_dirs(self))
+    def load_specs(self) -> charts.PlotSpec:
+        """Resolve and parse the ``.plot`` specification file with widget macros."""
+        if not self.specs or not self.specs.strip():
+            return charts.PlotSpec()
+        full_spec_path = Manager.find_display(
+            self.specs,
+            root_path=Manager.get_display_dirs(self),
+        )
         if not full_spec_path:
             logger.error(f'Plot specification file not found: {self.specs}')
-            return {}
-        spec_file = Path(full_spec_path)
-        if spec_file.exists():
-            with open(spec_file, 'r') as fobj:
-                try:
-                    specs = yaml.safe_load(fobj)
-                except yaml.YAMLError as err:
-                    logger.error('Invalid File Format')
-                    specs = {}
-        else:
-            specs = {}
-
-        macros = loader.parse_macro_spec(self.macros)
-        if macros:
-
-            for field in ['x-label', 'y-label', 'y1-label', 'y2-label']:
-                if field in specs:
-                    specs[field] = specs[field].format(**macros)
-            for group in specs.get('series', []):
-                if 'x-data' in group:
-                    group['x-data'] = group['x-data'].format(**macros)
-
-                for item in group['y-data']:
-                    for field in ['y', 'style', 'label', 'y1', 'y2']:
-                        if field in item:
-                            item[field] = item[field].format(**macros)
-        return specs
-
-    def setup_axes(self, count):
-        specs = self.info['specs']
-
-        host = self.figure.add_subplot()
-        host.set_xlim(*specs.get('x-limits', (None, None)))
-        original_pos = host.get_position()
-        host.set_position((0.1, original_pos.y0, 0.88, original_pos.height))
-        self.info['axes']['y'] = host
-
-        for i in range(1, min(count, 3)):
-            axis = host.twinx()
-            axis.spines["right"].set_position(("outward", Y_AXIS_OFFSET * (i - 1)))
-            axis.xaxis.set_ticks([])
-            self.info['axes'][f'y{i}'] = axis
-
-        for key in ["y", "y1", "y2"]:
-            axis = self.info['axes'].get(key)
-            if not axis: continue
-            self.info['axes'][key].set_ylabel(specs.get(f'{key}-label', None))
-            axis.set_ylim(*specs.get(f'{key}-limits', (None, None)))
-
-        if self.strip_plot:
-            host.set_xlabel(datetime.now().strftime("%b %d, %H:%M:%S"), loc='right')
-        elif self.info['specs'].get('x-label'):
-            host.set_xlabel(self.info['specs'].get('x-label'), loc='center')
+            return charts.PlotSpec()
+        return charts.load_plot_spec(full_spec_path, macros=self.macros)
 
     def on_realize(self, obj):
-        self.info['specs'] = self.load_specs()
-        specs = self.info['specs']
-        y_axes = {item.get('axis', 'y') for group in specs.get('series', []) for item in group['y-data']}
-
-        # with plt.xkcd():
-        with style_context(self.scheme):
-            self.figure = Figure(dpi=self.dpi)
-            self.figure.set_constrained_layout(True)
-            self.canvas = FigureCanvas(self.figure)
-            self.setup_axes(len(y_axes))
-
+        self.spec = self.load_specs()
+        self.controller = charts.EmbeddedPlotController(
+            self.spec,
+            scheme=self.scheme,
+            dpi=self.dpi,
+            line_width=self.line_width,
+            marker_size=self.marker_size,
+            strip_plot=self.strip_plot,
+            legend=self.legend,
+            y_margin=self.y_margin,
+            waterfall=self.waterfall,
+        )
+        self.figure = self.controller.figure
+        self.canvas = FigureCanvas(self.figure)
         self.canvas.set_hexpand(True)
         self.canvas.set_vexpand(True)
         self.append(self.canvas)
 
-        if specs:
+        if not self.spec.is_empty and is_live_channel_factory():
             if self.strip_plot:
                 data_class = StripSampler
                 data_args = {'period': self.period}
@@ -2971,79 +2917,27 @@ class Plot(Gtk.Box):
                 data_class = XYSampler
                 data_args = {'buffer': self.buffer}
 
-            handles = []
-            for i, group in enumerate(specs['series']):
-                data_names = [] if self.strip_plot else [group.get('x-data', "#")]
-                artists = []
-                selectors = []
-                for item in group['y-data']:
-                    data_names.append(item['y'])
-                    axis = self.info['axes'][item.get('axis', 'y')]
-                    item.get("style", "-")
-
-                    ln, = axis.plot(
-                        [], [], item.get("style", "-"),
-                        ms=self.marker_size,
-                        lw=self.line_width,
-                        label=item.get('label', item["y"])
-                    )
-                    artists.append(ln)
-                    selectors.append({'y': 0, 'y1': 1, 'y2': 2}[item.get('axis', 'y')])
-                self.info['plots'].append(artists)
-                self.info['selectors'].append(numpy.array(selectors))
-                handles.extend(artists)
-                if is_live_channel_factory():
-                    data = data_class(
-                        *data_names,
-                        **data_args,
-                        sample_freq=self.sample,
-                        refresh_freq=self.refresh,
-                        dispatch=GLib.idle_add,
-                    )
-                    self.info['data'].append(data)
-                    data.add_listener(lambda sampler, idx=i: self.on_data_changed(sampler, idx))
-
-        if self.legend:
-            self.figure.legend(loc="outside upper right", frameon=False, mode="expand", ncol=4, borderaxespad=0)
+            for i, group in enumerate(self.spec.series):
+                data_names = [] if self.strip_plot else [group.x_data]
+                data_names.extend(item.y for item in group.y_data)
+                data = data_class(
+                    *data_names,
+                    **data_args,
+                    sample_freq=self.sample,
+                    refresh_freq=self.refresh,
+                    dispatch=GLib.idle_add,
+                )
+                self.samplers.append(data)
+                data.add_listener(lambda sampler, idx=i: self.on_data_changed(sampler, idx))
 
     def on_data_changed(self, plot, i):
-        artists = self.info['plots'][i]
-        selectors = self.info['selectors'][i]
-        x_data = plot.x_data()
-        y_data = plot.y_data()
-        if x_data is None or y_data is None:
+        if self.controller is None:
             return
-
-        if self.waterfall:
-            y_data = numpy.cumsum(y_data[::-1,:], axis=0)[::-1,:]
-
-        for j in range(plot.count - 1):
-            ln = artists[j]
-            ln.set_data(x_data, y_data[:, j])
-
-        # update x-limits if not explicitly set
-        if self.strip_plot:
-            # update x-limits if not explicitly set
-            xmin, xmax = -plot.period, 0
-            if xmin != xmax:
-                self.info['axes']['y'].set_xlim(xmin, xmax)
-        elif not self.info['specs'].get('x-limits') and not numpy.isnan(x_data).all():
-            vx_min, vx_max = numpy.nanmin(x_data), numpy.nanmax(x_data)
-            if vx_min != vx_max:
-                self.info['axes']['y'].set_xlim(vx_min, vx_max)
-
-        # y-limits are special, update them based on all children
-        axis_names = ["y", "y1", "y2"]
-        for k in numpy.unique(selectors):
-            axis = self.info['axes'][axis_names[k]]
-            sel = (selectors == k)
-            if not self.info['specs'].get('y-limits') and not numpy.isnan(y_data[:, sel]).all():
-                vy_min, vy_max = numpy.nanmin(y_data[:, sel]), numpy.nanmax(y_data[:, sel])
-                dev = numpy.nanstd(y_data[:, sel])
-                if vy_min != vy_max or dev > 0:
-                    axis.set_ylim(vy_min - self.y_margin * dev, vy_max + self.y_margin * dev)
-
-        if self.strip_plot:
-            self.info['axes']["y"].set_xlabel(datetime.now().strftime("%b %d, %H:%M:%S"), loc='right')
-
-        self.canvas.draw_idle()
+        updated = self.controller.update_series(
+            i,
+            plot.x_data(),
+            plot.y_data(),
+            period=getattr(plot, 'period', None),
+        )
+        if updated and self.canvas is not None:
+            self.canvas.draw_idle()

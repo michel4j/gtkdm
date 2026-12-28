@@ -85,8 +85,8 @@ class TestPlotAlignmentAndCleanup(GtkTestCase):
                 plot.props.specs = spec_path
                 plot.props.sample = 0.0
                 win = self.mount_widget(plot)
-                self.assertEqual(len(plot.info['data']), 1)
-                sampler = plot.info['data'][0]
+                self.assertEqual(len(plot.samplers), 1)
+                sampler = plot.samplers[0]
                 self.assertIsNone(sampler._thread)
 
                 pv_x.emit_active(True)
@@ -95,7 +95,7 @@ class TestPlotAlignmentAndCleanup(GtkTestCase):
                 pv_y.emit_change(8.5)
                 self.pump_events()
 
-                line = plot.info['plots'][0][0]
+                line = plot.controller.plot_groups[0][0]
                 self.assertEqual(list(line.get_xdata()), [2.0])
                 self.assertEqual(list(line.get_ydata()), [8.5])
 

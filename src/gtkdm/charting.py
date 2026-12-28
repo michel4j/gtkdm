@@ -1,211 +1,49 @@
-from __future__ import annotations
+"""GTK 4 standalone Strip Chart window, toolbar, legend, and configuration dialogs.
 
-import os
-import re
-import bisect
+Thin UI shell delegating spec loading/saving, margin/cursor math, archival
+export, and headless Matplotlib multi-axis management to :mod:`gtkdm.charts`.
+"""
+
+from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from typing import Any, Mapping
+
 import gi
-import yaml
-import numpy
-import pandas
-import cairo
 
 gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
 gi.require_version('Adw', '1')
-gi.require_version('PangoCairo', "1.0")
-from gi.repository import Adw, Gtk, GObject, Gio, GLib, Pango, Gdk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from matplotlib.backends.backend_gtk4agg import FigureCanvasGTK4Agg as FigureCanvas
-from matplotlib.backends.backend_gtk4 import NavigationToolbar2GTK4 as NavigationToolbar
 from matplotlib.backend_tools import Cursors
-from matplotlib.figure import Figure
-from matplotlib import pyplot
+from matplotlib.backends.backend_gtk4 import NavigationToolbar2GTK4 as NavigationToolbar
+from matplotlib.backends.backend_gtk4agg import FigureCanvasGTK4Agg as FigureCanvas
 
-from matplotlib.markers import MarkerStyle
-
-from . import colors, loader, version
+from . import charts, loader, version
+from .gui import Column, ColumnType, Form, FormField, Table, Validator
 from .timeseries import StripSampler
 from .utils import logger
-from .gui import Column, ColumnType, Table, Validator, FormField, Form
-
-STP_CONVERTERS = {
-    'Min': ('ymin', float),
-    'Max': ('ymax', float),
-    'Scale': ('log', lambda v: bool(int(v))),
-    'Precision': ('precision', int),
-    'PlotStatus': ('show', bool),
-    'Comment': ('comments', lambda v: str(v).strip("\"'")),
-    'Name': ('name', str),
-    'Timespan': ('period', float),
-    'NumSamples': ('samples', int),
-    'SampleInterval': ('sample_freq', lambda v: int(1/float(v))),
-    'RefreshInterval': ('refresh_freq', lambda v: int(1/float(v))),
-    'GridXon': ('x_grid', bool),
-    'GridYon': ('y_grid', bool),
-    'AxisYcolorStat': ('color_axis', bool),
-    'GraphLineWidth': ('line_width', lambda v: numpy.linspace(0, 3, 6)[int(v)+1]),
-    'Units': ('units', str),
-}
 
 
-def get_relative_path(path):
-    """
-    Get full path relative to the location of this module
-    :param path: relative path
-    :return: str
+def get_relative_path(path: str) -> str:
+    """Get full path relative to the location of this module.
+
+    :param path: Relative path under the ``gtkdm`` package directory.
+    :returns: Absolute path string.
     """
     return str(Path(__file__).parent.joinpath(path))
 
 
-def stp_to_spec(filename):
-    """
-    Load a StripTool STP file and return a plot specification
-
-    :param filename:
-    :return:
-    """
-    color_pattern = re.compile(r'^Strip\.Color\.(?P<key>\w+)\s+(?P<r>\d+)\s+(?P<g>\d+)\s+(?P<b>\d+)\s+$', re.MULTILINE)
-    curve_pattern = re.compile(r'^Strip\.Curve\.(?P<curve>\d+)\.(?P<key>\w+)(?P<value>[^\n]*?)$', re.MULTILINE)
-    option_pattern = re.compile(r'^Strip\.(?:(Time)|(Option))\.(?P<key>\w+)(?P<value>[^\n]*?)$', re.MULTILINE)
-    with open(filename, 'r') as fobj:
-        data = fobj.read()
-    stp_colors = {
-        item[0].lower(): colors.str_to_hex(item[1:], bits=16)
-        for item in color_pattern.findall(data)
-    }
-
-    info = {
-        'options': {'dark': False},
-        'plots': [{} for _ in range(10)]
-    }
-
-    if colors.darker(stp_colors['background'], stp_colors['foreground']):
-        info['options']['dark'] = True
-
-    for m in curve_pattern.finditer(data):
-        item = m.groupdict()
-        key, clean_func = STP_CONVERTERS.get(item['key'])
-        info['plots'][int(item['curve'])][key] = clean_func(item['value'].strip())
-
-    for m in option_pattern.finditer(data):
-        item = m.groupdict()
-        if not item['key'] in STP_CONVERTERS: continue
-        key, clean_func = STP_CONVERTERS.get(item['key'])
-        info['options'][key] = clean_func(item['value'])
-
-    # Transfer colors from to curves
-    for i in range(10):
-        info['plots'][i]['color'] = stp_colors[f'color{i+1}']
-    info['plots'] = list(filter(lambda item: item.get('name', '').strip(), info['plots']))
-    return info
-
-
-def plt_to_spec(filename):
-    with open(filename, 'r') as fobj:
-        info = yaml.safe_load(fobj)
-    return info
-
-def get_margins(n, sig=1):
-    """
-    Calculate the margins for the given number of plots
-    :param n: Number of plots
-    :param sig: single number of standard deviations, plots will be offset to avoid overlap.
-    :return: 2D array consisting of pairs of values which are the numbers of standard deviations on each side.
-    """
-    y = numpy.arange(n)
-    step = (sig*2)/(n+1)
-    margins = step*numpy.column_stack((-(y+1), n-y))
-    return margins
-
-
-def _get_valid_y_values(x, y_data, x_range):
-    valid = ~numpy.isnan(x)
-    if x_range is not None:
-        valid = valid & (x >= x_range[0]) & (x <= x_range[1])
-    return y_data[valid, :]
-
-
-def stack_margins(
-    x: numpy.ndarray,
-    y_data: numpy.ndarray,
-    x_range: tuple[float, float] | None = None,
-    padding: float = 0.05
-) -> list[tuple[float, float]]:
-    """
-    Calculate the stack margins for the given x data and y_data for waterfall plot
-    :param x: shared x-axis array
-    :param y_data: y-axis array
-    :param x_range: range of x-axis to consider
-    :param padding: Vertical buffer between plots as a fraction of range
-    :return: list of tuples of  ymin, ymax margins
-    """
-    norm_ydata = _get_valid_y_values(x, y_data, x_range)
-    num_values, num_plots = norm_ydata.shape
-    offsets = numpy.zeros((num_plots, ))
-    scales = numpy.ones((num_plots, ))
-    skyline = numpy.zeros((num_values,))
-
-    for i in range(num_plots):
-        y = norm_ydata[:, i]
-        # normalize this plot
-        y_min, y_max = numpy.nanmin(y), numpy.nanmax(y)
-        offsets[i] = y_min
-        if y_max > y_min:
-            scales[i] = 1 / (y_max - y_min)
-        y = (y - offsets[i]) * scales[i]
-
-        # place over skyline
-        shift = numpy.nanmax((skyline - y)) + padding
-        offsets[i] -= shift / scales[i]    # adjust and transform offset to unscaled units
-
-        # update skyline
-        skyline[:] = y + shift
-
-    # pad skyline to get top margin
-    top_margin = numpy.nanmax(skyline) + padding
-
-    return [
-        (offsets[i],  (top_margin / scales[i]) + offsets[i])
-        for i in range(num_plots)
-    ]
-
-
-def standard_margins(
-        x: numpy.ndarray,
-        y_data: numpy.ndarray,
-        x_range: tuple[float, float] | None = None,
-        deviations: float = 1.0
-) -> list[tuple[float, float]]:
-    """
-    Calculate the margins for the given x data and y_data based on the number of standard deviations
-    :param x: shared x-axis array
-    :param y_data: y-axis array
-    :param x_range: range of x-axis to consider
-    :param deviations: Number of standard deviations for each plot
-    :return: list of tuples of  ymin, ymax margins
-    """
-
-    y_values = _get_valid_y_values(x, y_data, x_range)
-    num_values, num_plots = y_values.shape
-    means = means[:] = numpy.mean(y_values, axis=0)
-    stds = numpy.std(y_values, axis=0) * deviations
-
-    return [
-        (means[i] - stds[i],  means[i] + stds[i])
-        for i in range(num_plots)
-    ]
-
-
 PAUSE_ICONS = {
-    False:  "media-playback-pause",
-    True:   "media-playback-start",
+    False: 'media-playback-pause',
+    True: 'media-playback-start',
 }
 
 
 class ChartToolbar(NavigationToolbar):
+    """GTK 4 Matplotlib navigation toolbar extended with Strip Chart controls."""
 
     toolitems = (
         ('Open', 'Open Chart/Data', 'document-open', 'open_chart'),
@@ -226,12 +64,17 @@ class ChartToolbar(NavigationToolbar):
         ('Configure', 'Configure The Chart', 'document-properties', 'configure'),
     )
 
-    def __init__(self, canvas, window):
+    def __init__(self, canvas: FigureCanvas, window: ChartWindow) -> None:
+        """Attach Strip Chart action buttons to ``canvas`` and ``window``.
+
+        :param canvas: Matplotlib GTK 4 figure canvas.
+        :param window: Owning :class:`ChartWindow`.
+        """
         super().__init__(canvas)
         self.chart = window
         self.paused = False
         self.panning = False
-        self.widgets = {}
+        self.widgets: dict[str, Gtk.Widget] = {}
         self.scale = 1
         self.max_scale = 10
 
@@ -241,45 +84,60 @@ class ChartToolbar(NavigationToolbar):
                 btn.set_icon_name(f'{icon_base}-symbolic')
                 self.widgets[name] = btn
 
-    def configure(self, btn):
+    def configure(self, btn) -> None:
+        """Open the Strip Chart configuration dialog."""
         self.chart.configure()
 
-    def pause(self, btn):
+    def pause(self, btn) -> None:
+        """Toggle live plot updates and swap the pause/play icon."""
         self.paused = not self.paused
         icon_name = f'{PAUSE_ICONS[self.paused]}-symbolic'
         btn.set_icon_name(icon_name)
         self.chart.pause(self.paused)
 
-    def pan(self, *args):
+    def pan(self, *args) -> None:
+        """Toggle Matplotlib pan mode and update pointer cursor."""
         self.panning = not self.panning
         self.chart.set_cursor(Cursors.HAND if self.panning else None)
         super().pan(*args)
 
-    def save_data(self, btn):
+    def save_data(self, btn) -> None:
+        """Open the archival data export dialog."""
         self.chart.save_data()
 
-    def save_plot(self, btn):
+    def save_plot(self, btn) -> None:
+        """Open the ``.plt`` specification save dialog."""
         self.chart.save_plot()
 
-    def save_image(self, btn):
+    def save_image(self, btn) -> None:
+        """Open the PNG image export dialog."""
         self.chart.save_image()
 
-    def reset_plot(self, btn):
+    def reset_plot(self, btn) -> None:
+        """Reset chart X/Y limits to their baseline specification."""
         self.chart.reset()
 
-    def open_chart(self, btn):
+    def open_chart(self, btn) -> None:
+        """Open a ``.plt`` or ``.stp`` specification file."""
         self.chart.open_chart()
 
-    def scale_diverge(self, btn):
+    def scale_diverge(self, btn) -> None:
+        """Increase standard-deviation auto-scale factor."""
         self.set_scale(min(self.scale + 1, self.max_scale))
 
-    def scale_converge(self, btn):
+    def scale_converge(self, btn) -> None:
+        """Decrease standard-deviation auto-scale factor."""
         self.set_scale(max(self.scale - 1, 1))
 
-    def stack(self, btn):
+    def stack(self, btn) -> None:
+        """Apply waterfall skyline stacking to all traces."""
         self.chart.stack()
 
-    def set_scale(self, scale=1):
+    def set_scale(self, scale: int = 1) -> None:
+        """Set auto-scale deviation multiplier and update button sensitivity.
+
+        :param scale: Deviation multiplier in ``[1, max_scale]``.
+        """
         self.scale = scale
         self.widgets['Diverge'].set_sensitive(self.scale < self.max_scale)
         self.widgets['Converge'].set_sensitive(self.scale > 1)
@@ -289,7 +147,22 @@ class ChartToolbar(NavigationToolbar):
 class LegendItem(Gtk.Box):
     """Legend entry displaying a PV name/comment and live formatted value."""
 
-    def __init__(self, name, color, units=None, comments='', on_copy=None):
+    def __init__(
+        self,
+        name: str,
+        color: str,
+        units: str | None = None,
+        comments: str = '',
+        on_copy=None,
+    ) -> None:
+        """Initialize a legend row for a Strip Chart series.
+
+        :param name: Process Variable name.
+        :param color: Hex trace color.
+        :param units: Optional engineering units suffix.
+        :param comments: Optional human-readable label overriding ``name``.
+        :param on_copy: Optional callback invoked on middle-click with ``name``.
+        """
         super().__init__(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         self.label = Gtk.Label(xalign=0.0, hexpand=True)
         self.value = Gtk.Label(xalign=1.0, hexpand=True)
@@ -297,7 +170,7 @@ class LegendItem(Gtk.Box):
         self.append(self.label)
         self.append(self.value)
 
-        self.info = {}
+        self.info: dict[str, Any] = {}
         self.set_info(name=name, color=color, units=units, comments=comments)
         self.selected = False
 
@@ -316,12 +189,12 @@ class LegendItem(Gtk.Box):
         self.add_controller(gesture)
         self._copy_gesture = gesture
 
-    def set_info(self, **kwargs):
+    def set_info(self, **kwargs) -> None:
+        """Update legend label, tooltip, color, and unit metadata."""
         self.info.update(kwargs)
         color = self.info.get('color', '#000')
         name = self.info.get('name', '').strip()
-        units = self.info.get('units')
-        comments = self.info.get('comments', '').strip()
+        comments = (self.info.get('comments') or '').strip()
         text = name if not comments else comments
         self.label.set_ellipsize(Pango.EllipsizeMode.END)
         self.label.set_markup(f'<span color="{color}">{text}</span>')
@@ -329,13 +202,17 @@ class LegendItem(Gtk.Box):
         self.set_tooltip_markup(f'<small>{name}</small>')
         self.name = name
 
-    def set_value(self, value):
+    def set_value(self, value: float) -> None:
+        """Update the formatted numeric reading displayed in the legend."""
         units = self.info.get('units')
         color = self.info.get('color', '#000')
         suffix = '' if not units else f' {units}'
-        self.value.set_markup(f'<span color="{color}"><small><tt>{value:g}{suffix}</tt></small></span>')
+        self.value.set_markup(
+            f'<span color="{color}"><small><tt>{value:g}{suffix}</tt></small></span>'
+        )
 
-    def select(self, state):
+    def select(self, state: bool) -> None:
+        """Toggle the ``selected`` CSS class on the legend label."""
         self.selected = state
         if self.selected:
             self.label.add_css_class('selected')
@@ -344,6 +221,7 @@ class LegendItem(Gtk.Box):
 
 
 class ChartConfigTable(Table):
+    """Editable ``Gtk.ColumnView`` table for Strip Chart series rows."""
 
     Columns = {
         'name': Column(title='PV Name', type=ColumnType.TEXT, text='{}', expand=True, editable=True, min_width=200),
@@ -363,6 +241,8 @@ class ChartConfigTable(Table):
 
 @Gtk.Template.from_file(get_relative_path('resources/chart-config.ui'))
 class ChartConfig(Gtk.Window):
+    """GTK 4 template window for editing Strip Chart options and series."""
+
     __gtype_name__ = 'ChartConfig'
 
     cancel_button = Gtk.Template.Child()
@@ -381,7 +261,10 @@ class ChartConfig(Gtk.Window):
 
 
 class ConfigForm(Form):
-    def __init__(self, form):
+    """Validated form wrapper binding :class:`ChartConfig` option widgets."""
+
+    def __init__(self, form: ChartConfig) -> None:
+        """Bind option entry/spin/toggle widgets to typed validators."""
         super().__init__(
             fields=(
                 FormField('period', form.period_entry, Validator.Float(default=2, fmt='{:0.0f}')),
@@ -395,7 +278,8 @@ class ConfigForm(Form):
             )
         )
 
-    def monitor_changes(self, field, name, value):
+    def monitor_changes(self, field, name, value) -> None:
+        """Propagate validated field edits."""
         super().monitor_changes(field, name, value)
 
 
@@ -410,10 +294,14 @@ class ChartWindow(Adw.ApplicationWindow):
     y_grid = GObject.Property(type=bool, default=False, nick='Show Y-Grid Lines')
     dark = GObject.Property(type=bool, default=False, nick='Dark Mode')
 
-    def __init__(self, title=None, *args, **kwargs):
+    def __init__(self, title: str | None = None, *args, **kwargs) -> None:
+        """Construct the Strip Chart window chrome, canvas, toolbar, and legend.
+
+        :param title: Optional chart filename or label shown in the header bar.
+        """
         super().__init__(*args, **kwargs)
         self.header = Adw.HeaderBar()
-        title_text = f"GtkDM Chart - {title}" if title else "GtkDM Chart"
+        title_text = f'GtkDM Chart - {title}' if title else 'GtkDM Chart'
         self.header.set_title_widget(Gtk.Label(label=title_text, css_classes=['title']))
 
         button = Gtk.MenuButton(icon_name='open-menu-symbolic')
@@ -423,7 +311,6 @@ class ChartWindow(Adw.ApplicationWindow):
         self.header.pack_start(logo)
         self.add_css_class('gtkdm')
 
-        # prepare application menu
         self._popover = Gtk.Popover()
         button.set_popover(self._popover)
         menu_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -447,8 +334,8 @@ class ChartWindow(Adw.ApplicationWindow):
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
         hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, hexpand=True, vexpand=True)
 
-        self.figure = Figure(dpi=80)
-        self.figure.set_tight_layout(True)
+        self.controller = charts.StripChartController(dpi=80, marker_size=5.0)
+        self.figure = self.controller.figure
         self.canvas = FigureCanvas(self.figure)
         self.canvas.set_size_request(650, 550)
         self.canvas.set_hexpand(True)
@@ -472,39 +359,33 @@ class ChartWindow(Adw.ApplicationWindow):
         toolbar_view.set_content(vbox)
         self.set_content(toolbar_view)
         self.hbox = hbox
-        self.color_cycle = pyplot.rcParams['axes.prop_cycle'].by_key()['color']
-        # chart variables
-        self.activated = False
-        self.info = {
-            'specs': {},
-            'data': None,
-            'plots': [],
-            'axes': [],
-            'config': [],
-            'labels': [],
-            'tags': [],
-            'cursor': None,
-            'markers': [],
-            'yaxis': None,         # Which y-axis to show, defaults to the first curve
-            'colors': [],
-        }
-        self.marker_size = 5
-        self.data_src = None
+
+        self.color_cycle = charts.DEFAULT_COLOR_CYCLE
+        self.sampler: StripSampler | None = None
+        self.labels: list[LegendItem] = []
+        self.data_src: int | None = None
+
         self.settings = Gtk.Settings.get_default()
         self.bind_property(
-            'dark', self.settings, 'gtk_application_prefer_dark_theme',
-            GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
+            'dark',
+            self.settings,
+            'gtk_application_prefer_dark_theme',
+            GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE,
         )
         self.connect('unrealize', self._on_unrealize)
 
+    @property
+    def activated(self) -> bool:
+        """Return ``True`` once the first live data frame has been rendered."""
+        return self.controller.activated
+
     def _teardown_data(self) -> None:
         """Stop and close the active :class:`StripSampler` if present."""
-        old_data = self.info.get('data')
-        if old_data is not None:
-            old_data.close()
-            self.info['data'] = None
+        if self.sampler is not None:
+            self.sampler.close()
+            self.sampler = None
         self.data_src = None
-        self.activated = False
+        self.controller.activated = False
 
     def _on_unrealize(self, *_args) -> None:
         """Ensure sampler worker thread and channels are closed on unrealize."""
@@ -529,54 +410,43 @@ class ChartWindow(Adw.ApplicationWindow):
             dialog.set_filters(store)
         return dialog
 
-    def on_cursor_motion(self, event):
-        if event.inaxes and self.info['data'] and self.activated:
-            x_data = self.info['data'].x_data()
-            x = max(numpy.nanmin(x_data), min(event.xdata, numpy.nanmax(x_data)))
-            self.info['cursor'].set_linestyle('-')
-            finder = len(x_data) - bisect.bisect_right(x_data[::-1], x) - 1
-            self.info['cursor'].set_xdata([x_data[finder]])
-            markers = [finder]
+    def on_cursor_motion(self, event) -> None:
+        """Delegate pointer motion to :attr:`controller` and toggle legend highlight."""
+        x_data = self.sampler.x_data() if self.sampler is not None else None
+        x_val = event.xdata if event.inaxes else None
+        idx = self.controller.update_cursor(x_data, x_val)
+        if idx is not None:
             self.legend.add_css_class('finding')
         else:
-            self.info['cursor'].set_linestyle('none')
             self.legend.remove_css_class('finding')
-            markers = []
-
-        if markers != self.info['markers']:
-            self.info['markers'] = markers
-            for i, ln in enumerate(self.info['plots']):
-                ln.set_markevery(markers)
         self.canvas.draw_idle()
 
-    def on_legend_activated(self, listbox, row):
+    def on_legend_activated(self, listbox, row) -> None:
+        """Select or toggle the active Y-axis and legend row highlight."""
         index = row.get_index()
+        self.controller.select_y_axis(index)
+        for i, label in enumerate(self.labels):
+            label.select(i == index)
+        self.canvas.draw_idle()
 
-        self.info['yaxis'] = None if self.info['yaxis'] == index else index
-        for i, axis in enumerate(self.info['axes']):
-            is_visible = i == index
-            axis.yaxis.set_visible(is_visible)
-            axis.yaxis.grid(is_visible and self.y_grid)
+    def set_cursor(self, cursor: Cursors | None = None) -> None:
+        """Set the Matplotlib canvas pointer cursor."""
+        self.canvas.set_cursor(Cursors.POINTER if cursor is None else cursor)
 
-            self.info['labels'][i].select(is_visible)
-            width = 3*self.line_width if i == self.info['yaxis'] else self.line_width
-            self.info['plots'][i].set_linewidth(width)
-
-    def set_cursor(self, cursor: Cursors = None):
-        if cursor is None:
-            self.canvas.set_cursor(Cursors.POINTER)
-        else:
-            self.canvas.set_cursor(cursor)
-
-    def pause(self, state):
+    def pause(self, state: bool) -> None:
+        """Pause or resume live trace updates."""
         self.props.paused = state
 
-    def save_data(self):
+    def save_data(self) -> None:
+        """Prompt for an output path and archive live buffer data via :mod:`gtkdm.charts`."""
         filters = (
             {'name': 'HDF5', 'mime-type': 'application/x-hdf5', 'pattern': '*.h5'},
             {'name': 'CSV', 'mime-type': 'text/csv', 'pattern': '*.csv'},
-            {'name': 'Excel', 'mime-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-             'pattern': '*.xlsx'},
+            {
+                'name': 'Excel',
+                'mime-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'pattern': '*.xlsx',
+            },
         )
         dialog = self._build_file_dialog('Select File to Save', filters=filters)
 
@@ -586,21 +456,13 @@ class ChartWindow(Adw.ApplicationWindow):
             except Exception:
                 return
             filename = gfile.get_path() if gfile else None
-            if not filename or not self.info['data']:
-                return
-            df = pandas.DataFrame.from_records(self.info['data'].get_structured()).dropna(subset='time')
-            basename, ext = os.path.splitext(filename)
-            ext_low = ext.lower()
-            if ext_low in ('.h5', '.hdf5'):
-                df.to_hdf(f'{basename}.h5', 'data', complevel=9, complib='blosc:zstd')
-            elif ext_low == '.xlsx':
-                df.to_excel(f'{basename}.xlsx')
-            else:
-                df.to_csv(f'{basename}.csv')
+            if filename and self.sampler is not None:
+                charts.export_chart_data(self.sampler.get_structured(), filename)
 
         dialog.save(self, None, _on_save)
 
-    def save_image(self):
+    def save_image(self) -> None:
+        """Prompt for a PNG path and save the current figure image."""
         dialog = self._build_file_dialog(
             'Save Chart Image',
             filters=({'name': 'Portable Network Graphics', 'mime-type': 'image/png', 'pattern': '*.png'},),
@@ -617,7 +479,8 @@ class ChartWindow(Adw.ApplicationWindow):
 
         dialog.save(self, None, _on_save)
 
-    def save_plot(self):
+    def save_plot(self) -> None:
+        """Prompt for a ``.plt`` path and serialize the current chart specification."""
         dialog = self._build_file_dialog(
             'Save Chart Specification',
             filters=({'name': 'GtkDM Chart', 'pattern': '*.plt'},),
@@ -630,13 +493,12 @@ class ChartWindow(Adw.ApplicationWindow):
                 return
             filename = gfile.get_path() if gfile else None
             if filename:
-                root, _ext = os.path.splitext(filename)
-                with open(f'{root}.plt', 'w', encoding='utf-8') as fobj:
-                    yaml.dump(self.info['specs'], fobj, default_flow_style=False)
+                charts.save_plt_spec(self.controller.spec, filename)
 
         dialog.save(self, None, _on_save)
 
-    def open_chart(self):
+    def open_chart(self) -> None:
+        """Prompt for a ``.plt`` or ``.stp`` file and open it via :data:`Manager`."""
         dialog = self._build_file_dialog(
             'Open Chart Specification',
             filters=({'name': 'GtkDM Chart', 'patterns': ('*.plt', '*.stp')},),
@@ -653,199 +515,111 @@ class ChartWindow(Adw.ApplicationWindow):
 
         dialog.open(self, None, _on_open)
 
-    def reset(self):
-        plot = self.info['data']
+    def reset(self) -> None:
+        """Reset toolbar scale and restore baseline X/Y limits."""
         self.toolbar.set_scale(1)
-        if plot is None:
+        if self.sampler is None:
             return
+        self.controller.reset(self.sampler.x_data())
+        self.canvas.draw_idle()
 
-        specs = self.info['specs']
-
-        xmax = numpy.nanmax(plot.x_data())
-        xmin = xmax - specs['options']['period']
-        self.info['axes'][0].set_xlim(xmin, xmax)
-        margins = [
-            (item.get('orig_ymin', item['ymin']), item.get('orig_ymax', item['ymax']))
-            for item in specs.get('plots', [])
-        ]
-        self.set_margins(margins)
-
-    def set_margins(self, margins):
-        for i, axis in enumerate(self.info['axes']):
-            ymin, ymax = margins[i]
-            if ymax > ymin:
-                axis.set_ylim(ymin, ymax)
-
-    def auto_scale(self, scale):
-        plot = self.info['data']
-        if plot is None:
+    def auto_scale(self, scale: float) -> None:
+        """Auto-scale all Y-axes to ``scale`` standard deviations."""
+        if self.sampler is None:
             return
-
-        x_axis = self.info['axes'][0]
-        margins = standard_margins(
-            plot.x_data(),
-            plot.y_data(),
-            x_range=x_axis.get_xlim(),
-            deviations=scale
+        self.controller.auto_scale(
+            self.sampler.x_data(),
+            self.sampler.y_data(),
+            deviations=scale,
         )
-        self.set_margins(margins)
+        self.canvas.draw_idle()
 
-    def stack(self):
-        plot = self.info['data']
-        if plot is None:
+    def stack(self) -> None:
+        """Stack traces vertically using waterfall skyline margins."""
+        if self.sampler is None:
             return
-
-        x_axis = self.info['axes'][0]
-
-        margins = stack_margins(
-            plot.x_data(),
-            plot.y_data(),
-            x_range=x_axis.get_xlim(),
-            padding=0.1
+        self.controller.stack(
+            self.sampler.x_data(),
+            self.sampler.y_data(),
+            padding=0.1,
         )
-        self.set_margins(margins)
+        self.canvas.draw_idle()
 
-    def setup_chart(self, specs):
-        if specs:
-            self.props.x_grid = specs['options'].get('x_grid', False)
-            self.props.y_grid = specs['options'].get('y_grid', False)
-            self.props.line_width = specs['options'].get('line_width', 0.5)
-            self.props.dark = specs['options'].get('dark', False)
+    def setup_chart(
+        self,
+        specs: charts.StripChartSpec | Mapping[str, Any] | None,
+    ) -> None:
+        """Configure the headless controller, legend rows, and live :class:`StripSampler`.
 
-        if self.dark:
-            style = get_relative_path('resources/dark.mplstyle')
-            fg_color = '#9c9c9c'
-            bg_color = '#303030'
-            self.figure.patch.set_facecolor(bg_color)
+        :param specs: :class:`~gtkdm.charts.StripChartSpec`, legacy spec dict, or ``None``.
+        """
+        if isinstance(specs, charts.StripChartSpec):
+            spec = specs
         else:
-            style = 'default'
-            fg_color = '#000'
-            bg_color = '#fff'
-            self.figure.patch.set_facecolor(bg_color)
+            spec = charts.StripChartSpec.from_dict(specs)
 
-        pyplot.style.use(style)
+        self.props.x_grid = spec.options.x_grid
+        self.props.y_grid = spec.options.y_grid
+        self.props.line_width = spec.options.line_width
+        self.props.dark = spec.options.dark
 
-        # clear chart if items exist
-        self.figure.clear()
-        del self.info['axes']
-        del self.info['plots']
-        del self.info['labels']
-        del self.info['cursor']
+        self.controller.configure(spec)
 
-        self.info.update({
-            'specs': specs, 'plots': [], 'axes': [], 'config': [], 'labels': [], 'tags': [],
-            'cursor': None, 'markers': [], 'yaxis': None, 'colors': []
-        })
-
-        # clear legend
         while (child := self.legend.get_first_child()) is not None:
             self.legend.remove(child)
+        self.labels = []
 
-        # clear figure
-        self.figure.clear()
-
-        host = self.figure.add_subplot()
-        host.set_xlabel(datetime.now().strftime("%b %d\n%H:%M:%S"), loc='right')
-        host.xaxis.grid(linewidth=.5, linestyle=':', color=fg_color)
-        host.xaxis.grid(self.x_grid)
-        self.info['cursor'] = host.axvline(1, ls="none", lw=1, color=fg_color, alpha=0.5)
-        self.info['axes'] = [host]
-        data_names = []
-        artists = []
-
-        marker_style = MarkerStyle(marker='o', fillstyle="full")
-        for i, item in enumerate(specs.get('plots', [])):
-            data_names.append(item['name'])
-            color = item['color']
-            self.info['colors'].append(color)
-            label = LegendItem(item['name'], color=color, units=item.get('units'), comments=item.get('comments'))
+        for i, series in enumerate(spec.plots):
+            label = LegendItem(
+                series.name,
+                color=series.color,
+                units=series.units,
+                comments=series.comments,
+            )
             label.select(i == 0)
             self.legend.append(label)
-            self.info['labels'].append(label)
-            if i == 0:
-                axis = self.info['axes'][i]
-            else:
-                axis = host.twinx()
-                axis.yaxis.tick_left()
-                axis.yaxis.set_label_position('left')
-                axis.set_frame_on(False)
-                self.info['axes'].append(axis)
+            self.labels.append(label)
 
-            if item.get('log'):
-                axis.set_yscale('symlog')
-
-            axis.yaxis.set_visible(i == 0)
-            axis.yaxis.grid(linewidth=.5, linestyle=':', color=fg_color)
-            axis.yaxis.grid(self.y_grid and i == 0)
-
-            axis.tick_params(axis='y', colors=color)
-
-            ln, = axis.plot(
-                [], [], '-', marker=marker_style, markevery=[], color=color,
-                markerfacecolor=bg_color, markersize=self.marker_size, lw=self.line_width
-            )
-            axis.set_ylim(item['ymin'], item['ymax'])
-            artists.append(ln)
-
-        self.info['plots'] = artists
-
-        # transfer and destroy current data
         existing = None
-        if self.info['data']:
-            old_data = self.info['data']
-            existing = old_data.get_structured()
-            old_data.destroy()
-            self.activated = False
-            self.info['data'] = None
-            del old_data
+        if self.sampler is not None:
+            existing = self.sampler.get_structured()
+            self.sampler.destroy()
+            self.sampler = None
+            self.data_src = None
 
-        if specs:
+        if spec.plots:
             data = StripSampler(
-                *data_names,
-                period=specs['options']['period'],
-                samples=specs['options']['samples'],
-                sample_freq=specs['options']['sample_freq'],
-                refresh_freq=specs['options']['refresh_freq'],
+                *spec.pv_names,
+                period=spec.options.period,
+                samples=spec.options.samples,
+                sample_freq=spec.options.sample_freq,
+                refresh_freq=spec.options.refresh_freq,
                 data=existing,
                 dispatch=GLib.idle_add,
             )
-
             self.data_src = data.add_listener(self.on_data_changed)
-            self.info['data'] = data
+            self.sampler = data
 
-    def on_data_changed(self, plot):
-        try:
-            x_data = plot.x_data()
-            y_data = plot.y_data()
+        self.canvas.draw_idle()
 
-            if x_data is None :
-                return
-
-            for j in range(plot.count-1):
-                ln = self.info['plots'][j]
-                if not self.paused:
-                    ln.set_data(x_data, y_data[:, j])
-
-                finder = 0
-                if self.info['markers']:
-                    finder = self.info['markers'][0]
-                value = ln.get_ydata()[finder]
-                self.info['labels'][j].set_value(value)
-
-            if not self.activated:
-                xmin, xmax = -self.info['specs']['options']['period'], 0
-                if xmin != xmax:
-                    self.info['axes'][0].set_xlim(xmin, xmax)
-                self.activated = True
-
-            self.info['axes'][0].set_xlabel(self.info['data'].end_time().strftime("%b %d\n%H:%M:%S"), loc='right')
-            self.canvas.draw_idle()
-
-        except (IndexError, AttributeError) as e:
-            pass
+    def on_data_changed(self, plot: StripSampler) -> None:
+        """Render a sampler refresh frame and update legend values."""
+        values = self.controller.apply_frame(
+            plot.x_data(),
+            plot.y_data(),
+            end_time=plot.end_time(),
+            paused=self.paused,
+        )
+        if values is None:
+            return
+        for j, value in enumerate(values):
+            if j < len(self.labels):
+                self.labels[j].set_value(value)
+        self.canvas.draw_idle()
 
     def configure(self):
-        specs = self.info['specs']
+        """Open the Strip Chart configuration dialog populated from the current spec."""
+        spec = self.controller.spec
         window = ChartConfig()
         window.set_transient_for(self)
         table = ChartConfigTable(window.editor_view)
@@ -859,66 +633,78 @@ class ChartWindow(Adw.ApplicationWindow):
         window.apply_button.connect('clicked', self.apply_config, window, table, form)
         window.add_button.connect('clicked', self.add_plot, window, table)
 
-        form.set_values(**specs.get("options", {}))
-
-        table.add_items(specs.get('plots', []))
+        form.set_values(**spec.options.to_dict())
+        table.add_items([series.to_dict() for series in spec.plots])
         window.present()
         return window, table, form
 
-    def _on_table_key_pressed(self, _ctrl, keyval, _keycode, _state, table):
+    def _on_table_key_pressed(self, _ctrl, keyval, _keycode, _state, table) -> bool:
+        """Delete the selected series row when Delete is pressed."""
         if keyval == Gdk.KEY_Delete:
             return table.remove_selected()
         return False
 
-    def add_plot(self, btn, window, table):
+    def add_plot(self, btn, window: ChartConfig, table: ChartConfigTable) -> None:
+        """Append a new PV row to the configuration table (up to 10 traces)."""
         if table.size() < 10:
             pv_name = window.add_entry.get_text().strip()
             index = table.size() % len(self.color_cycle)
             if pv_name:
-                table.add_item({
-                    'name': pv_name,
-                    'show': True,
-                    'ymin': 0,
-                    'ymax': 1,
-                    'log': False,
-                    'units': '',
-                    'comments': '',
-                    'color': self.color_cycle[index]
-                })
+                table.add_item(
+                    charts.StripSeriesSpec(
+                        name=pv_name,
+                        color=self.color_cycle[index],
+                    ).to_dict()
+                )
         else:
             btn.set_sensitive(False)
 
-    def apply_config(self, btn, window, table, form):
-        specs = self.info['specs']
-        specs['plots'] = table.get_items()
-        specs['options'] = form.get_values()
-        self.setup_chart(specs)
+    def apply_config(
+        self,
+        btn,
+        window: ChartConfig,
+        table: ChartConfigTable,
+        form: ConfigForm,
+    ) -> None:
+        """Apply edited options and series from the dialog and reconfigure the chart."""
+        spec = charts.StripChartSpec.from_dict({
+            'options': form.get_values(),
+            'plots': table.get_items(),
+        })
+        self.setup_chart(spec)
         window.destroy()
 
-    def on_about(self, btn):
+    def on_about(self, btn) -> None:
+        """Display the GtkDM Charting About dialog."""
         about_dialog = Gtk.AboutDialog(transient_for=self, modal=True)
-        about_dialog.set_program_name("GtkDM Charting")
+        about_dialog.set_program_name('GtkDM Charting')
         about_dialog.set_logo_icon_name('applications-engineering')
-        about_dialog.set_comments("Python-based Gtk Display Manager Strip Charting for \nEPICS Process Variables")
+        about_dialog.set_comments(
+            'Python-based Gtk Display Manager Strip Charting for \nEPICS Process Variables'
+        )
         about_dialog.set_version(version.get_version())
-        about_dialog.set_copyright("© 2019-{} Canadian Light Source, Inc.".format(datetime.now().year))
+        about_dialog.set_copyright(
+            f'© 2019-{datetime.now().year} Canadian Light Source, Inc.'
+        )
         about_dialog.set_license_type(Gtk.License.MIT_X11)
-        about_dialog.set_authors(["Michel Fodje <michel.fodje@lightsource.ca>"])
+        about_dialog.set_authors(['Michel Fodje <michel.fodje@lightsource.ca>'])
         about_dialog.present()
 
-    def on_close(self, btn):
+    def on_close(self, btn) -> None:
+        """Tear down live sampling and destroy the window."""
         self._teardown_data()
         self.destroy()
 
 
-class ChartManager(object):
+class ChartManager:
     """Manages Strip Chart windows and chart specification file lookup."""
 
-    def __init__(self):
-        self.macros = {}
-        self.registry = {}
+    def __init__(self) -> None:
+        """Initialize search paths and active window tracking."""
+        self.macros: dict[str, str] = {}
+        self.registry: dict[str, Any] = {}
         self.search_paths = loader.default_search_paths()
-        self.windows = []
+        self.windows: list[ChartWindow] = []
         self.application = None
 
     def set_application(self, app) -> None:
@@ -935,39 +721,37 @@ class ChartManager(object):
         """
         return loader.resolve_path(path, search_paths=self.search_paths, root_path=root_path)
 
-    def load_chart(self, path=None):
-        """
-        Show a display file
+    def load_chart(self, path: str | None = None) -> ChartWindow:
+        """Load a ``.stp`` or ``.plt`` specification and open a :class:`ChartWindow`.
 
-        :param path: absolute or relative path to display file
+        :param path: Absolute or relative path to chart specification file.
+        :returns: Newly created :class:`ChartWindow`.
         """
-
-        full_path = self.find_chart(path)
+        full_path = self.find_chart(path) if path else None
+        spec: charts.StripChartSpec | None = None
+        name: str | None = None
         if not full_path:
-            logger.warning('Chart File {} not found'.format(path))
-            specs = {}
-            name = None
+            logger.warning('Chart File %s not found', path)
         else:
-            logger.info(f"Loading: {full_path}...")
-            name = Path(path).name
-            if full_path.endswith('.stp'):
-                specs = stp_to_spec(full_path)
-            elif full_path.endswith('.plt'):
-                specs = plt_to_spec(full_path)
-            else:
-                logger.warning('Unsupported chart format!')
-                specs = {}
-                name = None
-        self.create_chart(specs, name)
+            logger.info('Loading: %s...', full_path)
+            try:
+                spec = charts.load_strip_spec(full_path)
+                name = Path(path).name if path else Path(full_path).name
+            except (OSError, ValueError) as err:
+                logger.warning('Failed to load chart %s: %s', full_path, err)
+        return self.create_chart(spec, name)
 
-    def create_chart(self, specs, name):
+    def create_chart(
+        self,
+        specs: charts.StripChartSpec | Mapping[str, Any] | None,
+        name: str | None,
+    ) -> ChartWindow:
+        """Create and display a new :class:`ChartWindow`.
+
+        :param specs: :class:`~gtkdm.charts.StripChartSpec`, legacy spec dict, or ``None``.
+        :param name: Chart window title suffix.
+        :returns: Newly created :class:`ChartWindow`.
         """
-        Create and display a new chart window
-
-        :param specs: specs dictionary
-        :param name:  chart title
-        """
-
         window = ChartWindow(title=name)
         if self.application is not None:
             window.set_application(self.application)
@@ -977,7 +761,7 @@ class ChartManager(object):
         window.present()
         return window
 
-    def close_window(self, window):
+    def close_window(self, window: ChartWindow) -> None:
         """Remove a closed chart window from the active list."""
         if window in self.windows:
             self.windows.remove(window)

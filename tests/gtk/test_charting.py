@@ -79,16 +79,26 @@ class TestChartingAndGuiGtk4(GtkTestCase):
         item._copy_gesture.emit('pressed', 1, 0.0, 0.0)
         self.assertEqual(copied, ['SIM:CUR'])
 
-    def test_chart_window_loads_stp_spec_and_opens_configure(self) -> None:
-        """ChartWindow renders examples/strip.stp with live StripSampler and tears down cleanly."""
+    def test_legacy_charting_helpers_removed(self) -> None:
+        """Legacy spec and margin helpers live in gtkdm.charts, not gtkdm.charting."""
         from gtkdm import charting
 
+        for removed in ('stp_to_spec', 'plt_to_spec', 'standard_margins', 'stack_margins', 'get_margins'):
+            self.assertFalse(
+                hasattr(charting, removed),
+                f'{removed} should be removed from gtkdm.charting',
+            )
+
+    def test_chart_window_loads_stp_spec_and_opens_configure(self) -> None:
+        """ChartWindow renders examples/strip.stp with live StripSampler and tears down cleanly."""
+        from gtkdm import charting, charts
+
         stp_path = os.path.abspath('examples/strip.stp')
-        specs = charting.stp_to_spec(stp_path)
-        self.assertGreater(len(specs['plots']), 0)
+        spec = charts.load_stp_spec(stp_path)
+        self.assertGreater(len(spec.plots), 0)
 
         factory = FakeChannelFactory()
-        first_pv_name = specs['plots'][0]['name']
+        first_pv_name = spec.plots[0].name
         first_pv = factory.pv(first_pv_name)
         first_pv.emit_active(True)
         first_pv.emit_change(42.5)
@@ -97,27 +107,33 @@ class TestChartingAndGuiGtk4(GtkTestCase):
             with use_channel_factory(factory):
                 win = charting.ChartWindow(title='strip.stp')
                 self._windows.append(win)
-                win.setup_chart(specs)
+                win.setup_chart(spec)
                 win.present()
                 self.pump_events()
 
-                self.assertEqual(len(win.info['plots']), len(specs['plots']))
-                self.assertEqual(len(win.info['labels']), len(specs['plots']))
+                self.assertEqual(len(win.controller.lines), len(spec.plots))
+                self.assertEqual(len(win.labels), len(spec.plots))
                 self.assertIn('Pause', win.toolbar.widgets)
 
-                sampler = win.info['data']
+                sampler = win.sampler
                 self.assertIsNotNone(sampler)
                 sampler.sample_data()
                 sampler.request_refresh()
                 self.pump_events()
 
                 self.assertTrue(win.activated)
-                self.assertIn('42.5', win.info['labels'][0].value.get_text())
+                self.assertIn('42.5', win.labels[0].value.get_text())
+
+                # Exercise auto_scale, stack, and reset through ChartWindow shell
+                win.auto_scale(2.0)
+                win.stack()
+                win.reset()
+                self.pump_events()
 
                 cfg_win, cfg_table, _cfg_form = win.configure()
                 self._windows.append(cfg_win)
                 self.pump_events()
-                self.assertEqual(cfg_table.size(), len(specs['plots']))
+                self.assertEqual(cfg_table.size(), len(spec.plots))
 
                 win.on_close(None)
                 self.pump_events()

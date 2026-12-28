@@ -4,4 +4,4 @@ Interactive time-series trending (`gtkdm-charting`, using `.plt` YAML and legacy
 
 ## Consequences
 
-- Both currently maintain their own Matplotlib-in-GTK3 setup and spec formats; shared charting components are envisioned in future iterations to reduce duplication while preserving the standalone vs. embedded distinction.
+- Both standalone Strip Chart (`gtkdm.charting.ChartWindow`) and embedded `Plot` (`gtkdm.widgets.Plot`) remain separate GTK 4 UI shells while sharing a strictly GTK-free Charting Engine (`gtkdm.charts`) for spec parsing/serialization, margin/cursor math, archival export, and headless Matplotlib multi-axis controllers.
