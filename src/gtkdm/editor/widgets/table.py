@@ -1,88 +1,31 @@
+"""Minimal ``Gtk.ColumnView`` tree-table wrapper for the Display Designer widget hierarchy."""
+
 from __future__ import annotations
 
-import math
-import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from enum import IntEnum, auto
 from typing import Any
 
 import gi
 
-from gtkdm.editor.utils.gobject import PropertyView, GroupTitle
-from gtkdm.editor.widgets.editors.epics import make_epics_text_editor, make_rgba_editor
-from gtkdm.editor.widgets.editors.icons import IconSelector
-from gtkdm.editor.widgets.window import Root
+gi.require_version('Gtk', '4.0')
+from gi.repository import Gio, GObject, Gtk  # noqa: E402
 
-gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk, Gio, GObject
-
-
-class ColumnType(IntEnum):
-    TEXT = auto()
-    TOGGLE = auto()
-    ICON = auto()
-    FLOAT = auto()
-    INT = auto()
-    COLOR = auto()
-    PROPERTY = auto()
-
-
-def calc_digits(min_val: float, max_val: float, steps: int = 10) -> tuple[int, float]:
-    """
-    Calculate the number of decimal places, and increment for a range of values
-    :param min_val: Maximum value
-    :param max_val: Minimum value
-    :param steps: Number of steps
-    :return: Tuple of decimal places and increment
-    """
-    range_val = abs(max_val - min_val)
-    increment = range_val / steps
-
-    # Round the increment to a reasonable number of decimal places
-    decimal_places = max(0, -math.floor(math.log10(increment)) + 1)
-    increment = round(increment, decimal_places)
-
-    return decimal_places, increment
-
-
-def remove_controller_type(widget: Gtk.Widget, controller_class: Any, show: bool = False):
-    lst = widget.observe_controllers()
-    for cnt in lst:
-        if isinstance(cnt, controller_class):
-            if show:
-                print("Removing", cnt, cnt.get_widget())
-            widget.remove_controller(cnt)
-    del lst
-
-
-class ComboItem(GObject.Object):
-    value = GObject.Property(type=object)
-    name = GObject.Property(type=str)
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-
-class ComboFactory(Gtk.SignalListItemFactory):
-    def __init__(self):
-        super().__init__()
-        self.connect("setup", self.on_setup)
-        self.connect("bind", self.on_bind)
-
-    @staticmethod
-    def on_setup(factory, item):
-        label = Gtk.Label(hexpand=True, halign=Gtk.Align.START)
-        item.set_child(label)
-
-    @staticmethod
-    def on_bind(factory, item):
-        label = item.get_child()
-        obj = item.get_item()
-        label.set_text(obj.name)
+__all__ = [
+    'Column',
+    'Table',
+    'TableColumn',
+    'TreeColumn',
+    'WidgetLabel',
+    'WidgetTreeColumn',
+    'toggle_expand',
+]
 
 
 class TableColumn(Gtk.ColumnViewColumn):
-    def __init__(self, field='name'):
+    """Base ``Gtk.ColumnViewColumn`` wired to a ``Gtk.SignalListItemFactory``."""
+
+    def __init__(self, field: str = 'name') -> None:
         super().__init__()
         self.field = field
         self.factory = Gtk.SignalListItemFactory()
@@ -91,129 +34,62 @@ class TableColumn(Gtk.ColumnViewColumn):
         self.factory.connect('unbind', self.on_unbind)
         self.factory.connect('teardown', self.on_teardown)
         self.set_factory(self.factory)
-        self.bindings = {}
 
-    def on_setup(self, widget, item):
+    def on_setup(self, widget: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        """Delegate factory ``setup`` signal to :meth:`setup_item`."""
         self.setup_item(widget, item)
 
-    def on_bind(self, widget, item):
+    def on_bind(self, widget: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        """Delegate factory ``bind`` signal to :meth:`bind_item`."""
         self.bind_item(widget, item)
 
-    def on_unbind(self, widget, item):
+    def on_unbind(self, widget: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        """Delegate factory ``unbind`` signal to :meth:`unbind_item`."""
         self.unbind_item(widget, item)
 
-    def on_teardown(self, widget, item):
+    def on_teardown(self, widget: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        """Delegate factory ``teardown`` signal to :meth:`destroy_item`."""
         self.destroy_item(widget, item)
 
-    def setup_item(self, widget, item):
-        pass
+    def setup_item(self, widget: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        """Create child widgets for ``item``."""
 
-    def bind_item(self, widget, item):
-        pass
+    def bind_item(self, widget: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        """Populate child widgets for ``item``."""
 
-    def unbind_item(self, widget, item):
-        pass
+    def unbind_item(self, widget: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        """Tear down per-row state when ``item`` is recycled."""
 
-    def destroy_item(self, widget, item):
-        pass
+    def destroy_item(self, widget: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        """Clean up child widgets when ``item`` is destroyed."""
 
 
 @dataclass
 class Column:
+    """Declarative column specification for :class:`Table`.
+
+    :param title: Header title text.
+    :param kind: :class:`TableColumn` subclass to instantiate.
+    :param field: GObject property name read from each row item.
+    :param expand: Whether the column expands horizontally.
+    :param fixed_width: Optional fixed pixel width (``-1`` for automatic).
+    """
+
     title: str
-    kind: Any
+    kind: type[TableColumn]
     field: str
     expand: bool = True
-    editable: bool = True
-    resizable: bool = False
     fixed_width: int = -1
 
 
-class IconEntry(Gtk.Entry):
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, "document-edit-symbolic")
-        self.set_icon_activatable(Gtk.EntryIconPosition.SECONDARY, True)
-        self.connect("icon-press", self.on_icon_pressed)
-        self.filters = {}
-
-    def on_icon_pressed(self, widget, icon_pos):
-        # Create popover with icon chooser
-        selector = IconSelector()
-        selector.bind_property('selected', self, 'text', 0)
-        selector.set_parent(self)
-        selector.popup()
-
-
-class ListEntry(Gtk.Entry):
-    list = GObject.Property(type=GObject.TYPE_STRV, nick='List', flags=GObject.ParamFlags.READWRITE)
-
-    def __init__(self, hidden=(), *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.hidden = hidden
-        self.bind_property(
-            'text', self, 'list', GObject.BindingFlags.BIDIRECTIONAL,
-            self.text_to_list,
-            self.list_to_text,
-            None
-        )
-
-    def list_to_text(self, binding, data):
-        items = [item for item in data if item not in self.hidden]
-        return ", ".join(items)
-
-    def text_to_list(self, entry, data):
-        tokens = [token for token in re.split(r'\s*,\s*', data.strip()) if token not in self.hidden]
-        return tokens + self.hidden
-
-
-class TextColumn(TableColumn):
-    def setup_item(self, widget, item):
-        label = Gtk.Label()
-        label.set_halign(Gtk.Align.START)
-        label.set_hexpand(True)
-        item.set_child(label)
-
-    def bind_item(self, widget, cell):
-        row = cell.get_item()
-        item = row.get_item()
-        label = cell.get_child()
-        text = str(item.get_property(self.field))
-        label.set_text(text)
-
-
-class PropertyNameColumn(TextColumn):
-    """
-    A Column View column which renders a property name in the Property editor
-    """
-
-    @staticmethod
-    def set_default_style(widget, data: PropertyView):
-        if data.default != data.get_value():
-            widget.remove_css_class('default')
-        else:
-            widget.add_css_class('default')
-        return False
-
-    def bind_item(self, widget, cell):
-        row = cell.get_item()
-        item = row.get_item()
-        label = cell.get_child()
-        text = str(item.get_property(self.field))
-        if item.value_type == GroupTitle:
-            label.add_css_class('group-title')
-        else:
-            self.set_default_style(label, item)
-            item.bind_to(label, 'css-classes', transform_to=_get_default_css, flags=GObject.BindingFlags.DEFAULT)
-        label.set_text(text)
-
-
 class TreeColumn(TableColumn):
+    """Expandable tree-list column displaying a text field inside ``Gtk.TreeExpander``."""
+
     DEPTH_INDENT = True
     ICON_INDENT = False
 
-    def setup_item(self, widget, cell):
+    def setup_item(self, widget: Gtk.SignalListItemFactory, cell: Gtk.ListItem) -> None:
+        """Create a ``Gtk.TreeExpander`` containing a left-aligned ``Gtk.Label``."""
         label = Gtk.Label(hexpand=True, halign=Gtk.Align.START)
         expander = Gtk.TreeExpander(
             indent_for_depth=self.DEPTH_INDENT,
@@ -224,7 +100,8 @@ class TreeColumn(TableColumn):
         expander.set_child(label)
         cell.set_child(expander)
 
-    def bind_item(self, widget, cell):
+    def bind_item(self, widget: Gtk.SignalListItemFactory, cell: Gtk.ListItem) -> None:
+        """Bind row text and tree-expander state."""
         row = cell.get_item()
         item = row.get_item()
         expander = cell.get_child()
@@ -235,11 +112,13 @@ class TreeColumn(TableColumn):
 
 
 class WidgetLabel(Gtk.Box):
-    __gtype_name__ = "WidgetLabel"
+    """Two-part hierarchy label displaying optional XML ``id`` alongside widget class."""
+
+    __gtype_name__ = 'WidgetLabel'
     type = GObject.Property(type=str, nick='Type')
     name = GObject.Property(type=str, default='', nick='Name')
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.set_orientation(Gtk.Orientation.HORIZONTAL)
         self.set_spacing(3)
@@ -254,17 +133,20 @@ class WidgetLabel(Gtk.Box):
             self.name_label,
             'visible',
             GObject.BindingFlags.DEFAULT,
-            lambda y, x: bool(x),
+            lambda _binding, val: bool(val),
             None,
             None,
         )
 
 
 class WidgetTreeColumn(TreeColumn):
+    """Hierarchy tree column rendering each :class:`~gtkdm.editor.projection.ItemRow`."""
+
     DEPTH_INDENT = True
     ICON_INDENT = False
 
-    def setup_item(self, widget, cell):
+    def setup_item(self, widget: Gtk.SignalListItemFactory, cell: Gtk.ListItem) -> None:
+        """Create a ``Gtk.TreeExpander`` containing a :class:`WidgetLabel`."""
         label = WidgetLabel()
         expander = Gtk.TreeExpander(
             indent_for_depth=self.DEPTH_INDENT,
@@ -275,7 +157,8 @@ class WidgetTreeColumn(TreeColumn):
         expander.set_child(label)
         cell.set_child(expander)
 
-    def bind_item(self, widget, cell):
+    def bind_item(self, widget: Gtk.SignalListItemFactory, cell: Gtk.ListItem) -> None:
+        """Populate :class:`WidgetLabel` from the bound ``ItemRow``."""
         row = cell.get_item()
         item = row.get_item()
         expander = cell.get_child()
@@ -288,162 +171,35 @@ class WidgetTreeColumn(TreeColumn):
         label.set_properties(type=widget_type, name=widget_name)
 
 
-def _get_default_css(_binding, value, data: PropertyView):
-    return ['default'] if value == data.default else []
-
-
-class PropertyTreeColumn(TreeColumn):
-    DEPTH_INDENT = False
-
-    def bind_item(self, widget, cell):
-        row = cell.get_item()
-        item = row.get_item()
-        expander = cell.get_child()
-        label = expander.get_child()
-        expander.set_list_row(row)
-
-        text = str(item.get_property(self.field))
-
-        if item.value_type == GroupTitle:
-            label.add_css_class('group-title')
-        else:
-            self.set_default_style(label, item)
-            item.bind_to(label, 'css-classes', transform_to=_get_default_css, flags=GObject.BindingFlags.DEFAULT)
-        label.set_text(text)
-
-    @staticmethod
-    def set_default_style(widget, data: PropertyView):
-        if data.default != data.get_value():
-            widget.remove_css_class('default')
-        else:
-            widget.add_css_class('default')
-        return False
-
-
-def enum_to_object(dropdown, param, data):
-    selected = dropdown.get_selected_item()
-    if data.target:
-        data.target.set_property(data.name, selected.value)
-        data.update_property(selected.value)
-    return True
-
-
-def make_bool_child(data) -> Gtk.Widget:
-    widget = Gtk.Switch(hexpand=True, halign=Gtk.Align.START, active=data.value)
-    data.bind_to(widget, 'active')
-    return widget
-
-
-def make_number_child(data) -> Gtk.Widget:
-    digits, incr = (0, 1) if data.value_type == int else calc_digits(data.spec.maximum, data.spec.minimum, 10)
-    adj = Gtk.Adjustment(
-        value=data.value or 0.0,
-        lower=data.spec.minimum,
-        upper=data.spec.maximum,
-        step_increment=incr,
-        page_increment=incr,
-        page_size=0,
-    )
-    widget = Gtk.SpinButton(adjustment=adj, hexpand=True, halign=Gtk.Align.FILL, digits=digits)
-    remove_controller_type(widget, Gtk.EventControllerScroll)
-    data.bind_to(widget, 'value')
-    return widget
-
-
-def make_text_child(data) -> Gtk.Widget:
-    epics_widget = make_epics_text_editor(data)
-    if epics_widget is not None:
-        return epics_widget
-    if 'icon-name' in data.name:
-        widget_type = IconEntry
-    else:
-        widget_type = Gtk.Entry
-
-    value = "" if data.value is None else data.value
-    widget = widget_type(hexpand=True, halign=Gtk.Align.FILL, text=value)
-    data.bind_to(widget, 'text')
-    return widget
-
-
-def make_list_child(data) -> Gtk.Widget:
-    widget = ListEntry(hidden=["design-selected"], hexpand=True, halign=Gtk.Align.FILL)
-    widget.set_property('list', data.value)
-    data.bind_to(widget, 'list')
-    return widget
-
-
-def make_enum_child(data) -> Gtk.Widget:
-    model = Gio.ListStore(item_type=ComboItem)
-    selected = -1
-    widget = Gtk.DropDown(model=model, factory=ComboFactory(), hexpand=True)
-    for member in data.value_type:
-        model.append(ComboItem(value=member.value, name=member.name.replace('_', '-').lower()))
-        if data.value == member.value:
-            selected = member.value
-    if selected != -1:
-        widget.set_selected(selected)
-        widget.connect('notify::selected-item', enum_to_object, data)
-    return widget
-
-
-class PropertyValueColumn(TableColumn):
-
-    def setup_item(self, widget, item):
-        pass
-
-    def bind_item(self, widget, cell):
-        row = cell.get_item()
-        data = row.get_item()
-
-        if data.value_type == GroupTitle:
-            child = Gtk.Label(hexpand=True, halign=Gtk.Align.START)
-            cell.set_child(child)
-        else:
-            if data.value_type == bool:
-                child = make_bool_child(data)
-            elif data.value_type in [int, float]:
-                child = make_number_child(data)
-            elif data.type_name in ['GStringList']:
-                child = make_list_child(data)
-            elif data.type_name in ['GParamString'] or data.value_type in [str]:
-                child = make_text_child(data)
-            elif data.type_name in ['GdkRGBA'] or data.name == 'color':
-                child = make_rgba_editor(data)
-            elif data.type_name in ['GParamEnum'] or hasattr(data.value_type, '__enum_values__'):
-                child = make_enum_child(data)
-            else:
-                child = Gtk.Label(hexpand=True, halign=Gtk.Align.START)
-                child.set_text(str(data.get_property(self.field)))
-
-        cell.set_child(child)
-
-    def unbind_item(self, widget, cell):
-        pass
-
-
 class Table(GObject.Object):
+    """Tree-structured ``Gtk.ColumnView`` controller for the Display hierarchy panel.
 
-    COLUMNS = {
-        'name': Column(title='Property', kind=PropertyTreeColumn, field='nick', expand=False),
-        'value': Column(title='Value', kind=PropertyValueColumn, field='default'),
-    }
+    :param view: Target ``Gtk.ColumnView`` widget.
+    :param item_type: GObject row class stored in ``Gio.ListStore``.
+    :param columns: Mapping of column keys to :class:`Column` definitions.
+    :param reorder: Whether columns can be reordered.
+    :param selectable: Whether rows use ``Gtk.SingleSelection`` instead of ``Gtk.NoSelection``.
+    :param headers: Whether the column header row is visible.
+    :param selection_func: Optional callback invoked when the selected row changes.
+    """
 
     def __init__(
-            self,
-            view: Gtk.ColumnView,
-            reorder: bool = False,
-            item_type: Any = PropertyView,
-            selectable=False,
-            columns=None,
-            headers=True,
-            selection_func=None,
-    ):
+        self,
+        view: Gtk.ColumnView,
+        *,
+        item_type: type[GObject.Object],
+        columns: Mapping[str, Column],
+        reorder: bool = False,
+        selectable: bool = False,
+        headers: bool = True,
+        selection_func: Callable[..., Any] | None = None,
+    ) -> None:
         super().__init__()
         self.item_type = item_type
         self.selection_func = selection_func
         self.headers = headers
         self.raw_store = Gio.ListStore.new(self.item_type)
-        self.columns = columns if columns is not None else self.COLUMNS
+        self.columns = dict(columns)
         self.store = Gtk.TreeListModel.new(
             self.raw_store, passthrough=False, autoexpand=True, create_func=self.add_node
         )
@@ -456,10 +212,11 @@ class Table(GObject.Object):
         self.view.set_properties(reorderable=reorder)
         self.view.set_model(self.model)
         if not self.headers:
-            header_row: Gtk.ListItemWidget = self.view.get_first_child()
-            header_row.set_visible(False)
+            header_row = self.view.get_first_child()
+            if header_row is not None:
+                header_row.set_visible(False)
 
-        for name, col in self.columns.items():
+        for col in self.columns.values():
             column = col.kind(col.field)
             if self.headers:
                 column.set_title(col.title)
@@ -467,7 +224,8 @@ class Table(GObject.Object):
             column.set_fixed_width(col.fixed_width)
             self.view.append_column(column)
 
-    def add_node(self, item):
+    def add_node(self, item: Any) -> Gio.ListStore | None:
+        """Return a child ``Gio.ListStore`` for ``item.children``, or ``None`` if leaf."""
         if item and item.children:
             store = Gio.ListStore.new(self.item_type)
             for child in item.children:
@@ -475,58 +233,36 @@ class Table(GObject.Object):
             return store
         return None
 
-    def add_columns(self, columns):
-        for name, col in columns.items():
-            column = col.kind(col.field)
-            column.set_title(col.title)
-            column.set_expand(col.expand)
-            column.set_fixed_width(col.fixed_width)
-            self.view.append_column(column)
-
-    def set_column_title(self, name: str, title: str):
-        """
-        Set the title of the column
-        :param name: Column name
-        :param title: New title
-        """
-
-    def clear_items(self):
-        """
-        Remove all items from the table
-        """
+    def clear_items(self) -> None:
+        """Remove all items from the table."""
         self.raw_store.remove_all()
 
-    def add_item(self, item):
-        """
-        Add an item to the model
-        :param item: a dict
-        :return: a tuple of Gtk.TreePath objects for (parent, child), parent path is None for flat trees
-        """
+    def add_item(self, item: Any) -> None:
+        """Append a top-level item to the table model."""
         self.raw_store.append(item)
 
-    def on_selection_changed(self, selection, *args):
+    def on_selection_changed(self, selection: Gtk.SingleSelection, *_args: Any) -> None:
+        """Forward row selection events to :attr:`selection_func`."""
         row = selection.get_selected_item()
         if row and self.selection_func:
             item = row.get_item()
             self.selection_func(self, self.model, row, item)
 
-    def toggle_all(self, expand: bool = True):
-        """
-        Expand all items in the table
-        :param expand: Expand all children otherwise collapse
-        """
+    def toggle_all(self, expand: bool = True) -> None:
+        """Expand or collapse all tree rows in the table.
 
+        :param expand: ``True`` to expand all rows, ``False`` to collapse.
+        """
         for row in self.store:
             toggle_expand(row, expand)
 
 
-def toggle_expand(row: Gtk.TreeListRow, expand: bool):
-    """
-    Recursively toggle expandable items in the table
-    :param row: Gtk.TreeListRow instance
-    :param expand: Whether to expand children otherwise collapse
-    """
+def toggle_expand(row: Gtk.TreeListRow, expand: bool) -> None:
+    """Recursively expand or collapse ``row`` and its descendant tree rows.
 
+    :param row: ``Gtk.TreeListRow`` instance.
+    :param expand: ``True`` to expand, ``False`` to collapse.
+    """
     if isinstance(row, Gtk.TreeListRow) and row.is_expandable():
         row.set_expanded(expand)
         children = row.get_children()

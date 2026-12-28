@@ -3,6 +3,8 @@ import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk
 
+from gtkdm.editor.model import DESIGN_PLACEHOLDER_CSS_CLASS
+
 
 class Placeholder(Gtk.Widget):
     __gtype_name__ = 'Placeholder'
@@ -14,7 +16,7 @@ class Placeholder(Gtk.Widget):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.add_css_class("design-placeholder")
+        self.add_css_class(DESIGN_PLACEHOLDER_CSS_CLASS)
         self.set_can_focus(False)
         self.set_focusable(False)
         self.set_halign(Gtk.Align.FILL)

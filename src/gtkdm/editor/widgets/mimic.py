@@ -6,14 +6,19 @@ import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, GObject
 
+from gtkdm.editor.inspector.core import BOUNDED_PARAM_TYPES
+
 
 def _create_property_descriptor(pspec) -> GObject.Property:
-    """
-    Helper function to create a GObject.Property descriptor from a GParamSpec.
-    Removes STATIC flags to ensure PyGObject handles string canonicalization correctly.
+    """Create a ``GObject.Property`` descriptor mirroring ``pspec``.
 
-    :param pspec: GParamSpec
-    :return: GObject.Property
+    Forwards ``pspec.value_type.pytype`` (materializing lazy GI enums via
+    ``get_default_value()``) and numeric ``minimum``/``maximum`` bounds so
+    mimicked ``GtkWindow`` properties such as ``gravity``, ``default-width``,
+    and ``default-height`` retain their real types and ranges.
+
+    :param pspec: Source ``GParamSpec``.
+    :returns: Configured ``GObject.Property`` descriptor.
     """
     p_name = pspec.name
     p_default = pspec.get_default_value()
@@ -26,20 +31,28 @@ def _create_property_descriptor(pspec) -> GObject.Property:
 
     # Remove STATIC flags so GObject doesn't assume the string pointers are static C-strings
     flags = pspec.flags & ~(
-            GObject.ParamFlags.STATIC_NAME |
-            GObject.ParamFlags.STATIC_NICK |
-            GObject.ParamFlags.STATIC_BLURB
+        GObject.ParamFlags.STATIC_NAME
+        | GObject.ParamFlags.STATIC_NICK
+        | GObject.ParamFlags.STATIC_BLURB
     )
 
-    return GObject.Property(
-        type=pspec.value_type,
-        default=p_default,
-        flags=flags,
-        nick=str(pspec.nick),
-        blurb=str(pspec.blurb),
-        getter=getter,
-        setter=setter
-    )
+    prop_type = pspec.value_type.pytype or pspec.value_type
+    kwargs: dict = {
+        'type': prop_type,
+        'default': p_default,
+        'flags': flags,
+        'nick': str(pspec.nick),
+        'blurb': str(pspec.blurb),
+        'getter': getter,
+        'setter': setter,
+    }
+    if pspec.__gtype__.name in BOUNDED_PARAM_TYPES:
+        if hasattr(pspec, 'minimum'):
+            kwargs['minimum'] = pspec.minimum
+        if hasattr(pspec, 'maximum'):
+            kwargs['maximum'] = pspec.maximum
+
+    return GObject.Property(**kwargs)
 
 
 class MimicType(type(GObject.Object)):

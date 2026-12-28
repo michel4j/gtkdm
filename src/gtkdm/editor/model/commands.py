@@ -3,10 +3,24 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from gtkdm.editor.model import Document, Item
+
+__all__ = [
+    'AddWidgetCommand',
+    'Command',
+    'CommandStack',
+    'MoveLayoutChildCommand',
+    'RemoveWidgetCommand',
+    'ReparentWidgetCommand',
+    'SetIdCommand',
+    'SetPropertyCommand',
+    'SetStylesCommand',
+    'snap_coord',
+]
 
 
 def snap_coord(value: float, grid: int = 8) -> int:
@@ -36,7 +50,10 @@ class Command(ABC):
 
 
 class CommandStack:
-    """Bounded undo/redo history stack executing :class:`Command` instances."""
+    """Bounded undo/redo history stack executing :class:`Command` instances.
+
+    :param max_depth: Maximum number of undoable commands retained.
+    """
 
     def __init__(self, max_depth: int = 100) -> None:
         self._undo: list[Command] = []
@@ -54,7 +71,12 @@ class CommandStack:
         return bool(self._redo)
 
     def push(self, command: Command) -> None:
-        """Execute ``command`` and record it on the undo stack, clearing redo history."""
+        """Execute ``command`` and record it on the undo stack, clearing redo history.
+
+        If ``command.execute()`` raises, both undo and redo stacks remain untouched.
+
+        :param command: Reversible command to execute and push.
+        """
         command.execute()
         self._undo.append(command)
         if len(self._undo) > self._max_depth:
@@ -92,7 +114,15 @@ class CommandStack:
 
 
 class AddWidgetCommand(Command):
-    """Insert a new child widget :class:`Item` into a parent container."""
+    """Insert a new child widget :class:`Item` into a parent container.
+
+    :param document: Target display document.
+    :param parent_uuid: Parent container UUID.
+    :param object_class: Widget class name to create.
+    :param properties: Optional initial scalar properties.
+    :param layout: Optional initial layout properties.
+    :param obj_id: Optional XML ``id`` attribute.
+    """
 
     def __init__(
         self,
@@ -114,6 +144,7 @@ class AddWidgetCommand(Command):
         self.description = f'Add {object_class}'
 
     def execute(self) -> None:
+        """Create the child item on first execution or re-insert it on redo."""
         if self.created_item is None:
             self.created_item = self.document.add_child(
                 self.parent_uuid,
@@ -126,12 +157,17 @@ class AddWidgetCommand(Command):
             self.document.insert_existing_child(self.parent_uuid, self.created_item)
 
     def undo(self) -> None:
+        """Remove the previously added child item from the document."""
         if self.created_item is not None:
             self.document.remove_item(self.created_item.uuid)
 
 
 class RemoveWidgetCommand(Command):
-    """Remove an existing non-root widget :class:`Item` from its parent container."""
+    """Remove an existing non-top-level widget :class:`Item` from its parent container.
+
+    :param document: Target display document.
+    :param item_uuid: UUID of the item to remove.
+    """
 
     def __init__(self, document: Document, item_uuid: str) -> None:
         self.document = document
@@ -142,15 +178,14 @@ class RemoveWidgetCommand(Command):
         self.description = f'Remove {item_uuid}'
 
     def execute(self) -> None:
-        item = self.document.get_item(self.item_uuid)
-        if item is None or item.parent is None:
-            return
-        self._removed_item = item
-        self._parent_uuid = item.parent.uuid
-        self._index = item.parent.children.index(item)
-        self.document.remove_item(self.item_uuid)
+        """Remove the item and record its parent and index for undo."""
+        removed, parent, index = self.document.remove_item(self.item_uuid)
+        self._removed_item = removed
+        self._parent_uuid = parent.uuid
+        self._index = index
 
     def undo(self) -> None:
+        """Re-insert the removed item subtree at its original parent and index."""
         if self._removed_item is not None and self._parent_uuid is not None:
             self.document.insert_existing_child(
                 self._parent_uuid,
@@ -160,7 +195,14 @@ class RemoveWidgetCommand(Command):
 
 
 class ReparentWidgetCommand(Command):
-    """Move an :class:`Item` from its current parent container to ``new_parent_uuid``."""
+    """Move an :class:`Item` from its current parent container to ``new_parent_uuid``.
+
+    :param document: Target display document.
+    :param item_uuid: UUID of the item to reparent.
+    :param new_parent_uuid: Destination parent container UUID.
+    :param new_layout: Optional explicit layout properties for the destination container.
+    :param index: Optional insertion index within the destination container.
+    """
 
     def __init__(
         self,
@@ -168,26 +210,40 @@ class ReparentWidgetCommand(Command):
         item_uuid: str,
         new_parent_uuid: str,
         new_layout: dict[str, str] | None = None,
+        *,
+        index: int | None = None,
     ) -> None:
         self.document = document
         self.item_uuid = item_uuid
         self.new_parent_uuid = new_parent_uuid
         self.new_layout = dict(new_layout) if new_layout is not None else None
+        self.index = index
         self._old_parent_uuid: str | None = None
         self._old_index: int = -1
         self._old_layout: dict[str, str] = {}
         self.description = f'Reparent {item_uuid}'
 
     def execute(self) -> None:
-        item = self.document.get_item(self.item_uuid)
-        if item is None or item.parent is None:
-            return
-        self._old_parent_uuid = item.parent.uuid
-        self._old_index = item.parent.children.index(item)
-        self._old_layout = dict(item.layout)
-        self.document.reparent_item(self.item_uuid, self.new_parent_uuid, layout=self.new_layout)
+        """Capture prior parent/layout state and reparent the item."""
+        item = self.document._require_item(self.item_uuid)
+        if item.parent is None:
+            raise ValueError(f'Cannot reparent top-level object {self.item_uuid!r}')
+        old_parent = item.parent
+        old_index = old_parent.children.index(item)
+        old_layout = dict(item.layout)
+
+        self.document.reparent_item(
+            self.item_uuid,
+            self.new_parent_uuid,
+            layout=self.new_layout,
+            index=self.index,
+        )
+        self._old_parent_uuid = old_parent.uuid
+        self._old_index = old_index
+        self._old_layout = old_layout
 
     def undo(self) -> None:
+        """Restore the item to its prior parent, index, and layout dictionary."""
         if self._old_parent_uuid is not None:
             self.document.reparent_item(
                 self.item_uuid,
@@ -198,7 +254,14 @@ class ReparentWidgetCommand(Command):
 
 
 class SetPropertyCommand(Command):
-    """Set or clear a regular or layout property on an :class:`Item`."""
+    """Set or clear a regular or layout property on an :class:`Item`.
+
+    :param document: Target display document.
+    :param item_uuid: Target item UUID.
+    :param prop_name: Property name to update or clear.
+    :param new_value: New property value, or ``None`` to remove the property.
+    :param is_layout: If ``True``, modify ``item.layout`` instead of ``item.properties``.
+    """
 
     def __init__(
         self,
@@ -215,34 +278,111 @@ class SetPropertyCommand(Command):
         self.new_value = new_value
         self.is_layout = is_layout
         self._had_old = False
-        self._old_value: Any = None
+        self._old_value: str | None = None
+        self._old_attrs: dict[str, str] | None = None
         self.description = f'Set {prop_name}'
 
     def execute(self) -> None:
-        item = self.document.get_item(self.item_uuid)
-        if item is None:
-            return
+        """Record the prior property value/attributes and apply the update via ``Document``."""
+        item = self.document._require_item(self.item_uuid)
         target = item.layout if self.is_layout else item.properties
         self._had_old = self.prop_name in target
         self._old_value = target.get(self.prop_name)
-        if self.new_value is None:
-            target.pop(self.prop_name, None)
+        if not self.is_layout and self.prop_name in item.property_attrs:
+            self._old_attrs = dict(item.property_attrs[self.prop_name])
         else:
-            target[self.prop_name] = str(self.new_value)
+            self._old_attrs = None
+
+        value = None if self.new_value is None else str(self.new_value)
+        self.document.set_property(
+            self.item_uuid,
+            self.prop_name,
+            value,
+            is_layout=self.is_layout,
+        )
 
     def undo(self) -> None:
-        item = self.document.get_item(self.item_uuid)
-        if item is None:
-            return
-        target = item.layout if self.is_layout else item.properties
+        """Restore the prior property value and any preserved scalar XML attributes."""
         if self._had_old:
-            target[self.prop_name] = self._old_value
+            self.document.set_property(
+                self.item_uuid,
+                self.prop_name,
+                self._old_value,
+                is_layout=self.is_layout,
+                attrs=self._old_attrs,
+            )
         else:
-            target.pop(self.prop_name, None)
+            self.document.set_property(
+                self.item_uuid,
+                self.prop_name,
+                None,
+                is_layout=self.is_layout,
+            )
+
+
+class SetIdCommand(Command):
+    """Set or clear the user-facing XML ``id`` attribute of an :class:`Item`.
+
+    :param document: Target display document.
+    :param item_uuid: Target item UUID.
+    :param new_id: New XML ``id`` (empty string clears the ID).
+    """
+
+    def __init__(self, document: Document, item_uuid: str, new_id: str) -> None:
+        self.document = document
+        self.item_uuid = item_uuid
+        self.new_id = new_id
+        self._old_id: str = ''
+        self.description = f'Set id to {new_id!r}'
+
+    def execute(self) -> None:
+        """Capture the previous XML ``id`` and apply ``new_id`` via :meth:`Document.set_id`."""
+        item = self.document._require_item(self.item_uuid)
+        old_id = item.id
+        self.document.set_id(self.item_uuid, self.new_id)
+        self._old_id = old_id
+
+    def undo(self) -> None:
+        """Restore the previous XML ``id``."""
+        self.document.set_id(self.item_uuid, self._old_id)
+
+
+class SetStylesCommand(Command):
+    """Replace the CSS style classes of an :class:`Item` via :meth:`Document.set_styles`.
+
+    :param document: Target display document.
+    :param item_uuid: Target item UUID.
+    :param styles: Desired CSS class names (normalized by ``Document.set_styles``).
+    """
+
+    def __init__(self, document: Document, item_uuid: str, styles: Sequence[str]) -> None:
+        self.document = document
+        self.item_uuid = item_uuid
+        self.styles: list[str] = list(styles)
+        self._old_styles: list[str] = []
+        self.description = f'Set styles on {item_uuid}'
+
+    def execute(self) -> None:
+        """Snapshot the prior styles list and apply ``styles`` via ``Document.set_styles``."""
+        item = self.document._require_item(self.item_uuid)
+        old_styles = list(item.styles)
+        self.document.set_styles(self.item_uuid, self.styles)
+        self._old_styles = old_styles
+
+    def undo(self) -> None:
+        """Restore the exact prior styles list in its original order."""
+        self.document.set_styles(self.item_uuid, self._old_styles)
 
 
 class MoveLayoutChildCommand(Command):
-    """Move a widget inside a ``Layout`` / ``GtkFixed`` container with optional grid snapping."""
+    """Move a widget inside a free-positioned container with optional grid snapping.
+
+    :param document: Target display document.
+    :param item_uuid: UUID of the child item to move.
+    :param new_x: Raw target horizontal coordinate.
+    :param new_y: Raw target vertical coordinate.
+    :param snap: Grid spacing in pixels (values ``<= 1`` disable snapping).
+    """
 
     def __init__(
         self,
@@ -255,6 +395,7 @@ class MoveLayoutChildCommand(Command):
     ) -> None:
         self.document = document
         self.item_uuid = item_uuid
+        self.snap = snap
         self.new_x = snap_coord(new_x, snap)
         self.new_y = snap_coord(new_y, snap)
         self._old_transform: str | None = None
@@ -262,18 +403,15 @@ class MoveLayoutChildCommand(Command):
         self.description = f'Move {item_uuid} to ({self.new_x}, {self.new_y})'
 
     def execute(self) -> None:
-        item = self.document.get_item(self.item_uuid)
-        if item is None:
-            return
-        self._had_transform = 'transform' in item.layout
-        self._old_transform = item.layout.get('transform')
-        self.document.move_layout_child(self.item_uuid, self.new_x, self.new_y)
+        """Record the previous transform and apply the snapped coordinates."""
+        item = self.document._require_item(self.item_uuid)
+        had_transform = 'transform' in item.layout
+        old_transform = item.layout.get('transform')
+        self.document.move_layout_child(self.item_uuid, self.new_x, self.new_y, snap=self.snap)
+        self._had_transform = had_transform
+        self._old_transform = old_transform
 
     def undo(self) -> None:
-        item = self.document.get_item(self.item_uuid)
-        if item is None:
-            return
-        if self._had_transform and self._old_transform is not None:
-            item.layout['transform'] = self._old_transform
-        else:
-            item.layout.pop('transform', None)
+        """Restore the prior layout transform or remove it if previously unset."""
+        value = self._old_transform if self._had_transform else None
+        self.document.set_property(self.item_uuid, 'transform', value, is_layout=True)

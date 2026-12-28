@@ -4,6 +4,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GObject, Adw, Gdk
+from gtkdm.editor.model import DESIGN_ROOT_CSS_CLASS, ROOT_WIDGET_CSS_CLASS, ROOT_WINDOW_CSS_CLASS
 from gtkdm.editor.utils import log
 
 
@@ -17,8 +18,8 @@ class RootWidget(Adw.Bin):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.add_css_class("root-widget")
-        self.add_css_class("design-root")
+        self.add_css_class(ROOT_WIDGET_CSS_CLASS)
+        self.add_css_class(DESIGN_ROOT_CSS_CLASS)
 
     def get_class(self):
         if self.type_name:
@@ -45,8 +46,8 @@ class Root(Adw.Bin):
         self._storage = {}
         self._content_ready = False
         super().__init__(**kwargs)
-        self.add_css_class("root-window")
-        self.add_css_class("design-root")
+        self.add_css_class(ROOT_WINDOW_CSS_CLASS)
+        self.add_css_class(DESIGN_ROOT_CSS_CLASS)
 
         # --- UI Construction ---
         self._internal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
