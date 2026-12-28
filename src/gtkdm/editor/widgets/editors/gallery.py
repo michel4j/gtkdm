@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Optional
 
 import gi
@@ -245,19 +246,36 @@ class WidgetGallery(Gtk.Box):
 
 
 class WidgetSelector(Gtk.Popover):
-    """Context-menu popover embedding :class:`WidgetGallery` for quick widget insertion."""
+    """Context-menu popover embedding :class:`WidgetGallery` for quick widget insertion.
+
+    :param entry: Optional legacy entry argument forwarded to :class:`WidgetGallery`.
+    :param on_widget_selected: Optional callback invoked as
+        ``on_widget_selected(spec, xpos, ypos)`` when a widget is activated.
+    """
 
     xpos = GObject.Property(type=float)
     ypos = GObject.Property(type=float)
 
-    def __init__(self, entry=None, *args, **kwargs):
+    def __init__(
+        self,
+        entry=None,
+        *args,
+        on_widget_selected: Callable[[WidgetSpec, float, float], None] | None = None,
+        **kwargs,
+    ) -> None:
         super().__init__(*args, **kwargs)
+        self._on_widget_selected = on_widget_selected
         self.add_css_class('popup-selector')
         self.set_autohide(True)
         self.gallery = WidgetGallery(entry=entry)
         self.gallery.icon_view.connect('activate', self.on_select)
         self.set_child(self.gallery)
 
-    def on_select(self, _view: Gtk.GridView, _index: int) -> None:
-        """Dismiss the popover once a widget is selected."""
+    def on_select(self, _view: Gtk.GridView, index: int) -> None:
+        """Dismiss the popover and notify ``on_widget_selected`` for the chosen widget."""
+        spec = self.gallery.model.get_item(index)
+        if spec is None:
+            spec = self.gallery.get_selected()
         self.popdown()
+        if spec is not None and self._on_widget_selected is not None:
+            self._on_widget_selected(spec, float(self.props.xpos), float(self.props.ypos))

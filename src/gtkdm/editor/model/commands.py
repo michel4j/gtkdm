@@ -16,6 +16,7 @@ __all__ = [
     'MoveLayoutChildCommand',
     'RemoveWidgetCommand',
     'ReparentWidgetCommand',
+    'ResizeRootCommand',
     'SetIdCommand',
     'SetPropertyCommand',
     'SetStylesCommand',
@@ -415,3 +416,80 @@ class MoveLayoutChildCommand(Command):
         """Restore the prior layout transform or remove it if previously unset."""
         value = self._old_transform if self._had_transform else None
         self.document.set_property(self.item_uuid, 'transform', value, is_layout=True)
+
+
+class ResizeRootCommand(Command):
+    """Atomically resize the root window's ``default-width`` and ``default-height``.
+
+    :param document: Target display document.
+    :param width: Raw target width in pixels.
+    :param height: Raw target height in pixels.
+    :param snap: Grid spacing in pixels (values ``<= 1`` disable snapping).
+    :raises ValueError: If ``width`` or ``height`` is not positive after snapping.
+    """
+
+    def __init__(
+        self,
+        document: Document,
+        width: float,
+        height: float,
+        *,
+        snap: int = 8,
+    ) -> None:
+        self.document = document
+        self.snap = snap
+        self.new_width = snap_coord(width, snap)
+        self.new_height = snap_coord(height, snap)
+        if width <= 0 or height <= 0 or self.new_width <= 0 or self.new_height <= 0:
+            raise ValueError(f'Root dimensions must be positive, got ({width}, {height})')
+        self._had_old_width = False
+        self._old_width: str | None = None
+        self._old_width_attrs: dict[str, str] | None = None
+        self._had_old_height = False
+        self._old_height: str | None = None
+        self._old_height_attrs: dict[str, str] | None = None
+        self.description = f'Resize root to {self.new_width}x{self.new_height}'
+
+    def execute(self) -> None:
+        """Snapshot prior root size properties and apply ``new_width`` and ``new_height``."""
+        root = self.document.root
+        self._had_old_width = 'default-width' in root.properties
+        self._old_width = root.properties.get('default-width')
+        self._old_width_attrs = (
+            dict(root.property_attrs['default-width'])
+            if 'default-width' in root.property_attrs
+            else None
+        )
+        self._had_old_height = 'default-height' in root.properties
+        self._old_height = root.properties.get('default-height')
+        self._old_height_attrs = (
+            dict(root.property_attrs['default-height'])
+            if 'default-height' in root.property_attrs
+            else None
+        )
+
+        self.document.set_property(root.uuid, 'default-width', str(self.new_width))
+        self.document.set_property(root.uuid, 'default-height', str(self.new_height))
+
+    def undo(self) -> None:
+        """Restore prior ``default-width`` and ``default-height`` presence, values, and attributes."""
+        root = self.document.root
+        if self._had_old_width:
+            self.document.set_property(
+                root.uuid,
+                'default-width',
+                self._old_width,
+                attrs=self._old_width_attrs,
+            )
+        else:
+            self.document.set_property(root.uuid, 'default-width', None)
+
+        if self._had_old_height:
+            self.document.set_property(
+                root.uuid,
+                'default-height',
+                self._old_height,
+                attrs=self._old_height_attrs,
+            )
+        else:
+            self.document.set_property(root.uuid, 'default-height', None)

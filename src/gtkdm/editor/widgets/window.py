@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from collections.abc import Callable
 from enum import IntEnum, auto
 
 import gi
@@ -164,8 +167,11 @@ class Root(Adw.Bin):
 
 
 class RootManager:
+    """Manages edge-resize gestures for :class:`Root` windows inside a ``Gtk.Fixed`` canvas."""
 
     class ResizeMode(IntEnum):
+        """Active edge or corner handle during a root-window resize drag."""
+
         NONE = auto()
         NORTH = auto()
         NORTH_EAST = auto()
@@ -177,14 +183,23 @@ class RootManager:
         NORTH_WEST = auto()
 
     RESIZE_MARGIN = 10
+    MIN_WIDTH = 120
+    MIN_HEIGHT = 80
 
-    def __init__(self, canvas: Gtk.Fixed):
-        """
-        Manages windows within a Gtk.Fixed container.
-        :param canvas: Gtk Fixed Widget
-        """
+    def __init__(
+        self,
+        canvas: Gtk.Fixed,
+        *,
+        on_resize_commit: Callable[[Root, int, int], None] | None = None,
+    ) -> None:
+        """Attach single-instance resize controllers to ``canvas``.
 
+        :param canvas: ``Gtk.Fixed`` canvas hosting projected :class:`Root` widgets.
+        :param on_resize_commit: Optional callback invoked on ``drag-end`` with
+            ``(root_widget, width, height)`` when dimensions changed.
+        """
         self.canvas = canvas
+        self._on_resize_commit = on_resize_commit
         self.motion_ctrl = Gtk.EventControllerMotion()
         self.motion_ctrl.connect("motion", self.on_motion)
         self.canvas.add_controller(self.motion_ctrl)
@@ -193,14 +208,15 @@ class RootManager:
         self.drag_ctrl = Gtk.GestureDrag()
         self.drag_ctrl.connect("drag-begin", self.on_drag_begin)
         self.drag_ctrl.connect("drag-update", self.on_drag_update)
+        self.drag_ctrl.connect("drag-end", self.on_drag_end)
         self.canvas.add_controller(self.drag_ctrl)
 
         # State
-        self.target_window = None  # The window currently being hovered/resized
+        self.target_window: Root | None = None  # The window currently being hovered/resized
         self.resize_mode = self.ResizeMode.NONE
 
         # Temporary storage for calculation
-        self._initial_rect = None  # (x, y, w, h)
+        self._initial_rect: tuple[int, int, int, int] | None = None  # (x, y, w, h)
 
     def get_children_top_to_bottom(self):
         """Returns list of children in reverse Z-order (Topmost first)."""
@@ -318,17 +334,17 @@ class RootManager:
         else:
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
-    def on_drag_update(self, gesture, offset_x, offset_y):
-        if not self.target_window or self.resize_mode == self.ResizeMode.NONE:
-            return
-
+    def _compute_resize_geometry(self, offset_x: float, offset_y: float) -> tuple[int, int, int, int]:
+        """Compute clamped ``(x, y, width, height)`` for the active drag offset."""
+        assert self._initial_rect is not None
         init_x, init_y, init_width, init_height = self._initial_rect
         mode = self.resize_mode
 
-        # Calculate new geometry
-        new_x, new_y, new_width, new_height = init_x, init_y, init_width, init_height
+        new_x: float = init_x
+        new_y: float = init_y
+        new_width: float = init_width
+        new_height: float = init_height
 
-        # Update Dimensions
         if mode in (self.ResizeMode.EAST, self.ResizeMode.NORTH_EAST, self.ResizeMode.SOUTH_EAST):
             new_width = init_width + offset_x
         if mode in (self.ResizeMode.SOUTH, self.ResizeMode.SOUTH_EAST, self.ResizeMode.SOUTH_WEST):
@@ -340,25 +356,51 @@ class RootManager:
             new_height = init_height - offset_y
             new_y = init_y + offset_y
 
-        # Enforce Minimums
-        min_width = self.target_window.props.default_width
-        min_height = self.target_window.props.default_height
+        # Enforce fixed minimum floor so users can shrink below prior default size
+        min_width = self.MIN_WIDTH
+        min_height = self.MIN_HEIGHT
 
-        if min_width and new_width < min_width:
-            # If we hit min width on left side, we must stop moving x
+        if new_width < min_width:
             if mode in (self.ResizeMode.WEST, self.ResizeMode.NORTH_WEST, self.ResizeMode.SOUTH_WEST):
                 new_x = init_x + (init_width - min_width)
             new_width = min_width
 
-        if min_height and new_height < min_height:
-            # If we hit min height on top side, we must stop moving y
+        if new_height < min_height:
             if mode in (self.ResizeMode.NORTH, self.ResizeMode.NORTH_EAST, self.ResizeMode.NORTH_WEST):
                 new_y = init_y + (init_height - min_height)
             new_height = min_height
 
-        # Apply
-        self.target_window.set_size_request(int(new_width), int(new_height))
-        self.canvas.move(self.target_window, int(new_x), int(new_y))
+        return (int(round(new_x)), int(round(new_y)), int(round(new_width)), int(round(new_height)))
+
+    def on_drag_update(self, gesture, offset_x: float, offset_y: float) -> None:
+        """Apply live visual size and position updates while dragging a resize edge."""
+        if not self.target_window or self.resize_mode == self.ResizeMode.NONE or self._initial_rect is None:
+            return
+
+        new_x, new_y, new_width, new_height = self._compute_resize_geometry(offset_x, offset_y)
+        self.target_window.set_size_request(new_width, new_height)
+        self.canvas.move(self.target_window, new_x, new_y)
+
+    def on_drag_end(self, gesture, offset_x: float, offset_y: float) -> None:
+        """Finalize a resize drag and invoke ``on_resize_commit`` if dimensions changed."""
+        target = self.target_window
+        initial = self._initial_rect
+        mode = self.resize_mode
+        if target is None or initial is None or mode == self.ResizeMode.NONE:
+            self.target_window = None
+            self.resize_mode = self.ResizeMode.NONE
+            self._initial_rect = None
+            return
+
+        _new_x, _new_y, new_width, new_height = self._compute_resize_geometry(offset_x, offset_y)
+        init_width, init_height = initial[2], initial[3]
+
+        self.target_window = None
+        self.resize_mode = self.ResizeMode.NONE
+        self._initial_rect = None
+
+        if (new_width, new_height) != (init_width, init_height) and self._on_resize_commit is not None:
+            self._on_resize_commit(target, new_width, new_height)
 
 
 ROOT_TYPES = (RootWidget, Root, RootManager)

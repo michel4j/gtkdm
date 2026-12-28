@@ -33,6 +33,7 @@ from gtkdm.editor.model.commands import (
     MoveLayoutChildCommand,
     RemoveWidgetCommand,
     ReparentWidgetCommand,
+    ResizeRootCommand,
     SetIdCommand,
     SetPropertyCommand,
     SetStylesCommand,
@@ -907,6 +908,56 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
         # Redo second command
         doc.commands.redo()
         self.assertEqual(lbl.styles, ['third'])
+
+    def test_resize_root_command_atomic_execute_undo_redo_and_snapping(self) -> None:
+        """``ResizeRootCommand`` updates root size atomically with optional snap and exact undo."""
+        doc = Document.new_empty()
+        self.assertEqual(doc.root.properties['default-width'], '600')
+        self.assertEqual(doc.root.properties['default-height'], '400')
+
+        # Snap=8 default rounds 443 -> 440, 293 -> 296
+        cmd = ResizeRootCommand(doc, 443, 293, snap=8)
+        self.assertEqual((cmd.new_width, cmd.new_height), (440, 296))
+        doc.commands.push(cmd)
+        self.assertEqual(doc.root.properties['default-width'], '440')
+        self.assertEqual(doc.root.properties['default-height'], '296')
+
+        # Single undo restores both dimensions atomically
+        doc.commands.undo()
+        self.assertEqual(doc.root.properties['default-width'], '600')
+        self.assertEqual(doc.root.properties['default-height'], '400')
+
+        # Redo reapplies both
+        doc.commands.redo()
+        self.assertEqual(doc.root.properties['default-width'], '440')
+        self.assertEqual(doc.root.properties['default-height'], '296')
+
+        # snap <= 1 disables snapping
+        unsnapped = ResizeRootCommand(doc, 321.4, 205.6, snap=1)
+        doc.commands.push(unsnapped)
+        self.assertEqual(doc.root.properties['default-width'], '321')
+        self.assertEqual(doc.root.properties['default-height'], '206')
+
+    def test_resize_root_command_restores_absent_props_and_rejects_non_positive(self) -> None:
+        """``ResizeRootCommand`` removes previously absent properties on undo and rejects <= 0."""
+        xml = '<interface><object class="GtkWindow"><child><object class="Layout"/></child></object></interface>'
+        doc = Document.from_xml_string(xml)
+        self.assertNotIn('default-width', doc.root.properties)
+        self.assertNotIn('default-height', doc.root.properties)
+
+        cmd = ResizeRootCommand(doc, 320, 240, snap=8)
+        doc.commands.push(cmd)
+        self.assertEqual(doc.root.properties['default-width'], '320')
+        self.assertEqual(doc.root.properties['default-height'], '240')
+
+        doc.commands.undo()
+        self.assertNotIn('default-width', doc.root.properties)
+        self.assertNotIn('default-height', doc.root.properties)
+
+        with self.assertRaises(ValueError):
+            ResizeRootCommand(doc, 0, 200)
+        with self.assertRaises(ValueError):
+            ResizeRootCommand(doc, 200, -10)
 
 
 if __name__ == '__main__':

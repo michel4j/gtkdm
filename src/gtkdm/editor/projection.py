@@ -38,6 +38,33 @@ class ProjectionError(RuntimeError):
     """Raised when a :class:`~gtkdm.editor.model.Document` cannot be projected into ``Gtk.Builder``."""
 
 
+def _sync_root_size_request(root_widget: Gtk.Widget, properties: dict[str, str]) -> None:
+    """Sync positive ``default-width``/``default-height`` properties onto ``root_widget`` size request."""
+    cur_w, cur_h = root_widget.get_size_request()
+    req_w, req_h = cur_w, cur_h
+
+    raw_w = properties.get('default-width')
+    if raw_w is not None:
+        try:
+            parsed_w = int(raw_w)
+            if parsed_w > 0:
+                req_w = parsed_w
+        except ValueError:
+            pass
+
+    raw_h = properties.get('default-height')
+    if raw_h is not None:
+        try:
+            parsed_h = int(raw_h)
+            if parsed_h > 0:
+                req_h = parsed_h
+        except ValueError:
+            pass
+
+    if (req_w, req_h) != (cur_w, cur_h):
+        root_widget.set_size_request(req_w, req_h)
+
+
 def _apply_root_scalar_properties(root_widget: Gtk.Widget, properties: dict[str, str]) -> None:
     """Apply writable scalar root properties onto the mimic ``Root`` widget."""
     for prop_name, raw_val in properties.items():
@@ -59,6 +86,7 @@ def _apply_root_scalar_properties(root_widget: Gtk.Widget, properties: dict[str,
             root_widget.set_property(prop_name, val)
         except (TypeError, ValueError):
             continue
+    _sync_root_size_request(root_widget, properties)
 
 
 @dataclass
