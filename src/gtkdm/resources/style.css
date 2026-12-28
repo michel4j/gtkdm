@@ -65,9 +65,6 @@ window.gtkdm, .design-root {
   border-radius: 3px;
   font-size: 0.95em;
 }
-.gtkdm switch, .design-root switch {
-  font-size: 0px;
-}
 .gtkdm switch slider, .design-root switch slider {
   min-height: 14px;
   min-width: 16px;
