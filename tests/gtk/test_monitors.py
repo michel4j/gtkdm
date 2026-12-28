@@ -140,6 +140,7 @@ class TestMonitorRegressions(GtkTestCase):
         pv.emit_active(True)
         self.assertTrue(vessel.ready)
         self.assertIsNotNone(vessel._animate_source)
+        self.assertTrue(vessel.animate_surface())
         pv.emit_change(15.0)
         self.assertEqual(vessel.value, 20.0)
 
@@ -296,7 +297,7 @@ class TestMonitorSmokeMatrix(GtkTestCase):
             LineMonitor(channel='P:L', arrow=True, channel_factory=factory),
             Byte(channel='P:B', labels='A,B,C,D', channel_factory=factory),
             Indicator(channel='P:I', label='OK', channel_factory=factory),
-            Gauge(channel='P:G', levels=True, channel_factory=factory),
+            Gauge(channel='P:G', levels=True, label='Beam Current', channel_factory=factory),
             Symbol(channel='P:S', channel_factory=factory),
             Vessel(channel='P:V', kind='rectangle', channel_factory=factory),
             Vessel(channel='P:VC', kind='column', channel_factory=factory),

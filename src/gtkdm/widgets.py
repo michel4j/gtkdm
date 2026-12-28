@@ -9,6 +9,7 @@ import signal
 import subprocess
 import threading
 import textwrap
+import time
 import zipfile
 from datetime import datetime
 from enum import Enum
@@ -1910,7 +1911,8 @@ class Gauge(BlankWidget):
         self.alarm_limits: tuple[float, float, float, float] | None = None
 
     def do_draw(self, cr):
-        x = self.get_width() / 2
+        width = self.get_width()
+        x = width / 2
         y = self.get_height() / 2
         r = 4 * x / 6
 
@@ -2024,7 +2026,7 @@ class Gauge(BlankWidget):
         # label
         if self.label:
             xb, yb, tw, th = cr.text_extents(self.label)[:4]
-            w = int(len(self.label) * 0.6 * allocation.width / tw)
+            w = int(len(self.label) * 0.6 * width / tw) if tw > 0 else 0
             if w > 0:
                 lines = textwrap.wrap(self.label, w)
             else:
