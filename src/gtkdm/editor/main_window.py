@@ -10,7 +10,6 @@ from gi.repository import Gtk, GObject, Adw, Gio, GLib
 from gtkdm.editor.canvas import DesignCanvas
 from gtkdm.editor.inspector import MutationKind, PropertyInspector
 from gtkdm.editor.model import (
-    DESIGN_ROOT_CSS_CLASS,
     Document,
     Item,
 )
@@ -32,7 +31,7 @@ class MainWindow(Adw.ApplicationWindow):
     """Thin Libadwaita chrome coordinator for the GtkDM Display Designer.
 
     Owns sidebar/headerbar chrome (:class:`PropertyInspector`, widget hierarchy tree,
-    widget palette, template toggle, recent files) and delegates all canvas projection,
+    widget palette, recent files) and delegates all canvas projection,
     selection, resize, drag, and context-menu mechanics to :attr:`design_canvas`.
     """
 
@@ -46,7 +45,6 @@ class MainWindow(Adw.ApplicationWindow):
     menu_button: Gtk.MenuButton = Gtk.Template.Child()
     recent_menu: Gio.Menu = Gtk.Template.Child()
     context_menu: Gio.Menu = Gtk.Template.Child()
-    template_toggle: Gtk.ToggleButton = Gtk.Template.Child()
     object_id: Adw.EntryRow = Gtk.Template.Child()
     toggle_expand: Gtk.Button = Gtk.Template.Child()
     document: Document | None = None
@@ -97,7 +95,6 @@ class MainWindow(Adw.ApplicationWindow):
         self.palette = gallery.WidgetGallery()
         self.palette.connect('notify::selected', self.on_palette_widget_selected)
         self.gallery_view.append(self.palette)
-        self.template_toggle.connect('toggled', self.on_template_toggle)
         self.toggle_expand.connect('clicked', self.on_toggle_expand)
 
     @property
@@ -109,22 +106,6 @@ class MainWindow(Adw.ApplicationWindow):
     def selected(self) -> Gtk.Widget | None:
         """Return the currently selected projected widget on :attr:`design_canvas`, or ``None``."""
         return self.design_canvas.selected_widget
-
-    def on_template_toggle(self, widget):
-        """Toggle template mode on the projected root widget and update the ID row title.
-
-        :param widget: Active template ``Gtk.ToggleButton``.
-        """
-        if self.root is None:
-            return
-        if widget.get_active():
-            widget.set_icon_name('folder-templates-symbolic')
-            self.object_id.set_title('Type Name')
-            self.root.props.template = True
-        else:
-            widget.set_icon_name('folder-documents-symbolic')
-            self.object_id.set_title('Object ID')
-            self.root.props.template = False
 
     def on_toggle_expand(self, widget):
         """Expand or collapse all rows in :attr:`document_tree`.
@@ -181,15 +162,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.recent_manager.add_item(path.resolve().as_uri())
 
     def _on_canvas_selection_changed(self, item: Item | None, widget: Gtk.Widget | None) -> None:
-        """Synchronize :attr:`inspector`, :attr:`template_toggle`, and actions with canvas selection."""
+        """Synchronize :attr:`inspector` and actions with canvas selection."""
         self.inspector.flush()
         self.inspector.clear()
         if item is None or widget is None or self.document is None:
-            self.template_toggle.set_visible(False)
             self._notify_state_changed()
             return
-        parent = None if widget.has_css_class(DESIGN_ROOT_CSS_CLASS) else widget.get_parent()
-        self.template_toggle.set_visible(parent == self.canvas)
         self.inspector.inspect(self.document, item, widget)
         self._notify_state_changed()
 

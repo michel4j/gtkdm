@@ -179,20 +179,12 @@
                           <class name="editor-viewport"/>
                         </style>
                         <child>
-                          <object class="AdwEntryRow" id="object_id">
-                            <property name="title">Object ID</property>
-                            <property name="input-purpose">1</property>
-                            <child type="prefix">
-                              <object class="GtkToggleButton" id="template_toggle">
-                                <property name="icon-name">folder-documents-symbolic</property>
-                                <property name="tooltip-text" translatable="yes">Toggle Template/Object</property>
-                                <property name="valign">3</property>
-                                <property name="halign">3</property>
-                                <property name="hexpand">false</property>
-                                <property name="vexpand">false</property>
-                                <style>
-                                  <class name="flat"/>
-                                </style>
+                          <object class="GtkListBox">
+                            <property name="selection-mode">none</property>
+                            <child>
+                              <object class="AdwEntryRow" id="object_id">
+                                <property name="title">Object ID</property>
+                                <property name="input-purpose">1</property>
                               </object>
                             </child>
                           </object>
