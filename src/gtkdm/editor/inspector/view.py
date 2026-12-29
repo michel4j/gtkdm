@@ -548,6 +548,10 @@ class PropertyInspector:
             for cleanup in list(self._name_cleanups.values()):
                 cleanup()
             self._name_cleanups.clear()
+            root = self.object_id.get_root()
+            focus = root.get_focus() if root is not None else None
+            if focus is not None and (focus is self.object_id or focus.is_ancestor(self.object_id)):
+                root.set_focus(None)
             self.object_id.set_text('')
             self.object_id.remove_css_class('error')
             self.object_id.set_tooltip_text(None)
