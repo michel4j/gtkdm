@@ -15,12 +15,14 @@ import xml.etree.ElementTree as ElementTree
 
 from gtkdm.editor.model import (
     CONTAINER_SPECS,
+    CURRENT_SCHEMA_VERSION,
     DEFAULT_GRID_COLUMNS,
     DEFAULT_GRID_ROWS,
     DEFAULT_LINEAR_SLOTS,
     DESIGN_PLACEHOLDER_CLASS,
     DESIGN_PLACEHOLDER_CSS_CLASS,
     EDITOR_CSS_CLASSES,
+    SCHEMA_LIB,
     SELECTED_CSS_CLASS,
     BlueprintError,
     ContainerSpec,
@@ -28,6 +30,7 @@ from gtkdm.editor.model import (
     DocumentParseError,
     Item,
     PlaceholderMode,
+    UnsupportedSchemaVersionError,
     get_container_spec,
     is_container,
     is_free_positioned,
@@ -145,7 +148,10 @@ class TestDocumentParseAndValidation(unittest.TestCase):
     def test_new_empty_creates_canonical_window_and_layout(self) -> None:
         """Document.new_empty() builds a GtkWindow with Layout child and synced registry."""
         doc = Document.new_empty()
-        self.assertEqual(doc.requires, {'gtk': '4.0'})
+        self.assertEqual(doc.requires, {'gtk': '4.0', SCHEMA_LIB: f'{CURRENT_SCHEMA_VERSION}.0'})
+        self.assertEqual(doc.schema_version, CURRENT_SCHEMA_VERSION)
+        self.assertEqual(doc.source_schema_version, CURRENT_SCHEMA_VERSION)
+        self.assertFalse(doc.migrated)
         self.assertEqual(len(doc.objects), 1)
         self.assertIs(doc.root, doc.objects[0])
         self.assertEqual(doc.root.object_class, 'GtkWindow')
@@ -1201,6 +1207,106 @@ class TestContainerPlaceholdersAndSlots(unittest.TestCase):
                 0,
                 f'Unexpected placeholder for {cls_name}',
             )
+
+
+class TestDocumentSchemaVersioning(unittest.TestCase):
+    """Verify editor ``Document`` schema version tracking, auto-migration on load, and forward-version errors."""
+
+    def test_legacy_unversioned_gtk3_document_migrates_in_memory_and_stamps_on_save(self) -> None:
+        """Unversioned GTK 3 XML auto-migrates on load and stamps ``<requires lib="gtkdm" version="1.0"/>``."""
+        legacy_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk+" version="3.22"/>
+  <requires lib="gtkdmplugin" version="0.0"/>
+  <object class="GtkWindow" id="win1">
+    <property name="window-position">center</property>
+    <property name="title">{P}: Legacy</property>
+    <child>
+      <object class="Layout" id="layout1">
+        <property name="visible">True</property>
+        <property name="border-width">6</property>
+        <child>
+          <object class="TextMonitor" id="mon1">
+            <property name="color">#ff0000</property>
+            <property name="channel">{P}:VAL</property>
+          </object>
+          <packing>
+            <property name="x">24</property>
+            <property name="y">48</property>
+          </packing>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
+"""
+        doc = Document.from_xml_string(legacy_xml)
+        self.assertEqual(doc.source_schema_version, 0)
+        self.assertEqual(doc.schema_version, CURRENT_SCHEMA_VERSION)
+        self.assertTrue(doc.migrated)
+        self.assertEqual(doc.requires, {'gtk': '4.0', SCHEMA_LIB: f'{CURRENT_SCHEMA_VERSION}.0'})
+
+        self.assertNotIn('window-position', doc.root.properties)
+        self.assertEqual(doc.root.properties['title'], '{P}: Legacy')
+
+        layout = doc.get_item_by_id('layout1')
+        mon = doc.get_item_by_id('mon1')
+        assert layout is not None and mon is not None
+        self.assertNotIn('visible', layout.properties)
+        self.assertNotIn('border-width', layout.properties)
+        self.assertEqual(layout.properties['margin-top'], '6')
+        self.assertNotIn('color', mon.properties)
+        self.assertEqual(mon.properties['channel'], '{P}:VAL')
+        self.assertEqual(mon.layout.get('transform'), 'translate(24, 48)')
+
+        # Serialized output stamps schema version; reloading reports no migration needed
+        saved_xml = doc.to_xml_string()
+        self.assertIn(f'<requires lib="{SCHEMA_LIB}" version="{CURRENT_SCHEMA_VERSION}.0" />', saved_xml)
+        reloaded = Document.from_xml_string(saved_xml)
+        self.assertEqual(reloaded.source_schema_version, CURRENT_SCHEMA_VERSION)
+        self.assertEqual(reloaded.schema_version, CURRENT_SCHEMA_VERSION)
+        self.assertFalse(reloaded.migrated)
+        self.assertEqual(_doc_signature(reloaded), _doc_signature(doc))
+
+    def test_newer_schema_version_raises_unsupported_error(self) -> None:
+        """Loading a document with a schema version newer than supported fails fast."""
+        future_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <requires lib="gtkdm" version="2.0"/>
+  <object class="GtkWindow"/>
+</interface>
+"""
+        with self.assertRaises(UnsupportedSchemaVersionError):
+            Document.from_xml_string(future_xml)
+
+        minor_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <requires lib="gtkdm" version="1.1"/>
+  <object class="GtkWindow"/>
+</interface>
+"""
+        with self.assertRaises(UnsupportedSchemaVersionError):
+            Document.from_xml_string(minor_xml)
+
+    def test_malformed_schema_version_raises_document_parse_error(self) -> None:
+        """Non-numeric or missing ``version`` on ``<requires lib="gtkdm"/>`` raises ``DocumentParseError``."""
+        for bad_tag in ('<requires lib="gtkdm" version="bogus"/>', '<requires lib="gtkdm"/>'):
+            xml = f'<interface><requires lib="gtk" version="4.0"/>{bad_tag}<object class="GtkWindow"/></interface>'
+            with self.assertRaises(DocumentParseError):
+                Document.from_xml_string(xml)
+
+    def test_to_xml_always_stamps_schema_version(self) -> None:
+        """``to_xml_string()`` stamps ``gtkdm`` schema version even if ``doc.requires`` was mutated."""
+        doc = Document.new_empty()
+        doc.requires.pop(SCHEMA_LIB, None)
+        out = doc.to_xml_string()
+        root_el = ElementTree.fromstring(out)
+        gtkdm_req = root_el.find(f'./requires[@lib="{SCHEMA_LIB}"]')
+        self.assertIsNotNone(gtkdm_req)
+        assert gtkdm_req is not None
+        self.assertEqual(gtkdm_req.get('version'), f'{CURRENT_SCHEMA_VERSION}.0')
 
 
 if __name__ == '__main__':

@@ -7,7 +7,102 @@ external ``gtk4-builder-tool`` binary.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+import re
 import xml.etree.ElementTree as ET
+
+SCHEMA_LIB: str = 'gtkdm'
+CURRENT_SCHEMA_VERSION: int = 1
+
+_SCHEMA_VERSION_RE = re.compile(r'^(\d+)\.(\d+)$')
+
+
+class UnsupportedSchemaVersionError(ValueError):
+    """Raised when a Display declares a GtkDM schema version unsupported by this build."""
+
+
+def format_schema_version(version: int) -> str:
+    """Format an integer GtkDM schema version as a ``Gtk.Builder`` ``major.minor`` string.
+
+    :param version: Non-negative integer schema version.
+    :returns: ``Gtk.Builder``-compatible ``"<version>.0"`` string.
+    :raises ValueError: If ``version`` is negative.
+    """
+    if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+        raise ValueError(f'Schema version must be a non-negative integer, got {version!r}')
+    return f'{version}.0'
+
+
+def parse_schema_version(raw: str) -> int:
+    """Parse a ``<requires lib="gtkdm" version="..."/>`` version string into an integer.
+
+    :param raw: Version attribute value in ``"<major>.0"`` format.
+    :returns: Parsed integer schema version.
+    :raises ValueError: If ``raw`` is not in ``"<major>.<minor>"`` numeric format.
+    :raises UnsupportedSchemaVersionError: If ``raw`` specifies a non-zero minor version.
+    """
+    match = _SCHEMA_VERSION_RE.match((raw or '').strip())
+    if not match:
+        raise ValueError(f'Invalid GtkDM schema version {raw!r}; expected "<major>.<minor>"')
+    major = int(match.group(1))
+    minor = int(match.group(2))
+    if minor != 0:
+        raise UnsupportedSchemaVersionError(
+            f'Unsupported GtkDM schema version {raw!r}; only "<major>.0" versions are supported'
+        )
+    return major
+
+
+def get_schema_version(root: ET.Element) -> int:
+    """Read the GtkDM schema version from an ``<interface>`` root element.
+
+    Unversioned documents (no ``<requires lib="gtkdm" .../>`` tag) return ``0``.
+
+    :param root: ``<interface>`` XML element.
+    :returns: Integer schema version (``0`` if unversioned).
+    :raises ValueError: If a ``gtkdm`` ``<requires>`` tag has a missing or malformed ``version``.
+    :raises UnsupportedSchemaVersionError: If a ``gtkdm`` ``<requires>`` tag has a non-zero minor version.
+    """
+    versions: list[int] = []
+    for req in root.findall('./requires'):
+        if req.get('lib') == SCHEMA_LIB:
+            raw = req.get('version')
+            if raw is None:
+                raise ValueError('GtkDM <requires> element is missing required "version" attribute')
+            versions.append(parse_schema_version(raw))
+    return max(versions) if versions else 0
+
+
+def set_schema_version(root: ET.Element, version: int = CURRENT_SCHEMA_VERSION) -> bool:
+    """Stamp ``<requires lib="gtkdm" version="<version>.0"/>`` on an ``<interface>`` element.
+
+    Updates an existing ``gtkdm`` ``<requires>`` tag in place (removing duplicates)
+    or inserts a new one immediately after existing ``<requires>`` tags.
+
+    :param root: ``<interface>`` XML element.
+    :param version: Integer schema version to record.
+    :returns: ``True`` if the XML element tree was modified, ``False`` otherwise.
+    """
+    formatted = format_schema_version(version)
+    existing = [req for req in root.findall('./requires') if req.get('lib') == SCHEMA_LIB]
+    if existing:
+        modified = False
+        first = existing[0]
+        if first.get('version') != formatted:
+            first.set('version', formatted)
+            modified = True
+        for dup in existing[1:]:
+            root.remove(dup)
+            modified = True
+        return modified
+
+    insert_idx = 0
+    for idx, child in enumerate(list(root)):
+        if child.tag == 'requires':
+            insert_idx = idx + 1
+    req = ET.Element('requires', {'lib': SCHEMA_LIB, 'version': formatted})
+    root.insert(insert_idx, req)
+    return True
 
 # Legacy GtkDM-specific class/property migrations (append-only for compatibility)
 REMOVE: dict[str, dict[str, list[str]] | list[str]] = {
@@ -406,14 +501,8 @@ def _unwrap_alignments(root: ET.Element) -> bool:
     return modified
 
 
-def migrate_tree(tree: ET.ElementTree) -> bool:
-    """Migrate a parsed ``.ui`` ``ElementTree`` in place from GTK 3 to GTK 4.
-
-    Preserves ``{macro}`` placeholders in ``<property>`` text verbatim.
-
-    :param tree: Parsed GtkBuilder XML ``ElementTree``.
-    :returns: ``True`` if any changes were made, ``False`` otherwise.
-    """
+def _migrate_v0_to_v1(tree: ET.ElementTree) -> bool:
+    """Migrate an unversioned (schema v0) ``.ui`` ``ElementTree`` in place to GTK 4 schema v1."""
     root = tree.getroot()
     modified = False
 
@@ -441,15 +530,70 @@ def migrate_tree(tree: ET.ElementTree) -> bool:
     return modified
 
 
-def migrate_xml(xml_text: str) -> tuple[str, bool]:
-    """Migrate a GTK 3 ``.ui`` XML string to GTK 4.
+# Ordered step migrations: key ``v`` migrates schema version ``v`` -> ``v + 1``.
+SCHEMA_MIGRATIONS: dict[int, Callable[[ET.ElementTree], bool]] = {
+    0: _migrate_v0_to_v1,
+}
+
+
+def migrate_tree(
+    tree: ET.ElementTree,
+    *,
+    target_version: int = CURRENT_SCHEMA_VERSION,
+    migrations: Mapping[int, Callable[[ET.ElementTree], bool]] | None = None,
+) -> bool:
+    """Migrate a parsed ``.ui`` ``ElementTree`` in place up to ``target_version``.
+
+    Applies registered schema migration steps sequentially from the document's
+    current version to ``target_version`` and stamps ``<requires lib="gtkdm" version="..."/>``.
+    Preserves ``{macro}`` placeholders in ``<property>`` text verbatim.
+
+    :param tree: Parsed GtkBuilder XML ``ElementTree``.
+    :param target_version: Target integer schema version (defaults to :data:`CURRENT_SCHEMA_VERSION`).
+    :param migrations: Optional override mapping of ``from_version -> step(tree) -> bool``.
+    :returns: ``True`` if any changes were made, ``False`` otherwise.
+    :raises UnsupportedSchemaVersionError: If the document's schema version exceeds ``target_version``.
+    """
+    root = tree.getroot()
+    current = get_schema_version(root)
+    if current > target_version:
+        raise UnsupportedSchemaVersionError(
+            f'Document schema version {current} is newer than supported version {target_version}'
+        )
+    if current == target_version:
+        return False
+
+    steps = SCHEMA_MIGRATIONS if migrations is None else migrations
+    modified = False
+    while current < target_version:
+        step = steps.get(current)
+        if step is not None and step(tree):
+            modified = True
+        current += 1
+
+    if set_schema_version(root, target_version):
+        modified = True
+
+    return modified
+
+
+def migrate_xml(
+    xml_text: str,
+    *,
+    target_version: int = CURRENT_SCHEMA_VERSION,
+    migrations: Mapping[int, Callable[[ET.ElementTree], bool]] | None = None,
+) -> tuple[str, bool]:
+    """Migrate a ``.ui`` XML string up to ``target_version``.
 
     :param xml_text: Input ``.ui`` XML document string.
+    :param target_version: Target integer schema version (defaults to :data:`CURRENT_SCHEMA_VERSION`).
+    :param migrations: Optional override mapping of ``from_version -> step(tree) -> bool``.
     :returns: Tuple of ``(migrated_xml_string, was_modified)``.
+    :raises UnsupportedSchemaVersionError: If the document's schema version exceeds ``target_version``.
     """
     root = ET.fromstring(xml_text)
     tree = ET.ElementTree(root)
-    modified = migrate_tree(tree)
+    modified = migrate_tree(tree, target_version=target_version, migrations=migrations)
     ET.indent(tree, space='  ')
     output = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding='unicode') + '\n'
     return output, modified

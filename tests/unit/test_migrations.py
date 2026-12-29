@@ -5,7 +5,17 @@ from __future__ import annotations
 import unittest
 import xml.etree.ElementTree as ET
 
-from gtkdm.migrations import migrate_xml
+from gtkdm.migrations import (
+    CURRENT_SCHEMA_VERSION,
+    SCHEMA_LIB,
+    UnsupportedSchemaVersionError,
+    format_schema_version,
+    get_schema_version,
+    migrate_tree,
+    migrate_xml,
+    parse_schema_version,
+    set_schema_version,
+)
 
 
 class TestGtk3To4Migrations(unittest.TestCase):
@@ -41,8 +51,10 @@ class TestGtk3To4Migrations(unittest.TestCase):
         root = ET.fromstring(out)
 
         reqs = root.findall('./requires')
-        self.assertEqual(len(reqs), 1)
-        self.assertEqual((reqs[0].get('lib'), reqs[0].get('version')), ('gtk', '4.0'))
+        self.assertEqual(
+            [(r.get('lib'), r.get('version')) for r in reqs],
+            [('gtk', '4.0'), (SCHEMA_LIB, format_schema_version(CURRENT_SCHEMA_VERSION))],
+        )
 
         win = root.find('./object[@class="GtkWindow"]')
         self.assertIsNone(win.find('./property[@name="window-position"]'))
@@ -163,6 +175,115 @@ class TestGtk3To4Migrations(unittest.TestCase):
         # Idempotent on second pass
         _out2, modified2 = migrate_xml(out)
         self.assertFalse(modified2)
+
+
+class TestSchemaVersioning(unittest.TestCase):
+    """Verify GtkDM schema version parsing, stamping, step migrations, and forward-version rejection."""
+
+    def test_format_and_parse_schema_version(self) -> None:
+        """Valid integer versions format to ``X.0`` and round-trip; invalid/minor versions fail."""
+        self.assertEqual(format_schema_version(0), '0.0')
+        self.assertEqual(format_schema_version(1), '1.0')
+        self.assertEqual(format_schema_version(12), '12.0')
+
+        self.assertEqual(parse_schema_version('0.0'), 0)
+        self.assertEqual(parse_schema_version('1.0'), 1)
+        self.assertEqual(parse_schema_version(' 2.0 '), 2)
+
+        for bad_int in (-1, True, '1'):
+            with self.assertRaises(ValueError):
+                format_schema_version(bad_int)  # type: ignore[arg-type]
+
+        for bad_str in ('', '1', 'abc', '1.0.0', '-1.0'):
+            with self.assertRaises(ValueError):
+                parse_schema_version(bad_str)
+
+        with self.assertRaises(UnsupportedSchemaVersionError):
+            parse_schema_version('1.2')
+
+    def test_get_and_set_schema_version(self) -> None:
+        """``get_schema_version``/``set_schema_version`` handle unversioned, existing, and duplicate tags."""
+        root = ET.fromstring('<interface><requires lib="gtk" version="4.0"/><object class="GtkBox"/></interface>')
+        self.assertEqual(get_schema_version(root), 0)
+
+        self.assertTrue(set_schema_version(root, 1))
+        self.assertEqual(get_schema_version(root), 1)
+        self.assertFalse(set_schema_version(root, 1))
+        # Inserted immediately after existing <requires>, before <object>
+        self.assertEqual([child.tag for child in root], ['requires', 'requires', 'object'])
+        self.assertEqual((root[1].get('lib'), root[1].get('version')), (SCHEMA_LIB, '1.0'))
+
+        # Duplicate tags: get_schema_version takes max, set_schema_version deduplicates
+        ET.SubElement(root, 'requires', {'lib': SCHEMA_LIB, 'version': '3.0'})
+        self.assertEqual(get_schema_version(root), 3)
+        self.assertTrue(set_schema_version(root, 2))
+        self.assertEqual(get_schema_version(root), 2)
+        gtkdm_reqs = [r for r in root.findall('./requires') if r.get('lib') == SCHEMA_LIB]
+        self.assertEqual(len(gtkdm_reqs), 1)
+        self.assertEqual(gtkdm_reqs[0].get('version'), '2.0')
+
+        # Missing version attribute raises ValueError
+        bad_root = ET.fromstring('<interface><requires lib="gtkdm"/><object class="GtkBox"/></interface>')
+        with self.assertRaises(ValueError):
+            get_schema_version(bad_root)
+
+    def test_multistep_migration_pipeline_and_newer_version_rejection(self) -> None:
+        """``migrate_tree`` runs ordered step migrations up to ``target_version`` and rejects newer versions."""
+        applied: list[str] = []
+
+        def step_0_to_1(tree: ET.ElementTree) -> bool:
+            applied.append('0->1')
+            obj = tree.getroot().find('./object')
+            assert obj is not None
+            ET.SubElement(obj, 'property', {'name': 'step1'}).text = 'yes'
+            return True
+
+        def step_1_to_2(tree: ET.ElementTree) -> bool:
+            applied.append('1->2')
+            obj = tree.getroot().find('./object')
+            assert obj is not None
+            ET.SubElement(obj, 'property', {'name': 'step2'}).text = 'yes'
+            return True
+
+        steps = {0: step_0_to_1, 1: step_1_to_2}
+
+        # Unversioned -> v2 runs both steps in order and stamps 2.0
+        out, modified = migrate_xml(
+            '<interface><requires lib="gtk" version="4.0"/><object class="GtkBox"/></interface>',
+            target_version=2,
+            migrations=steps,
+        )
+        self.assertTrue(modified)
+        self.assertEqual(applied, ['0->1', '1->2'])
+        root = ET.fromstring(out)
+        self.assertEqual(get_schema_version(root), 2)
+        self.assertEqual(root.find('./object/property[@name="step1"]').text, 'yes')
+        self.assertEqual(root.find('./object/property[@name="step2"]').text, 'yes')
+
+        # Second pass at v2 is a no-op
+        applied.clear()
+        _out2, modified2 = migrate_xml(out, target_version=2, migrations=steps)
+        self.assertFalse(modified2)
+        self.assertEqual(applied, [])
+
+        # v1 -> v2 runs only step 1->2
+        out_v1 = (
+            '<interface><requires lib="gtk" version="4.0"/>'
+            '<requires lib="gtkdm" version="1.0"/><object class="GtkBox"/></interface>'
+        )
+        _out3, modified3 = migrate_xml(out_v1, target_version=2, migrations=steps)
+        self.assertTrue(modified3)
+        self.assertEqual(applied, ['1->2'])
+
+        # Newer version (> target_version) raises UnsupportedSchemaVersionError
+        future_xml = (
+            '<interface><requires lib="gtk" version="4.0"/>'
+            '<requires lib="gtkdm" version="99.0"/><object class="GtkBox"/></interface>'
+        )
+        with self.assertRaises(UnsupportedSchemaVersionError):
+            migrate_xml(future_xml)
+        with self.assertRaises(UnsupportedSchemaVersionError):
+            migrate_tree(ET.ElementTree(ET.fromstring(future_xml)))
 
 
 if __name__ == '__main__':

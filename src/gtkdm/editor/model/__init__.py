@@ -18,10 +18,19 @@ import uuid
 import xml.etree.ElementTree as ElementTree
 
 from gtkdm.editor.model.commands import CommandStack, snap_coord
+from gtkdm.migrations import (
+    CURRENT_SCHEMA_VERSION,
+    SCHEMA_LIB,
+    UnsupportedSchemaVersionError,
+    format_schema_version,
+    get_schema_version,
+    migrate_tree,
+)
 
 __all__ = [
     'BlueprintError',
     'CONTAINER_SPECS',
+    'CURRENT_SCHEMA_VERSION',
     'ContainerSpec',
     'DEFAULT_GRID_COLUMNS',
     'DEFAULT_GRID_ROWS',
@@ -38,8 +47,10 @@ __all__ = [
     'PlaceholderMode',
     'ROOT_WIDGET_CSS_CLASS',
     'ROOT_WINDOW_CSS_CLASS',
+    'SCHEMA_LIB',
     'SELECTED_CSS_CLASS',
     'SlotTarget',
+    'UnsupportedSchemaVersionError',
     'get_container_spec',
     'is_container',
     'is_free_positioned',
@@ -630,6 +641,9 @@ class Document:
     :param objects: Initial top-level :class:`Item` objects in XML order.
     :param requires: Mapping of ``<requires lib="..." version="..."/>`` entries.
     :param path: Filesystem path associated with this document, if any.
+    :param schema_version: Active GtkDM schema version stamped on save.
+    :param source_schema_version: Schema version parsed from input before any on-load migration.
+    :param migrated: ``True`` if an older or unversioned document was migrated on load.
     """
 
     def __init__(
@@ -638,8 +652,18 @@ class Document:
         objects: list[Item] | None = None,
         requires: dict[str, str] | None = None,
         path: Path | None = None,
+        schema_version: int = CURRENT_SCHEMA_VERSION,
+        source_schema_version: int | None = None,
+        migrated: bool = False,
     ) -> None:
+        formatted_version = format_schema_version(schema_version)
+        self.schema_version: int = schema_version
+        self.source_schema_version: int = (
+            schema_version if source_schema_version is None else source_schema_version
+        )
+        self.migrated: bool = migrated
         self.requires: dict[str, str] = dict(requires) if requires is not None else {}
+        self.requires[SCHEMA_LIB] = formatted_version
         self.objects: list[Item] = []
         self.registry: dict[str, Item] = {}
         self.path: Path | None = Path(path).resolve() if path is not None else None
@@ -694,11 +718,19 @@ class Document:
 
     @classmethod
     def from_xml_string(cls, data: str) -> Document:
-        """Parse a GTK 4 ``.ui`` XML string into a validated :class:`Document`.
+        """Parse a ``.ui`` XML string into a validated :class:`Document`, migrating older schemas in memory.
 
-        :param data: GTK 4 ``.ui`` XML text.
-        :returns: Parsed :class:`Document`.
-        :raises DocumentParseError: If XML is malformed, not ``<interface>``, uses ``<template>``, or has no objects.
+        Unversioned or older documents (``source_schema_version < CURRENT_SCHEMA_VERSION``)
+        are migrated in memory via :func:`~gtkdm.migrations.migrate_tree` and stamped with
+        :data:`CURRENT_SCHEMA_VERSION` on save. Documents declaring a newer schema version
+        raise :class:`UnsupportedSchemaVersionError`.
+
+        :param data: GtkBuilder ``.ui`` XML text.
+        :returns: Parsed (and if needed, migrated) :class:`Document`.
+        :raises DocumentParseError: If XML is malformed, not ``<interface>``, uses ``<template>``,
+            has a malformed GtkDM schema version, or has no objects.
+        :raises UnsupportedSchemaVersionError: If the document's GtkDM schema version is newer than
+            :data:`CURRENT_SCHEMA_VERSION`.
         :raises ValueError: If duplicate non-empty XML ``id`` values are present.
         """
         try:
@@ -712,6 +744,26 @@ class Document:
         if root_el.find('.//template') is not None:
             raise DocumentParseError('<template> elements are not supported in GtkDM Displays')
 
+        if not root_el.findall('./object'):
+            raise DocumentParseError('<interface> contains no top-level <object> elements')
+
+        try:
+            source_version = get_schema_version(root_el)
+        except UnsupportedSchemaVersionError:
+            raise
+        except ValueError as exc:
+            raise DocumentParseError(str(exc)) from exc
+
+        if source_version > CURRENT_SCHEMA_VERSION:
+            raise UnsupportedSchemaVersionError(
+                f'Document schema version {source_version} is newer than supported version {CURRENT_SCHEMA_VERSION}'
+            )
+
+        migrated = False
+        if source_version < CURRENT_SCHEMA_VERSION:
+            migrate_tree(ElementTree.ElementTree(root_el), target_version=CURRENT_SCHEMA_VERSION)
+            migrated = True
+
         requires: dict[str, str] = {}
         for req in root_el.findall('./requires'):
             lib = req.get('lib')
@@ -724,7 +776,13 @@ class Document:
             raise DocumentParseError('<interface> contains no top-level <object> elements')
 
         objects = [_parse_object_element(el) for el in obj_elements]
-        return cls(objects=objects, requires=requires)
+        return cls(
+            objects=objects,
+            requires=requires,
+            schema_version=CURRENT_SCHEMA_VERSION,
+            source_schema_version=source_version,
+            migrated=migrated,
+        )
 
     @classmethod
     def from_file(
@@ -1327,9 +1385,11 @@ class Document:
     def to_xml(self) -> ElementTree.ElementTree:
         """Serialize this document into a canonical 2-space indented :class:`ElementTree.ElementTree`.
 
-        :returns: Canonical GTK 4 ``<interface>`` XML tree.
+        :returns: Canonical GTK 4 ``<interface>`` XML tree stamped with the current GtkDM schema version.
         """
-        interface = _build_interface_element(self.requires)
+        requires = dict(self.requires)
+        requires[SCHEMA_LIB] = format_schema_version(self.schema_version)
+        interface = _build_interface_element(requires)
         for obj in self.objects:
             _emit_item_xml(interface, obj, mode=_XmlEmitMode.CANONICAL)
         tree = ElementTree.ElementTree(interface)

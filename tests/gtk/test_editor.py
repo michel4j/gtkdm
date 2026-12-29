@@ -941,6 +941,96 @@ class TestApplicationSeam(GtkTestCase):
         self.pump_events()
         self.assertEqual([child.id for child in box_item.children], ['a', 'c', 'b'])
 
+    def test_schema_version_compatible_with_gtk_builder_and_migrates_on_load(self) -> None:
+        """Saved v1 ``.ui`` loads in ``Gtk.Builder`` + ``loader``; legacy GTK 3 migrates on load; future version errors cleanly."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        gi.require_version('Gtk', '4.0')
+        from gi.repository import Adw, Gtk
+        from gtkdm import loader
+        from gtkdm.editor.app import Application
+        from gtkdm.editor.main_window import MainWindow
+        from gtkdm.editor.model import CURRENT_SCHEMA_VERSION
+
+        Adw.init()
+        reset_channel_factory()
+
+        legacy_gtk3_ui = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk+" version="3.20"/>
+  <requires lib="gtkdmplugin" version="0.0"/>
+  <object class="GtkWindow">
+    <property name="window-position">center</property>
+    <property name="title">Legacy Display</property>
+    <child>
+      <object class="Layout" id="layout1">
+        <property name="visible">True</property>
+        <child>
+          <object class="TextMonitor" id="mon1">
+            <property name="channel">SIM:TEMP</property>
+          </object>
+          <packing>
+            <property name="x">16</property>
+            <property name="y">32</property>
+          </packing>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
+"""
+        future_ui = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <requires lib="gtkdm" version="99.0"/>
+  <object class="GtkWindow"/>
+</interface>
+"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            legacy_path = Path(tmpdir) / 'legacy.ui'
+            legacy_path.write_text(legacy_gtk3_ui, encoding='utf-8')
+            saved_path = Path(tmpdir) / 'migrated.ui'
+            future_path = Path(tmpdir) / 'future.ui'
+            future_path.write_text(future_ui, encoding='utf-8')
+
+            # 1. MainWindow loads legacy GTK 3 file, auto-migrates in memory, and renders on canvas
+            win = MainWindow()
+            self._windows.append(win)
+            win.load_design(legacy_path)
+            self.pump_events()
+            assert win.document is not None
+            self.assertTrue(win.document.migrated)
+            self.assertEqual(win.document.source_schema_version, 0)
+            self.assertEqual(win.document.schema_version, CURRENT_SCHEMA_VERSION)
+            self.assertIsNotNone(win.root)
+
+            # 2. Saving writes <requires lib="gtkdm" version="1.0" /> which Gtk.Builder & loader accept
+            win.save_design(saved_path)
+            saved_xml = saved_path.read_text(encoding='utf-8')
+            self.assertIn(f'<requires lib="gtkdm" version="{CURRENT_SCHEMA_VERSION}.0" />', saved_xml)
+
+            builder = Gtk.Builder()
+            builder.add_from_string(saved_xml)
+            self.assertIsNotNone(builder.get_object('mon1'))
+
+            prepared = loader.prepare_window_display(saved_path)
+            runtime_builder = Gtk.Builder()
+            runtime_builder.add_from_string(prepared.xml)
+            display_win = runtime_builder.get_object(prepared.object_id)
+            self.assertIsNotNone(display_win)
+            self._windows.append(display_win)
+
+            # 3. Application._load_display catches UnsupportedSchemaVersionError cleanly
+            app = Application()
+            app.window = win
+            errors: list[tuple[str, str]] = []
+            app._present_error = lambda heading, body: errors.append((heading, body))  # type: ignore[method-assign]
+            self.assertFalse(app._load_display(future_path))
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(errors[0][0], 'Failed to Open Display')
+            self.assertIn('99', errors[0][1])
+
 
 if __name__ == '__main__':
     unittest.main()

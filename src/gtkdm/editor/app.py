@@ -17,7 +17,11 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 import gtkdm  # noqa: E402
 from gtkdm import channels, widgets as _gtkdm_widgets  # noqa: E402, F401
 from gtkdm.editor.main_window import MainWindow  # noqa: E402
-from gtkdm.editor.model import BlueprintError, DocumentParseError  # noqa: E402
+from gtkdm.editor.model import (  # noqa: E402
+    BlueprintError,
+    DocumentParseError,
+    UnsupportedSchemaVersionError,
+)
 
 if TYPE_CHECKING:
     from gtkdm.editor.model import Document
@@ -29,7 +33,7 @@ DISPLAY_FILE_FILTERS: tuple[tuple[str, tuple[str, ...], str | None], ...] = (
     ('All Files (*)', ('*',), None),
 )
 
-_DISPLAY_IO_ERRORS = (BlueprintError, DocumentParseError, OSError)
+_DISPLAY_IO_ERRORS = (BlueprintError, DocumentParseError, UnsupportedSchemaVersionError, OSError)
 
 
 def build_file_filter(
