@@ -17,11 +17,6 @@ from gtkdm.editor.model import (  # noqa: E402
 
 __all__ = ['DesignPlaceholder']
 
-_PANED_SHORT_LABELS: dict[str, str] = {
-    'start-child': 'start',
-    'end-child': 'end',
-}
-
 
 class DesignPlaceholder(Gtk.Box):
     """Editor-only canvas widget representing an unoccupied container slot.
@@ -48,31 +43,6 @@ class DesignPlaceholder(Gtk.Box):
 
         self.set_size_request(16, 16)
         self.add_css_class(DESIGN_PLACEHOLDER_CSS_CLASS)
-
-        self._label = Gtk.Label(
-            halign=Gtk.Align.CENTER,
-            valign=Gtk.Align.CENTER,
-            hexpand=True,
-            vexpand=True,
-        )
-        self._label.add_css_class('design-placeholder-label')
-        self._label.set_visible(False)
-        self.append(self._label)
-
-        for prop in ('slot-kind', 'slot-name', 'grid-column', 'grid-row'):
-            self.connect(f'notify::{prop}', self._sync_hint_label)
-        self._sync_hint_label()
-
-    def _sync_hint_label(self, *_args) -> None:
-        """Update the subtle slot hint caption from current placeholder properties."""
-        kind = self.props.slot_kind
-        hint = ''
-        if kind == PlaceholderMode.PANED.value:
-            hint = _PANED_SHORT_LABELS.get(self.props.slot_name, self.props.slot_name)
-        elif kind == PlaceholderMode.GRID.value and self.props.grid_column >= 0 and self.props.grid_row >= 0:
-            hint = f'{self.props.grid_column}, {self.props.grid_row}'
-        self._label.set_text(hint)
-        self._label.set_visible(bool(hint))
 
     def to_slot_target(self) -> SlotTarget:
         """Convert this placeholder's GObject properties into a pure-Python :class:`SlotTarget`.

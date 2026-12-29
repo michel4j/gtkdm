@@ -112,12 +112,6 @@ popover.popup-selector .tools {
     padding: 0;
 }
 
-.design-placeholder-label {
-    font-size: 0.7em;
-    font-family: monospace;
-    opacity: 0.55;
-}
-
 .name-label {
     font-family: monospace;
 }

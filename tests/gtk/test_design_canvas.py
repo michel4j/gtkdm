@@ -608,7 +608,7 @@ class TestDesignCanvas(GtkTestCase):
         self.assertIsInstance(start_ph, DesignPlaceholder)
         self.assertIsInstance(end_ph, DesignPlaceholder)
         assert isinstance(end_ph, DesignPlaceholder)
-        self.assertEqual(end_ph._label.get_text(), 'end')
+        self.assertIsNone(end_ph.get_first_child())
         self.assertEqual(end_ph.to_slot_target().child_name, 'end-child')
 
         # Left-click end placeholder: selects placeholder, inspects parent paned, cycles [ph, paned, root, None]
@@ -674,7 +674,7 @@ class TestDesignCanvas(GtkTestCase):
             ph_2_1 = grid_w.get_child_at(2, 1)
             self.assertIsInstance(ph_2_1, DesignPlaceholder)
             assert isinstance(ph_2_1, DesignPlaceholder)
-            self.assertEqual(ph_2_1._label.get_text(), '2, 1')
+            self.assertEqual((ph_2_1.props.grid_column, ph_2_1.props.grid_row), (2, 1))
 
             win.design_canvas.select_widget(ph_2_1)
             self.assertIs(win.design_canvas.selected_placeholder, ph_2_1)
