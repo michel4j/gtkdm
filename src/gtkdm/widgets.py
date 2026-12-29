@@ -636,7 +636,6 @@ class TextMonitor(FontMixin, Gtk.Box):
     __gtype_name__ = 'TextMonitor'
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
-    color = GObject.Property(type=Gdk.RGBA, nick='Color')
     colors = GObject.Property(type=str, default="", nick='Value Colors')
     xalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=1.0, nick='X-Alignment')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
@@ -715,7 +714,6 @@ class TextPanel(FontMixin, Gtk.Box):
 
     channel = GObject.Property(type=str, default='', nick='PV Name')
     label = GObject.Property(type=str, default='', nick='Label')
-    color = GObject.Property(type=Gdk.RGBA, nick='Color')
     colors = GObject.Property(type=str, default="", nick='Value Colors')
     xalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=0.5, nick='X-Alignment')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
@@ -859,7 +857,6 @@ class LineMonitor(BlankWidget):
     __gtype_name__ = 'LineMonitor'
     channel = GObject.Property(type=str, default='', nick='PV Name')
     line_width = GObject.Property(type=float, minimum=0.1, maximum=100.0, default=1.0, nick='Width')
-    color = GObject.Property(type=Gdk.RGBA, nick='Color')
     colors = GObject.Property(type=str, default="K", nick='Value Colors')
     arrow = GObject.Property(type=bool, default=False, nick='Arrow')
     arrow_size = GObject.Property(type=int, minimum=1, maximum=10, default=2, nick='Arrow Size')
@@ -873,7 +870,14 @@ class LineMonitor(BlankWidget):
         self.set_size_request(40, 40)
         self.binding: PVBinding | None = None
         self.palette = ColorSequence(self.colors)
+        self._color: Gdk.RGBA | None = self.palette(0) if self.colors else None
         self.connect('realize', self.on_realize)
+        self.connect('notify::colors', self._on_colors_notify)
+
+    def _on_colors_notify(self, *_args) -> None:
+        self.palette = ColorSequence(self.colors)
+        self._color = self.palette(0) if self.colors else None
+        self.queue_draw()
 
     def get_coords(self):
         width = self.get_width()
@@ -899,10 +903,14 @@ class LineMonitor(BlankWidget):
         # draw line
         x1, y1, x2, y2 = self.get_coords()
 
-        if not self.color:
-            self.props.color = self.get_color()
+        if self._color is not None:
+            color = self._color
+        elif self.colors:
+            color = self.palette(0)
+        else:
+            color = self.get_color()
 
-        cr.set_source_rgba(*_rgba_tuple(self.color))
+        cr.set_source_rgba(*_rgba_tuple(color))
         cr.set_line_width(self.line_width)
 
         cr.move_to(x1, y1)  # top left of the widget
@@ -928,6 +936,8 @@ class LineMonitor(BlankWidget):
 
     def on_realize(self, widget):
         self.palette = ColorSequence(self.colors)
+        if self._color is None and self.colors:
+            self._color = self.palette(0)
         if self.channel:
             _bind_single_pv(
                 self,
@@ -938,7 +948,8 @@ class LineMonitor(BlankWidget):
             )
 
     def on_change(self, value):
-        self.color = self.palette(int(value))
+        self._color = self.palette(int(value)) if self.colors else None
+        self.queue_draw()
 
 
 class Byte(BlankWidget):
@@ -1369,7 +1380,6 @@ class TextEntryMonitor(Gtk.Box):
     __gtype_name__ = 'TextEntryMonitor'
     tgt_channel = GObject.Property(type=str, default='', nick='Target PV')
     fbk_channel = GObject.Property(type=str, default='', nick='Feedback PV')
-    color = GObject.Property(type=Gdk.RGBA, nick='Color')
     colors = GObject.Property(type=str, default="", nick='Value Colors')
     xalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=0.5, nick='X-Alignment')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')

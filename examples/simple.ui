@@ -76,7 +76,7 @@
                 <property name="height-request">28</property>
                 <property name="can-focus">False</property>
                 <property name="channel">SIM1:scaler1</property>
-                <property name="color">rgb(32,74,135)</property>
+                <property name="colors">B</property>
                 <property name="xalign">0.5</property>
                 <layout>
                   <property name="transform">translate(11, 150)</property>
@@ -89,7 +89,7 @@
                 <property name="height-request">25</property>
                 <property name="can-focus">False</property>
                 <property name="channel">SIM1:scaler2</property>
-                <property name="color">rgb(115,210,22)</property>
+                <property name="colors">G</property>
                 <property name="font-size">3</property>
                 <property name="monospace">True</property>
                 <property name="xalign">0.5</property>
@@ -156,7 +156,7 @@
                 <property name="height-request">20</property>
                 <property name="can-focus">False</property>
                 <property name="channel">SIM:m8</property>
-                <property name="color">rgb(78,154,6)</property>
+                <property name="colors">G</property>
                 <property name="line-width">10</property>
                 <layout>
                   <property name="transform">translate(11, 389)</property>

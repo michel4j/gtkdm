@@ -14,6 +14,11 @@ REMOVE: dict[str, dict[str, list[str]] | list[str]] = {
     'properties': {
         'DisplayFrame': ['shadow-type', 'label', 'shadow'],
         'Vessel': ['label-format'],
+        'TextMonitor': ['color'],
+        'ArrayMonitor': ['color'],
+        'TextPanel': ['color'],
+        'LineMonitor': ['color'],
+        'TextEntryMonitor': ['color'],
     },
     'classes': [],
 }

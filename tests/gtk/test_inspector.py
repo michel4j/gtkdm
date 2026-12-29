@@ -386,10 +386,10 @@ class TestPropertyInspectorEditorsAndUndo(GtkTestCase):
         self.assertNotIn('transform', lbl_item.layout)
         xf_clean()
 
-        # 3. RGBA on TextMonitor
-        mon_item = doc.add_child(layout_item.uuid, 'TextMonitor', obj_id='tm_rgba')
-        mon_w = gtkdm_widgets.TextMonitor()
-        inspector.inspect(doc, mon_item, mon_w)
+        # 3. RGBA on TextLabel (widgets with 'colors' do not expose 'color')
+        tlabel_item = doc.add_child(layout_item.uuid, 'TextLabel', obj_id='tl_rgba')
+        tlabel_w = gtkdm_widgets.TextLabel()
+        inspector.inspect(doc, tlabel_item, tlabel_w)
         color_row = _find_property_row(_iter_table_rows(inspector._property_table), 'color')
         assert color_row is not None
         self.assertEqual(color_row.descriptor.kind, PropertyKind.RGBA)
@@ -398,10 +398,23 @@ class TestPropertyInspectorEditorsAndUndo(GtkTestCase):
         new_rgba = Gdk.RGBA()
         new_rgba.parse('rgb(10, 20, 30)')
         cbtn.set_rgba(new_rgba)
-        self.assertEqual(mon_item.properties.get('color'), new_rgba.to_string())
+        self.assertEqual(tlabel_item.properties.get('color'), new_rgba.to_string())
         doc.commands.undo()
-        self.assertNotIn('color', mon_item.properties)
+        self.assertNotIn('color', tlabel_item.properties)
         cclean()
+
+        for cls_name, cls in (
+            ('TextMonitor', gtkdm_widgets.TextMonitor),
+            ('ArrayMonitor', gtkdm_widgets.ArrayMonitor),
+            ('TextPanel', gtkdm_widgets.TextPanel),
+            ('LineMonitor', gtkdm_widgets.LineMonitor),
+            ('TextEntryMonitor', gtkdm_widgets.TextEntryMonitor),
+        ):
+            item = doc.add_child(layout_item.uuid, cls_name, obj_id=f'no_color_{cls_name.lower()}')
+            inspector.inspect(doc, item, cls())
+            rows = _iter_table_rows(inspector._property_table)
+            self.assertIsNotNone(_find_property_row(rows, 'colors'), msg=cls_name)
+            self.assertIsNone(_find_property_row(rows, 'color'), msg=cls_name)
 
         # 4. PV, MACRO (non-blocking .error still commits), ASSET, WIDGET_REF -> REBUILD
         db_item = doc.add_child(layout_item.uuid, 'DisplayButton', obj_id='db1')

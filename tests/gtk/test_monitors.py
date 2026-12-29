@@ -311,6 +311,52 @@ class TestMonitorSmokeMatrix(GtkTestCase):
                 win.destroy()
                 self.pump_events()
 
+    def test_line_monitor_uses_colors_and_guards_empty_colors(self) -> None:
+        """LineMonitor resolves stroke color from ``colors`` and falls back when empty."""
+        import cairo
+        from gi.repository import GObject
+        from gtkdm import widgets as gtkdm_widgets
+        from gtkdm.widgets import ColorSequence, LineMonitor
+
+        # No widget with a ``colors`` property should expose a ``color`` GObject property.
+        for name in dir(gtkdm_widgets):
+            obj = getattr(gtkdm_widgets, name)
+            if isinstance(obj, type) and issubclass(obj, GObject.GObject) and obj.__module__ == 'gtkdm.widgets':
+                prop_names = {p.name for p in GObject.list_properties(obj)}
+                if 'colors' in prop_names:
+                    self.assertNotIn('color', prop_names, msg=name)
+
+        factory = FakeChannelFactory()
+        line = LineMonitor(channel='P:L', colors='RG', channel_factory=factory)
+        win = self.mount_widget(line)
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 60, 40)
+        cr = cairo.Context(surf)
+
+        expected_r = ColorSequence('RG')(0)
+        expected_g = ColorSequence('RG')(1)
+        self.assertEqual(line._color.to_string(), expected_r.to_string())
+        line.do_draw(cr)
+
+        factory.pv('P:L').emit_change(1)
+        self.assertEqual(line._color.to_string(), expected_g.to_string())
+        line.do_draw(cr)
+
+        # Updating colors in-place (e.g., from the editor) refreshes the palette.
+        line.props.colors = 'B'
+        self.assertEqual(line._color.to_string(), ColorSequence('B')(0).to_string())
+        line.do_draw(cr)
+
+        # Empty colors falls back to widget foreground color without crashing.
+        line.props.colors = ''
+        self.assertIsNone(line._color)
+        line.do_draw(cr)
+        factory.pv('P:L').emit_change(0)
+        self.assertIsNone(line._color)
+        line.do_draw(cr)
+
+        win.destroy()
+        self.pump_events()
+
 
 if __name__ == '__main__':
     unittest.main()
