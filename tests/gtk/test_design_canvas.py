@@ -16,6 +16,7 @@ from gi.repository import Adw, Gdk, Gio, Gtk  # noqa: E402
 from gtkdm.channels import reset_channel_factory  # noqa: E402
 from gtkdm.editor.model import (  # noqa: E402
     DESIGN_CANVAS_CSS_CLASS,
+    DESIGN_LAYOUT_CSS_CLASS,
     DRAGGING_CSS_CLASS,
     Document,
     SELECTED_CSS_CLASS,
@@ -779,6 +780,28 @@ class TestDesignCanvas(GtkTestCase):
         assert isinstance(rebuilt_lbl, Gtk.Widget)
         self.assertFalse(rebuilt_lbl.has_css_class(DRAGGING_CSS_CLASS))
         self.assertTrue(rebuilt_lbl.has_css_class(SELECTED_CSS_CLASS))
+
+    def test_free_positioned_containers_receive_design_layout_css_class(self) -> None:
+        """Projected ``Layout`` and ``GtkFixed`` containers get ``design-layout`` without leaking to XML."""
+        _surface, _menu, design_canvas = self._make_canvas()
+        doc = Document.new_empty()
+        layout = doc.root.children[0]
+        box = doc.add_child(layout.uuid, 'GtkBox', obj_id='box1')
+        nested_fixed = doc.add_child(box.uuid, 'GtkFixed', obj_id='fixed1')
+
+        design_canvas.mount(doc)
+
+        layout_w = design_canvas.get_widget(layout.uuid)
+        box_w = design_canvas.get_widget(box.uuid)
+        fixed_w = design_canvas.get_widget(nested_fixed.uuid)
+        assert isinstance(layout_w, Gtk.Widget)
+        assert isinstance(box_w, Gtk.Widget)
+        assert isinstance(fixed_w, Gtk.Widget)
+
+        self.assertTrue(layout_w.has_css_class(DESIGN_LAYOUT_CSS_CLASS))
+        self.assertTrue(fixed_w.has_css_class(DESIGN_LAYOUT_CSS_CLASS))
+        self.assertFalse(box_w.has_css_class(DESIGN_LAYOUT_CSS_CLASS))
+        self.assertNotIn(DESIGN_LAYOUT_CSS_CLASS, doc.to_xml_string())
 
 
 if __name__ == '__main__':

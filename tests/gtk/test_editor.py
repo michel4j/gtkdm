@@ -291,6 +291,7 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
         """EPICS property editors handle PV, macros, Color Sequence swatches, assets, and widget refs."""
         from gtkdm.editor.inspector.editors import (
             AssetPathEntry,
+            CODE_ENTRY_CSS_CLASS,
             ColorSequenceEntry,
             MacroEntry,
             PVEntry,
@@ -298,17 +299,23 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
         )
 
         pv_entry = PVEntry('{P}:TEMP')
-        self.assertTrue(pv_entry.has_css_class('monospace'))
+        self.assertTrue(pv_entry.has_css_class(CODE_ENTRY_CSS_CLASS))
+        self.assertFalse(pv_entry.has_css_class('monospace'))
 
         macro_entry = MacroEntry('P=SIM1,R=DEV1')
+        self.assertTrue(macro_entry.has_css_class(CODE_ENTRY_CSS_CLASS))
         self.assertFalse(macro_entry.has_css_class('error'))
         macro_entry.set_text('not_a_macro')
         self.assertTrue(macro_entry.has_css_class('error'))
 
         seq = ColorSequenceEntry('GOR')
+        self.assertTrue(seq.entry.has_css_class(CODE_ENTRY_CSS_CLASS))
         self.mount_widget(seq)
         swatches = list(seq.swatches.observe_children())
         self.assertEqual(len(swatches), 3)
+
+        ref = WidgetRefEntry('widgets', 'w1, w2')
+        self.assertTrue(ref.has_css_class(CODE_ENTRY_CSS_CLASS))
 
         asset = AssetPathEntry('display', 'sim-slits.ui')
         self.assertEqual(asset.entry.get_text(), 'sim-slits.ui')

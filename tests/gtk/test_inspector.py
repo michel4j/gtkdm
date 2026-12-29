@@ -723,6 +723,61 @@ class TestPropertyInspectorEditorsAndUndo(GtkTestCase):
         inspector.inspect(lay_doc, lay_doc.root.children[0], Gtk.Fixed())
         self.assertNotEqual(_iter_table_rows(inspector._property_table)[0].group_name, 'Editor')
 
+    def test_default_group_expansion_only_expands_editor_and_immediate_widget(self) -> None:
+        """Only ``Editor`` and the immediate widget group start expanded; ancestor groups start collapsed."""
+        from gtkdm import widgets as gtkdm_widgets
+
+        inspector, _ = self._make_inspector()
+        table = inspector._property_table
+
+        def _group_expansion() -> list[tuple[str, bool]]:
+            return [
+                (
+                    table.raw_store.get_item(i).group_name,
+                    table.tree_model.get_child_row(i).get_expanded(),
+                )
+                for i in range(table.raw_store.get_n_items())
+            ]
+
+        # 1. Container with Editor group (GtkBox): Editor + Gtk.Box expanded, Gtk.Widget collapsed
+        box_doc = Document.new_empty(child_class='GtkBox')
+        inspector.inspect(box_doc, box_doc.root.children[0], Gtk.Box())
+        self.assertEqual(
+            _group_expansion(),
+            [('Editor', True), ('Gtk.Box', True), ('Gtk.Widget', False)],
+        )
+
+        # 2. Container with Editor group (GtkGrid): Editor + Gtk.Grid expanded, Gtk.Widget collapsed
+        grid_doc = Document.new_empty(child_class='GtkGrid')
+        inspector.inspect(grid_doc, grid_doc.root.children[0], Gtk.Grid())
+        self.assertEqual(
+            _group_expansion(),
+            [('Editor', True), ('Gtk.Grid', True), ('Gtk.Widget', False)],
+        )
+
+        # 3. Deep GtkDM subclass without Editor group: only immediate class expanded
+        doc = Document.new_empty()
+        lay = doc.root.children[0]
+        arr_item = doc.add_child(lay.uuid, 'ArrayMonitor', obj_id='arr1')
+        inspector.inspect(doc, arr_item, gtkdm_widgets.ArrayMonitor())
+        self.assertEqual(
+            _group_expansion(),
+            [
+                ('widgets.ArrayMonitor', True),
+                ('widgets.TextMonitor', False),
+                ('Gtk.Box', False),
+                ('Gtk.Widget', False),
+            ],
+        )
+
+        # Collapsed ancestor group can still be expanded on demand
+        widget_tree_row = table.tree_model.get_child_row(3)
+        assert widget_tree_row is not None
+        before_visible = table.tree_model.get_n_items()
+        widget_tree_row.set_expanded(True)
+        self.assertTrue(widget_tree_row.get_expanded())
+        self.assertGreater(table.tree_model.get_n_items(), before_visible)
+
 
 if __name__ == '__main__':
     unittest.main()

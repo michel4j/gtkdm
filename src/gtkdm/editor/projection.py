@@ -12,7 +12,12 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import GLib, GObject, Gtk  # noqa: E402
 
 from gtkdm import widgets as _gtkdm_widgets  # noqa: E402, F401
-from gtkdm.editor.model import Document, Item  # noqa: E402
+from gtkdm.editor.model import (  # noqa: E402
+    DESIGN_LAYOUT_CSS_CLASS,
+    Document,
+    Item,
+    is_free_positioned,
+)
 from gtkdm.editor.widgets.mimic import MimicType  # noqa: E402
 from gtkdm.editor.widgets.placeholder import DesignPlaceholder  # noqa: E402, F401
 from gtkdm.editor.widgets.window import Root  # noqa: E402
@@ -90,6 +95,16 @@ def _apply_root_scalar_properties(root_widget: Gtk.Widget, properties: dict[str,
     _sync_root_size_request(root_widget, properties)
 
 
+def _apply_design_layout_classes(item: Item, builder: Gtk.Builder) -> None:
+    """Apply :data:`DESIGN_LAYOUT_CSS_CLASS` to projected free-positioned containers."""
+    if is_free_positioned(item.object_class):
+        widget = builder.get_object(item.uuid)
+        if isinstance(widget, Gtk.Widget):
+            widget.add_css_class(DESIGN_LAYOUT_CSS_CLASS)
+    for child in item.children:
+        _apply_design_layout_classes(child, builder)
+
+
 @dataclass
 class CanvasProjection:
     """Side-effect-free GTK 4 widget tree projection built from a :class:`Document`.
@@ -146,6 +161,7 @@ class CanvasProjection:
             root_widget._display_path = str(document.path)
 
         _apply_root_scalar_properties(root_widget, root_item.properties)
+        _apply_design_layout_classes(root_item, builder)
         return cls(builder=builder, root=root_widget)
 
 

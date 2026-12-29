@@ -30,6 +30,7 @@ from gtkdm.loader import default_search_paths, parse_macro_spec  # noqa: E402
 
 __all__ = [
     'AssetPathEntry',
+    'CODE_ENTRY_CSS_CLASS',
     'ColorSequenceEntry',
     'ComboFactory',
     'ComboItem',
@@ -43,6 +44,8 @@ __all__ = [
     'create_editor',
     'find_display_search_dirs',
 ]
+
+CODE_ENTRY_CSS_CLASS: str = 'code-entry'
 
 CleanupFn = Callable[[], None]
 EditorFactory = Callable[[Any, 'EditorCallbacks'], tuple[Gtk.Widget, CleanupFn]]
@@ -206,7 +209,7 @@ class PVEntry(Gtk.Entry):
             halign=Gtk.Align.FILL,
             **kwargs,
         )
-        self.add_css_class('monospace')
+        self.add_css_class(CODE_ENTRY_CSS_CLASS)
         self.set_tooltip_text('EPICS Process Variable name (supports {macro} placeholders)')
 
 
@@ -221,7 +224,7 @@ class MacroEntry(Gtk.Entry):
             halign=Gtk.Align.FILL,
             **kwargs,
         )
-        self.add_css_class('monospace')
+        self.add_css_class(CODE_ENTRY_CSS_CLASS)
         self._validate_hid = self.connect('changed', self._validate)
         self._validate()
 
@@ -262,7 +265,7 @@ class ColorSequenceEntry(Gtk.Box):
             **kwargs,
         )
         self.entry = Gtk.Entry(text=text, hexpand=True, placeholder_text='GOR')
-        self.entry.add_css_class('monospace')
+        self.entry.add_css_class(CODE_ENTRY_CSS_CLASS)
         self.swatches = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2, valign=Gtk.Align.CENTER)
         self.append(self.entry)
         self.append(self.swatches)
@@ -383,7 +386,7 @@ class WidgetRefEntry(Gtk.Entry):
             halign=Gtk.Align.FILL,
             **kwargs,
         )
-        self.add_css_class('monospace')
+        self.add_css_class(CODE_ENTRY_CSS_CLASS)
         self.set_tooltip_text(f'Widget ID reference ({hint})')
 
 
@@ -661,7 +664,7 @@ def _make_transform_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Wi
         hexpand=True,
         halign=Gtk.Align.FILL,
     )
-    entry.add_css_class('monospace')
+    entry.add_css_class(CODE_ENTRY_CSS_CLASS)
     cleanup = _wire_text_commit(entry, callbacks)
     return entry, cleanup
 

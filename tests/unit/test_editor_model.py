@@ -19,6 +19,7 @@ from gtkdm.editor.model import (
     DEFAULT_GRID_COLUMNS,
     DEFAULT_GRID_ROWS,
     DEFAULT_LINEAR_SLOTS,
+    DESIGN_LAYOUT_CSS_CLASS,
     DESIGN_PLACEHOLDER_CLASS,
     DESIGN_PLACEHOLDER_CSS_CLASS,
     DRAGGING_CSS_CLASS,
@@ -855,6 +856,7 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
         """Canonical ``EDITOR_CSS_CLASSES`` and ``SELECTED_CSS_CLASS`` cover all editor classes."""
         self.assertEqual(SELECTED_CSS_CLASS, 'design-selected')
         self.assertEqual(DRAGGING_CSS_CLASS, 'design-dragging')
+        self.assertEqual(DESIGN_LAYOUT_CSS_CLASS, 'design-layout')
         self.assertIsInstance(EDITOR_CSS_CLASSES, frozenset)
         self.assertEqual(
             EDITOR_CSS_CLASSES,
@@ -865,6 +867,7 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
                 'root-window',
                 'root-widget',
                 'design-canvas',
+                'design-layout',
                 'design-placeholder',
             }),
         )

@@ -102,6 +102,7 @@ class PropertyRow(GObject.Object):
         enum_type: Any = None,
         flags_type: Any = None,
         is_default: bool = True,
+        expanded: bool = False,
     ) -> None:
         super().__init__(is_default=is_default)
         self.descriptor = descriptor
@@ -111,6 +112,7 @@ class PropertyRow(GObject.Object):
         self.value = value
         self.enum_type = enum_type
         self.flags_type = flags_type
+        self.expanded = expanded
 
     @property
     def display_label(self) -> str:
@@ -159,6 +161,7 @@ def _make_editor_slot_group(document: Document, item: Item) -> PropertyRow | Non
             is_group=True,
             group_name=_EDITOR_SLOT_GROUP,
             children=[PropertyRow(descriptor=desc, value=slots, is_default=False)],
+            expanded=True,
         )
 
     if spec.placeholder_mode is PlaceholderMode.GRID:
@@ -195,6 +198,7 @@ def _make_editor_slot_group(document: Document, item: Item) -> PropertyRow | Non
                 PropertyRow(descriptor=cols_desc, value=cols, is_default=False),
                 PropertyRow(descriptor=rows_desc, value=rows, is_default=False),
             ],
+            expanded=True,
         )
 
     return None
@@ -385,9 +389,16 @@ def introspect_properties(
         return flat
 
     result: list[PropertyRow] = []
-    for gname in ordered_groups:
+    for idx, gname in enumerate(ordered_groups):
         children = sorted(grouped_rows[gname], key=lambda r: r.descriptor.name)
-        result.append(PropertyRow(is_group=True, group_name=gname, children=children))
+        result.append(
+            PropertyRow(
+                is_group=True,
+                group_name=gname,
+                children=children,
+                expanded=(idx == 0),
+            )
+        )
     return result
 
 
@@ -413,7 +424,7 @@ class _InspectorTable:
         self.tree_model = Gtk.TreeListModel.new(
             self.raw_store,
             passthrough=False,
-            autoexpand=True,
+            autoexpand=False,
             create_func=self._create_children,
         )
         self.selection = Gtk.NoSelection(model=self.tree_model)
@@ -458,10 +469,15 @@ class _InspectorTable:
         return None
 
     def set_rows(self, rows: list[PropertyRow]) -> None:
-        """Replace all rows in this table."""
+        """Replace all rows in this table and apply default group expansion."""
         self.raw_store.remove_all()
         for row in rows:
             self.raw_store.append(row)
+        for idx, row in enumerate(rows):
+            if row.is_group and row.expanded:
+                tree_row = self.tree_model.get_child_row(idx)
+                if tree_row is not None:
+                    tree_row.set_expanded(True)
 
     def clear(self) -> None:
         """Remove all rows from this table (triggering ``unbind`` on active cells)."""

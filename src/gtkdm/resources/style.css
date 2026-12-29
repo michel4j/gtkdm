@@ -37,7 +37,7 @@
   font-size: 0.9em;
 }
 .gtkdm entry, .design-root entry {
-  font-family: "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
+  font-family: "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
   font-size: 0.9em;
   min-height: 14px;
   border-radius: 3px;
@@ -72,7 +72,7 @@
 .gtkdm textview, .design-root textview {
   font-size: 0.9em;
   margin: 2px;
-  font-family: "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
+  font-family: "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
 }
 .gtkdm .linked > *:not(:first-child):not(:last-child), .design-root .linked > *:not(:first-child):not(:last-child) {
   border-radius: 0px;
@@ -165,10 +165,10 @@
   font-size: 1.5em;
 }
 .gtkdm .monospace, .design-root .monospace {
-  font-family: "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
+  font-family: "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
 }
 .gtkdm .mono-font, .design-root .mono-font {
-  font-family: "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
+  font-family: "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
 }
 .gtkdm .bold-font, .design-root .bold-font {
   font-weight: bold;

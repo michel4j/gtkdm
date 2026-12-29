@@ -11,17 +11,20 @@
 }
 
 .data-table cell {
+    --cell-height: 2em;
     padding-right: 20px;
-    min-height: 24px;
+    min-height: var(--cell-height);
     font-size: 0.85em;
 }
 
 .list cell > entry,
 .list cell > spinbutton,
 .list cell > button,
-.list cell > dropdown {
-    min-height: 24px;
+.list cell > box > entry,
+.list cell > dropdown button {
+    min-height: var(--cell-height);
     min-width: 0;
+    border-radius: 0.35em;
 }
 
 .list cell > entry,
@@ -29,13 +32,13 @@
 .list cell > button,
 .list cell > dropdown text,
 .list cell > dropdown button {
-    padding: 0 4px;
+    padding: 0 0.75em;
 }
 
 .list cell > switch {
     min-height: 0;
     min-width: 0;
-    margin: 4px 0;
+    margin: 0.25em 0;
 }
 
 .list cell > switch slider {
@@ -59,6 +62,8 @@
 
 .group-title {
     font-family: monospace;
+    font-size: 0.9em;
+    font-weight: 600;
 }
 
 .default {
@@ -98,6 +103,12 @@ popover.popup-selector .tools {
     repeating-linear-gradient(-90deg, rgba(.125, .125, .125, .025), rgba(.125, .125, .125, .025) 1px, transparent 1px, transparent 8px);
 }
 
+.design-layout {
+    --layout-dot-color: color-mix(in srgb, var(--view-fg-color) 10%, transparent);
+    background-image: radial-gradient(circle at 1px 1px, var(--layout-dot-color) 1px, transparent 1px);
+    background-size: 8px 8px;
+}
+
 .design-selected {
     outline: 4px solid color-mix(in srgb, var(--accent-bg-color) 50%, transparent);
     outline-offset: -2px;
@@ -128,6 +139,12 @@ popover.popup-selector .tools {
 .name-label {
     font-family: monospace;
 }
+
+.code-entry {
+    font-family: monospace;
+    font-size: 0.9em;
+}
+
 .type-label {
     opacity: 0.5;
     font-style: italic;
