@@ -104,12 +104,19 @@ popover.popup-selector .tools {
 }
 
 .design-placeholder {
+    --placeholder-fg-color: color-mix(in srgb, var(--view-fg-color) 10%, transparent);
+    --placeholder-bg-color: color-mix(in srgb, var(--view-fg-color) 2.5%, transparent);
     min-width: 16px;
     min-height: 16px;
-    border: 1px dashed color-mix(in srgb, var(--view-fg-color) 35%, transparent);
-    background-color: color-mix(in srgb, var(--view-fg-color) 5%, transparent);
-    border-radius: 4px;
-    padding: 0;
+    border: 1px solid var(--placeholder-fg-color);
+    background: var(--placeholder-bg-color) repeating-linear-gradient(
+            -45deg,
+            var(--placeholder-fg-color) 0 1px,
+            transparent 1px 6px
+    );
+    border-radius: 2px;
+    padding: 2px;
+    margin: 1px;
 }
 
 .name-label {
