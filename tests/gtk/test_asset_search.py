@@ -387,6 +387,77 @@ class TestDisplayAssetSearch(GtkTestCase):
             self.assertEqual(embedded.get_label(), 'Loaded')
             self.assertEqual(getattr(embedded, '_display_path', None), os.path.abspath(child_ui))
 
+    def test_diagram_resolves_image_via_find_display_in_editor_projection(self) -> None:
+        """``Diagram`` resolves sibling and search-path images in editor ``CanvasProjection``."""
+        from pathlib import Path
+
+        from gtkdm.editor.model import Document
+        from gtkdm.editor.projection import CanvasProjection
+
+        svg_bytes = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12">'
+            '<rect width="24" height="12" fill="blue"/>'
+            '</svg>'
+        )
+
+        with (
+            tempfile.TemporaryDirectory() as display_dir,
+            tempfile.TemporaryDirectory() as search_dir,
+        ):
+            self._widgets.Manager.search_paths = [search_dir]
+
+            with open(os.path.join(display_dir, 'local.svg'), 'w', encoding='utf-8') as handle:
+                handle.write(svg_bytes)
+            with open(os.path.join(search_dir, 'shared.svg'), 'w', encoding='utf-8') as handle:
+                handle.write(svg_bytes)
+
+            ui_path = os.path.join(display_dir, 'editor_diag.ui')
+            _write_ui(
+                ui_path,
+                (
+                    '      <object class="GtkBox">\n'
+                    '        <child>\n'
+                    '          <object class="Diagram" id="diag_local">\n'
+                    '            <property name="pixbuf">local.svg</property>\n'
+                    '          </object>\n'
+                    '        </child>\n'
+                    '        <child>\n'
+                    '          <object class="Diagram" id="diag_shared">\n'
+                    '            <property name="pixbuf">shared.svg</property>\n'
+                    '          </object>\n'
+                    '        </child>\n'
+                    '      </object>'
+                ),
+            )
+
+            doc = Document.from_file(Path(ui_path))
+            proj = CanvasProjection.from_document(doc)
+            self.mount_widget(proj.root)
+
+            def _find_by_id(target_id: str):
+                stack = list(doc.objects)
+                while stack:
+                    cur = stack.pop()
+                    if cur.id == target_id:
+                        return proj.get_widget(cur.uuid)
+                    stack.extend(cur.children)
+                return None
+
+            diag_local = _find_by_id('diag_local')
+            diag_shared = _find_by_id('diag_shared')
+            assert diag_local is not None and diag_shared is not None
+
+            self.assertIsNotNone(diag_local.image)
+            self.assertEqual((diag_local.image.get_width(), diag_local.image.get_height()), (24, 12))
+            self.assertIsNotNone(diag_shared.image)
+            self.assertEqual((diag_shared.image.get_width(), diag_shared.image.get_height()), (24, 12))
+
+            # Live property update reloads image and clears on empty string
+            diag_local.pixbuf = ''
+            self.assertIsNone(diag_local.image)
+            diag_local.pixbuf = 'shared.svg'
+            self.assertIsNotNone(diag_local.image)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -44,7 +44,10 @@ class TestLayoutWidgetsGtk4(GtkTestCase):
         self.assertIsNone(dl._timer_id)
 
     def test_blank_widget_and_diagram_draw_with_and_without_pixbuf(self) -> None:
-        """BlankWidget delegates to do_draw; Diagram renders both placeholder and GdkPixbuf."""
+        """BlankWidget delegates to do_draw; Diagram renders both placeholder and resolved image."""
+        import os
+        import tempfile
+
         from gi.repository import GdkPixbuf
         from gtkdm.widgets import Diagram
 
@@ -53,16 +56,22 @@ class TestLayoutWidgetsGtk4(GtkTestCase):
         diag.set_content_height(64)
         self.mount_widget(diag)
 
-        # Direct Cairo surface draw without pixbuf (placeholder box)
+        # Direct Cairo surface draw without image (placeholder box)
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 64, 64)
         cr = cairo.Context(surf)
         diag.do_draw(cr)
+        self.assertIsNone(diag.image)
 
-        # Draw with RGBA GdkPixbuf
-        pb = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 16, 16)
-        pb.fill(0x00FF00FF)
-        diag.pixbuf = pb
-        diag.do_draw(cr)
+        # Draw with image resolved via pixbuf file path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            img_path = os.path.join(tmpdir, 'diagram.png')
+            pb = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 16, 16)
+            pb.fill(0x00FF00FF)
+            pb.savev(img_path, 'png', [], [])
+            diag.pixbuf = img_path
+            self.assertIsNotNone(diag.image)
+            self.assertEqual((diag.image.get_width(), diag.image.get_height()), (16, 16))
+            diag.do_draw(cr)
         self.assertEqual(diag.get_top_level(), diag.get_root())
 
     def test_hide_switch_binds_target_visibility_in_display_window(self) -> None:

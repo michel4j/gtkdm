@@ -432,6 +432,8 @@ class MainWindow(Adw.ApplicationWindow):
             return
         path = doc.path if not filename else filename
         saved_path = doc.save_to_file(path)
+        if self.design_canvas.projection is not None:
+            self.design_canvas.projection.root._display_path = str(saved_path)
         self._register_recent(saved_path)
         self._update_window_title()
         self._notify_state_changed()

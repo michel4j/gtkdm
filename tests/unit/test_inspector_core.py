@@ -200,6 +200,7 @@ class TestPropertyClassification(unittest.TestCase):
             (('file', 'GParamString', 'gchararray', 'Symbol'), PropertyKind.ASSET),
             (('file', 'GParamString', 'gchararray', 'DisplayMenuItem'), PropertyKind.ASSET),
             (('specs', 'GParamString', 'gchararray', 'Plot'), PropertyKind.ASSET),
+            (('pixbuf', 'GParamString', 'gchararray', 'Diagram'), PropertyKind.ASSET),
             (('pixbuf', 'GParamObject', 'GdkPixbuf', 'Diagram'), PropertyKind.ASSET),
             (('widgets', 'GParamString', 'gchararray', 'HideSwitch'), PropertyKind.WIDGET_REF),
             (('frame', 'GParamObject', 'DisplayFrame', 'DisplayButton'), PropertyKind.WIDGET_REF),

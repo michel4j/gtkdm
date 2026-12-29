@@ -142,6 +142,9 @@ class CanvasProjection:
                 f'Gtk.Builder did not produce root object for UUID {root_item.uuid!r}'
             )
 
+        if document.path is not None:
+            root_widget._display_path = str(document.path)
+
         _apply_root_scalar_properties(root_widget, root_item.properties)
         return cls(builder=builder, root=root_widget)
 

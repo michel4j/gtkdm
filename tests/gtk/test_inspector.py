@@ -452,7 +452,7 @@ class TestPropertyInspectorEditorsAndUndo(GtkTestCase):
         self.assertEqual(mutations[-1], MutationKind.REBUILD)
         fe_clean()
 
-        # 5. PVEntry + ColorSequenceEntry + Diagram::pixbuf -> REBUILD
+        # 5. PVEntry + ColorSequenceEntry + Diagram::pixbuf -> IN_PLACE
         ind_item = doc.add_child(layout_item.uuid, 'Indicator', obj_id='ind1')
         ind_w = gtkdm_widgets.Indicator()
         inspector.inspect(doc, ind_item, ind_w)
@@ -485,7 +485,8 @@ class TestPropertyInspectorEditorsAndUndo(GtkTestCase):
         pe.entry.set_text('beamline.svg')
         pe.entry.emit('activate')
         self.assertEqual(diag_item.properties.get('pixbuf'), 'beamline.svg')
-        self.assertEqual(mutations[-1], MutationKind.REBUILD)
+        self.assertEqual(diag_w.pixbuf, 'beamline.svg')
+        self.assertEqual(mutations[-1], MutationKind.IN_PLACE)
         pe_clean()
 
         # 6. ICON + UNICHAR

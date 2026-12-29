@@ -2240,27 +2240,60 @@ class Symbol(BlankWidget):
 
 
 class Diagram(BlankWidget):
+    """Static image widget that resolves and renders an image file via :data:`Manager`."""
+
     __gtype_name__ = 'Diagram'
-    pixbuf = GObject.Property(type=GdkPixbuf.Pixbuf, nick='Image File')
+    pixbuf = GObject.Property(type=str, default='', nick='Image File')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.image: GdkPixbuf.Pixbuf | None = None
+        self.connect('realize', self._on_realize)
+        self.connect('notify::pixbuf', self._on_pixbuf_notify)
+
+    def _load_image(self) -> None:
+        if not self.pixbuf:
+            self.image = None
+            self.queue_draw()
+            return
+        image_path = Manager.find_display(self.pixbuf, root_path=Manager.get_display_dirs(self))
+        if image_path:
+            try:
+                self.image = GdkPixbuf.Pixbuf.new_from_file(image_path)
+            except GLib.Error as exc:
+                self.image = None
+                logger.error(f"Diagram image failed to load ({image_path}): {exc}")
+        else:
+            self.image = None
+            logger.error(f"Diagram image not found: {self.pixbuf}")
+        self.queue_draw()
+
+    def _on_realize(self, _widget) -> None:
+        self._load_image()
+
+    def _on_pixbuf_notify(self, _widget, _pspec) -> None:
+        if self.get_realized():
+            self._load_image()
 
     def do_draw(self, cr):
+        """Render the loaded diagram image scaled to fit, or a placeholder border.
+
+        :param cr: Cairo drawing context.
+        """
         vw = self.get_width()
         vh = self.get_height()
         if vw <= 0 or vh <= 0:
             return
 
-        if self.pixbuf:
-            iw = self.pixbuf.get_width()
-            ih = self.pixbuf.get_height()
+        if self.image:
+            iw = self.image.get_width()
+            ih = self.image.get_height()
             if iw <= 0 or ih <= 0:
                 return
             scale = min(vw / iw, vh / ih)
             xoff = (vw - iw * scale) / 2
             yoff = (vh - ih * scale) / 2
-            surface = _pixbuf_to_cairo_surface(self.pixbuf)
+            surface = _pixbuf_to_cairo_surface(self.image)
             cr.save()
             cr.translate(xoff, yoff)
             cr.scale(scale, scale)

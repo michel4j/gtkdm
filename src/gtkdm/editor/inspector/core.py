@@ -117,7 +117,7 @@ ASSET_PROPERTY_FILTERS: dict[tuple[str, str] | str, tuple[str, tuple[str, ...]]]
     'pixbuf': ('Image Files', ('*.svg', '*.png', '*.jpg', '*.jpeg', '*.gif', '*.webp')),
 }
 
-_STRING_ASSET_PROPS: frozenset[str] = frozenset({'display', 'file', 'specs'})
+_STRING_ASSET_PROPS: frozenset[str] = frozenset({'display', 'file', 'specs', 'pixbuf'})
 
 _CSS_SPLIT_RE = re.compile(r'[\s,]+')
 
