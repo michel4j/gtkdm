@@ -301,6 +301,289 @@ class TestDesignCanvas(GtkTestCase):
         self.assertEqual(design_canvas.selected_uuid, lbl.uuid)
         self.assertIsInstance(design_canvas.active_popover, Gtk.PopoverMenu)
 
+    def test_disabled_widgets_are_selectable_context_clickable_and_draggable(self) -> None:
+        """Insensitive controls and disabled subtrees remain clickable, right-clickable, and draggable."""
+        surface, _menu, design_canvas = self._make_canvas()
+        window = self._windows[-1]
+
+        doc = Document.new_empty()
+        layout = doc.root.children[0]
+        cmd = doc.add_child(
+            layout.uuid,
+            'CommandButton',
+            obj_id='cmd1',
+            layout={'transform': 'translate(40, 40)'},
+        )
+        btn = doc.add_child(
+            layout.uuid,
+            'GtkButton',
+            properties={'label': 'Disabled', 'sensitive': 'False'},
+            obj_id='btn1',
+            layout={'transform': 'translate(40, 120)'},
+        )
+        box = doc.add_child(
+            layout.uuid,
+            'GtkBox',
+            properties={'sensitive': 'False'},
+            obj_id='box1',
+            layout={'transform': 'translate(40, 200)'},
+        )
+        lbl = doc.add_child(box.uuid, 'GtkLabel', properties={'label': 'Nested'}, obj_id='lbl1')
+
+        design_canvas.mount(doc, select_uuid=layout.uuid)
+        window.present()
+        self.pump_events(200)
+
+        def center_on_canvas(item_uuid: str) -> tuple[float, float]:
+            w = design_canvas.get_widget(item_uuid)
+            assert w is not None
+            ok, rect = w.compute_bounds(surface)
+            self.assertTrue(ok)
+            self.assertGreater(rect.size.width, 0)
+            self.assertGreater(rect.size.height, 0)
+            return (
+                rect.origin.x + rect.size.width / 2.0,
+                rect.origin.y + rect.size.height / 2.0,
+            )
+
+        # Verify all three targets are genuinely insensitive on the live canvas
+        for item in (cmd, btn, lbl):
+            w = design_canvas.get_widget(item.uuid)
+            assert w is not None
+            self.assertFalse(w.is_sensitive(), f'{item.id} should be insensitive at edit time')
+
+        # 1. Canvas primary click in CAPTURE phase picks and selects every insensitive target
+        for item in (cmd, btn, lbl):
+            cx, cy = center_on_canvas(item.uuid)
+            design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, cx, cy)
+            design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, cx, cy)
+            self.assertEqual(
+                design_canvas.selected_uuid,
+                item.uuid,
+                f'Primary click on insensitive {item.object_class} ({item.id}) did not select it',
+            )
+
+        # 2. Canvas secondary click on insensitive CommandButton selects it and opens a sensitive menu
+        design_canvas.clear_selection()
+        cx, cy = center_on_canvas(cmd.uuid)
+        design_canvas._on_canvas_secondary_click(design_canvas._secondary_click, 1, cx, cy)
+        self.assertEqual(design_canvas.selected_uuid, cmd.uuid)
+        self.assertIsInstance(design_canvas.active_popover, Gtk.PopoverMenu)
+        assert design_canvas.active_popover is not None
+        self.assertTrue(
+            design_canvas.active_popover.is_sensitive(),
+            'Context menu opened for insensitive widget must itself remain sensitive',
+        )
+
+        # 3. Dragging an insensitive free-positioned widget moves it via MoveLayoutChildCommand
+        design_canvas.select_uuid(layout.uuid)
+        cx, cy = center_on_canvas(cmd.uuid)
+        design_canvas._on_child_drag_begin(design_canvas._child_drag, cx, cy)
+        design_canvas._on_child_drag_end(design_canvas._child_drag, 24.0, 16.0)
+        self.assertEqual(cmd.layout.get('transform'), 'translate(64, 56)')
+        self.assertEqual(design_canvas.selected_uuid, cmd.uuid)
+
+        # 4. Canvas click & drag controllers run in CAPTURE phase
+        self.assertEqual(
+            design_canvas._primary_click.get_propagation_phase(),
+            Gtk.PropagationPhase.CAPTURE,
+        )
+        self.assertEqual(
+            design_canvas._secondary_click.get_propagation_phase(),
+            Gtk.PropagationPhase.CAPTURE,
+        )
+        self.assertEqual(
+            design_canvas._child_drag.get_propagation_phase(),
+            Gtk.PropagationPhase.CAPTURE,
+        )
+
+    def test_successive_click_cycling_resets_reverse_drag_and_context_menu(self) -> None:
+        """Successive clicks cycle Gtk.Widget ancestors -> None -> leaf, with reset/Shift/drag/menu rules."""
+        surface, _menu, design_canvas = self._make_canvas()
+        window = self._windows[-1]
+
+        doc = Document.new_empty()
+        layout = doc.root.children[0]
+        box = doc.add_child(
+            layout.uuid,
+            'GtkBox',
+            properties={'orientation': 'vertical', 'spacing': '8'},
+            obj_id='box1',
+            layout={'transform': 'translate(32, 32)'},
+        )
+        lbl_a = doc.add_child(box.uuid, 'GtkLabel', properties={'label': 'AlphaLabel'}, obj_id='lbl_a')
+        lbl_b = doc.add_child(box.uuid, 'GtkLabel', properties={'label': 'BetaLabel'}, obj_id='lbl_b')
+
+        design_canvas.mount(doc)
+        window.present()
+        self.pump_events(200)
+
+        def center_of(item_uuid: str) -> tuple[float, float]:
+            w = design_canvas.get_widget(item_uuid)
+            assert w is not None
+            ok, rect = w.compute_bounds(surface)
+            self.assertTrue(ok)
+            return (
+                rect.origin.x + rect.size.width / 2.0,
+                rect.origin.y + rect.size.height / 2.0,
+            )
+
+        def click(x: float, y: float) -> None:
+            design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, x, y)
+            design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, x, y)
+
+        ax, ay = center_of(lbl_a.uuid)
+        bx, by = center_of(lbl_b.uuid)
+
+        # 1. Full forward cycle: lbl_a -> box1 -> layout -> root -> None -> lbl_a
+        expected_cycle = [lbl_a.uuid, box.uuid, layout.uuid, doc.root.uuid, None, lbl_a.uuid]
+        for expected in expected_cycle:
+            click(ax, ay)
+            self.assertEqual(design_canvas.selected_uuid, expected)
+
+        # 2. Reverse (Shift+click) steps backward: lbl_a -> None -> root -> layout -> box1 -> lbl_a
+        for expected in (None, doc.root.uuid, layout.uuid, box.uuid, lbl_a.uuid):
+            design_canvas._cycle_selection_at(ax, ay, reverse=True)
+            self.assertEqual(design_canvas.selected_uuid, expected)
+
+        # 3. Clicking a different leaf mid-cycle resets immediately to that leaf
+        click(ax, ay)  # now at box1
+        self.assertEqual(design_canvas.selected_uuid, box.uuid)
+        click(bx, by)  # different leaf -> resets to lbl_b
+        self.assertEqual(design_canvas.selected_uuid, lbl_b.uuid)
+
+        # 4. External selection resets cycle
+        click(bx, by)  # now at box1
+        self.assertEqual(design_canvas.selected_uuid, box.uuid)
+        design_canvas.select_uuid(lbl_a.uuid)  # external selection
+        click(bx, by)  # starts fresh at lbl_b
+        self.assertEqual(design_canvas.selected_uuid, lbl_b.uuid)
+
+        # 5. Clicking empty canvas space unselects all and resets cycle
+        click(2.0, 2.0)
+        self.assertIsNone(design_canvas.selected_uuid)
+        click(ax, ay)
+        self.assertEqual(design_canvas.selected_uuid, lbl_a.uuid)
+
+        # 6. Right-click inside cycled ancestor preserves selection; outside resets to clicked leaf
+        click(ax, ay)  # cycled to box1
+        self.assertEqual(design_canvas.selected_uuid, box.uuid)
+        design_canvas._on_canvas_secondary_click(design_canvas._secondary_click, 1, bx, by)
+        self.assertEqual(design_canvas.selected_uuid, box.uuid)
+        self.assertIsInstance(design_canvas.active_popover, Gtk.PopoverMenu)
+
+        design_canvas.select_uuid(lbl_a.uuid)
+        design_canvas._on_canvas_secondary_click(design_canvas._secondary_click, 1, bx, by)
+        self.assertEqual(design_canvas.selected_uuid, lbl_b.uuid)
+
+        # 7. Dragging after cycling up to free-positioned box1 moves box1 without advancing click cycle
+        design_canvas.clear_selection()
+        click(ax, ay)  # lbl_a
+        click(ax, ay)  # box1 (free-positioned in layout)
+        self.assertEqual(design_canvas.selected_uuid, box.uuid)
+        design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, ax, ay)
+        design_canvas._on_child_drag_begin(design_canvas._child_drag, ax, ay)
+        design_canvas._on_child_drag_update(design_canvas._child_drag, 24.0, 16.0)
+        design_canvas._on_child_drag_end(design_canvas._child_drag, 24.0, 16.0)
+        design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, ax + 24.0, ay + 16.0)
+        self.assertEqual(box.layout.get('transform'), 'translate(56, 48)')
+        self.assertEqual(design_canvas.selected_uuid, box.uuid)
+
+    def test_notebook_tab_switching_and_root_header_direct_selection(self) -> None:
+        """Clicking a GtkNotebook tab switches pages and cycles widgets; Root header selects Root directly."""
+        surface, _menu, design_canvas = self._make_canvas()
+        window = self._windows[-1]
+
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="GtkWindow">
+    <property name="default-width">500</property>
+    <property name="default-height">350</property>
+    <child>
+      <object class="GtkNotebook" id="nb1">
+        <property name="sensitive">False</property>
+        <child>
+          <object class="GtkNotebookPage">
+            <property name="child">
+              <object class="GtkLabel" id="page1_lbl">
+                <property name="label">Page One</property>
+              </object>
+            </property>
+            <property name="tab">
+              <object class="GtkLabel" id="tab1_lbl">
+                <property name="label">First Tab</property>
+              </object>
+            </property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkNotebookPage">
+            <property name="child">
+              <object class="GtkLabel" id="page2_lbl">
+                <property name="label">Page Two</property>
+              </object>
+            </property>
+            <property name="tab">
+              <object class="GtkLabel" id="tab2_lbl">
+                <property name="label">Second Tab</property>
+              </object>
+            </property>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
+"""
+        doc = Document.from_xml_string(xml)
+        nb_item = doc.get_item_by_id('nb1')
+        tab2_item = doc.get_item_by_id('tab2_lbl')
+        page2_item = doc.get_item_by_id('page2_lbl')
+        assert nb_item is not None and tab2_item is not None and page2_item is not None
+
+        design_canvas.mount(doc)
+        window.present()
+        self.pump_events(200)
+
+        nb_widget = design_canvas.get_widget(nb_item.uuid)
+        tab2_widget = design_canvas.get_widget(tab2_item.uuid)
+        assert isinstance(nb_widget, Gtk.Notebook) and tab2_widget is not None
+        self.assertFalse(nb_widget.is_sensitive())
+        self.assertEqual(nb_widget.get_current_page(), 0)
+
+        ok, rect = tab2_widget.compute_bounds(surface)
+        self.assertTrue(ok)
+        tx = rect.origin.x + rect.size.width / 2.0
+        ty = rect.origin.y + rect.size.height / 2.0
+
+        # 1st click on Tab 2 switches notebook to page 1 and selects tab2_lbl
+        design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, tx, ty)
+        design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, tx, ty)
+        self.assertEqual(nb_widget.get_current_page(), 1)
+        self.assertEqual(design_canvas.selected_uuid, tab2_item.uuid)
+
+        # 2nd click on Tab 2 cycles up to GtkNotebook (skipping non-widget GtkNotebookPage)
+        design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, tx, ty)
+        design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, tx, ty)
+        self.assertEqual(design_canvas.selected_uuid, nb_item.uuid)
+
+        # 3rd click cycles to Root, 4th to None, 5th wraps back to tab2_lbl
+        for expected in (doc.root.uuid, None, tab2_item.uuid):
+            design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, tx, ty)
+            design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, tx, ty)
+            self.assertEqual(design_canvas.selected_uuid, expected)
+
+        # Clicking Root header selects Root directly without cycling
+        assert isinstance(design_canvas.root, Root)
+        ok, hrect = design_canvas.root._header.compute_bounds(surface)
+        self.assertTrue(ok)
+        hx = hrect.origin.x + hrect.size.width / 2.0
+        hy = hrect.origin.y + hrect.size.height / 2.0
+        design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, hx, hy)
+        design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, hx, hy)
+        self.assertEqual(design_canvas.selected_uuid, doc.root.uuid)
+
 
 if __name__ == '__main__':
     unittest.main()

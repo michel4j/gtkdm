@@ -74,24 +74,38 @@ class DesignCanvas:
         self._root: Gtk.Widget | None = None
         self._selected_widget: Gtk.Widget | None = None
         self._active_popover: Gtk.Popover | None = None
+        self._drag_target: tuple[Gtk.Widget, Item, float, float] | None = None
+        self._press_pos: tuple[float, float] | None = None
+        self._dragged: bool = False
+        self._cycle_leaf: Gtk.Widget | None = None
+        self._cycle_index: int | None = None
 
-        # Single-instance RootManager and canvas-level click gestures (never re-attached on rebuild)
+        # Single-instance RootManager and canvas-level CAPTURE gestures (never re-attached on rebuild)
         self.root_manager = RootManager(
             self.canvas,
             on_resize_commit=self._on_root_resize_commit,
         )
-        self._attach_click_gesture(
+        self._primary_click = self._attach_click_gesture(
             self.canvas,
             Gdk.BUTTON_PRIMARY,
-            self._on_canvas_primary_click,
-            Gtk.PropagationPhase.BUBBLE,
+            self._on_canvas_primary_press,
+            Gtk.PropagationPhase.CAPTURE,
         )
-        self._attach_click_gesture(
+        self._primary_click.connect('released', self._on_canvas_primary_release)
+        self._secondary_click = self._attach_click_gesture(
             self.canvas,
             Gdk.BUTTON_SECONDARY,
             self._on_canvas_secondary_click,
-            Gtk.PropagationPhase.BUBBLE,
+            Gtk.PropagationPhase.CAPTURE,
         )
+        self._child_drag = Gtk.GestureDrag()
+        self._child_drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._child_drag.set_button(Gdk.BUTTON_PRIMARY)
+        self._child_drag.connect('drag-begin', self._on_child_drag_begin)
+        self._child_drag.connect('drag-update', self._on_child_drag_update)
+        self._child_drag.connect('drag-end', self._on_child_drag_end)
+        self.canvas.add_controller(self._child_drag)
+        self._child_drag.group(self._primary_click)
 
     @property
     def document(self) -> Document | None:
@@ -165,7 +179,6 @@ class DesignCanvas:
 
         self._projection = CanvasProjection.from_document(self._document)
         self._root = self._projection.root
-        self._connect_widget_gestures(self._root)
         self.canvas.put(self._root, _DEFAULT_ROOT_X, _DEFAULT_ROOT_Y)
         self._root.set_halign(Gtk.Align.CENTER)
         self._root.set_valign(Gtk.Align.CENTER)
@@ -177,12 +190,9 @@ class DesignCanvas:
             self._notify_selection_changed(None, None)
 
     def clear_selection(self) -> None:
-        """Clear the active widget selection and notify ``on_selection_changed``."""
-        if self._selected_widget is None:
-            return
-        self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
-        self._selected_widget = None
-        self._notify_selection_changed(None, None)
+        """Clear the active widget selection, reset click-cycling, and notify ``on_selection_changed``."""
+        self._reset_cycle()
+        self._apply_clear_selection()
 
     def select_uuid(self, item_uuid: str | None) -> bool:
         """Select the projected widget corresponding to ``item_uuid``.
@@ -203,27 +213,21 @@ class DesignCanvas:
         """Highlight ``target`` (or its nearest document-item ancestor) and notify listeners.
 
         Selecting ``None`` or the canvas surface clears the current selection.
+        Any direct/external selection resets click-cycling state.
 
         :param target: Projected widget or canvas surface to select.
         """
+        self._reset_cycle()
         if target is None or target is self.canvas or target.has_css_class(DESIGN_CANVAS_CSS_CLASS):
-            self.clear_selection()
+            self._apply_clear_selection()
             return
 
         resolved_widget, resolved_item = self._resolve_selectable_widget(target)
         if resolved_widget is None or resolved_item is None:
-            self.clear_selection()
+            self._apply_clear_selection()
             return
 
-        if resolved_widget is self._selected_widget:
-            return
-
-        if self._selected_widget is not None:
-            self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
-
-        self._selected_widget = resolved_widget
-        self._selected_widget.add_css_class(SELECTED_CSS_CLASS)
-        self._notify_selection_changed(resolved_item, resolved_widget)
+        self._apply_selection(resolved_widget, resolved_item)
 
     def move_selected_layout_child(
         self,
@@ -314,25 +318,49 @@ class DesignCanvas:
         self._present_popover(selector, self.canvas, x, y)
         return selector
 
+    def pick_widget(self, x: float, y: float) -> Gtk.Widget | None:
+        """Hit-test :attr:`canvas` at ``(x, y)``, including insensitive widgets.
+
+        :param x: Canvas-relative horizontal coordinate.
+        :param y: Canvas-relative vertical coordinate.
+        :returns: Deepest visible widget at ``(x, y)``, or ``None``.
+        """
+        return self.canvas.pick(x, y, Gtk.PickFlags.INSENSITIVE)
+
     def open_widget_context_menu(self, target: Gtk.Widget, x: float, y: float) -> Gtk.PopoverMenu:
         """Select ``target`` and open the widget context menu at ``(x, y)``.
+
+        Parents the menu to :attr:`canvas` so menu items remain sensitive even when
+        ``target`` itself is insensitive at edit time.
 
         :param target: Projected widget that received the secondary click.
         :param x: Widget-relative horizontal coordinate.
         :param y: Widget-relative vertical coordinate.
         :returns: The opened ``Gtk.PopoverMenu``.
         """
-        self.select_widget(target)
+        if target is not self._selected_widget:
+            self.select_widget(target)
         self._dismiss_active_popover()
+        cx, cy = x, y
+        if target is not self.canvas:
+            pt = Graphene.Point()
+            pt.init(x, y)
+            ok, out_pt = target.compute_point(self.canvas, pt)
+            if ok:
+                cx, cy = out_pt.x, out_pt.y
         popover = Gtk.PopoverMenu.new_from_model(self.context_menu)
         popover.add_css_class('popup-menu')
-        self._present_popover(popover, target, x, y)
+        self._present_popover(popover, self.canvas, cx, cy)
         return popover
 
     # --- Internal Helpers ---
 
     def _unmount_root(self) -> None:
         """Remove the currently projected root widget and dismiss any open popover."""
+        self._reset_cycle()
+        self._drag_target = None
+        self._press_pos = None
+        self._dragged = False
         self._dismiss_active_popover()
         if self._selected_widget is not None:
             self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
@@ -342,21 +370,50 @@ class DesignCanvas:
             self._root = None
         self._projection = None
 
-    def _resolve_selectable_widget(self, target: Gtk.Widget) -> tuple[Gtk.Widget | None, Item | None]:
-        """Walk up from ``target`` to the nearest projected widget backed by a document :class:`Item`."""
+    def _reset_cycle(self) -> None:
+        """Reset successive-click ancestor cycling state."""
+        self._cycle_leaf = None
+        self._cycle_index = None
+
+    def _apply_clear_selection(self) -> None:
+        """Clear selection state and notify listeners without altering cycle state."""
+        if self._selected_widget is None:
+            return
+        self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
+        self._selected_widget = None
+        self._notify_selection_changed(None, None)
+
+    def _apply_selection(self, widget: Gtk.Widget, item: Item) -> None:
+        """Apply selection styling and notify listeners without altering cycle state."""
+        if widget is self._selected_widget:
+            return
+        if self._selected_widget is not None:
+            self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
+        self._selected_widget = widget
+        self._selected_widget.add_css_class(SELECTED_CSS_CLASS)
+        self._notify_selection_changed(item, widget)
+
+    def _collect_selectable_ancestors(self, target: Gtk.Widget) -> list[tuple[Gtk.Widget, Item]]:
+        """Collect all document-backed ``Gtk.Widget`` ancestors from ``target`` up to the root."""
         if self._document is None:
-            return (None, None)
+            return []
+        chain: list[tuple[Gtk.Widget, Item]] = []
         cur: Gtk.Widget | None = target
         while cur is not None:
             if cur is self.canvas or cur.has_css_class(DESIGN_CANVAS_CSS_CLASS):
-                return (None, None)
+                break
             uid = cur.get_buildable_id() if hasattr(cur, 'get_buildable_id') else None
             if uid:
                 item = self._document.get_item(uid)
                 if item is not None:
-                    return (cur, item)
+                    chain.append((cur, item))
             cur = cur.get_parent()
-        return (None, None)
+        return chain
+
+    def _resolve_selectable_widget(self, target: Gtk.Widget) -> tuple[Gtk.Widget | None, Item | None]:
+        """Walk up from ``target`` to the nearest projected widget backed by a document :class:`Item`."""
+        chain = self._collect_selectable_ancestors(target)
+        return chain[0] if chain else (None, None)
 
     def _present_popover(self, popover: Gtk.Popover, parent: Gtk.Widget, x: float, y: float) -> None:
         """Attach, position, track, and show ``popover`` on ``parent`` with cleanup on close."""
@@ -409,58 +466,157 @@ class DesignCanvas:
         controller.connect('pressed', handler)
         return controller
 
-    def _connect_widget_gestures(self, widget: Gtk.Widget) -> None:
-        """Attach selection, context-menu, and free-positioned drag gestures recursively."""
-        self._attach_click_gesture(
-            widget,
-            Gdk.BUTTON_SECONDARY,
-            self._on_widget_secondary_click,
-            Gtk.PropagationPhase.BUBBLE,
-        )
-        self._attach_click_gesture(
-            widget,
-            Gdk.BUTTON_PRIMARY,
-            self._on_widget_primary_click,
-            Gtk.PropagationPhase.BUBBLE,
-        )
+    def _is_root_resize_hit(self, x: float, y: float) -> bool:
+        """Return ``True`` if ``(x, y)`` lies on a :attr:`root_manager` resize edge."""
+        for child in self.root_manager.get_children_top_to_bottom():
+            if self.root_manager.check_edge_hit(x, y, child) != RootManager.ResizeMode.NONE:
+                return True
+        return False
 
-        uid = widget.get_buildable_id() if hasattr(widget, 'get_buildable_id') else None
-        item = self._document.get_item(uid) if (self._document and uid) else None
-        if item is not None and item.parent is not None and is_free_positioned(item.parent.object_class):
-            drag = Gtk.GestureDrag()
-            drag.set_button(Gdk.BUTTON_PRIMARY)
-            state = {'start_x': 0.0, 'start_y': 0.0}
+    def _is_in_root_header(self, widget: Gtk.Widget) -> bool:
+        """Return ``True`` if ``widget`` is inside the mimic root window title bar."""
+        cur: Gtk.Widget | None = widget
+        while cur is not None and cur is not self.canvas:
+            if cur.has_css_class('root-window-header'):
+                return True
+            if cur is self._root:
+                return False
+            cur = cur.get_parent()
+        return False
 
-            def _on_drag_begin(_g: Gtk.GestureDrag, _x: float, _y: float) -> None:
-                state['start_x'], state['start_y'] = Document.parse_translate(
-                    item.layout.get('transform')
-                )
+    @staticmethod
+    def _is_in_popover(widget: Gtk.Widget) -> bool:
+        """Return ``True`` if ``widget`` is a ``Gtk.Popover`` or a descendant of one."""
+        cur: Gtk.Widget | None = widget
+        while cur is not None:
+            if isinstance(cur, Gtk.Popover):
+                return True
+            cur = cur.get_parent()
+        return False
 
-            def _on_drag_end(_g: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
-                if abs(offset_x) >= _DRAG_MOVE_THRESHOLD or abs(offset_y) >= _DRAG_MOVE_THRESHOLD:
-                    self.select_widget(widget)
-                    self.move_selected_layout_child(
-                        state['start_x'] + offset_x,
-                        state['start_y'] + offset_y,
-                    )
+    @staticmethod
+    def _is_descendant_of(widget: Gtk.Widget, ancestor: Gtk.Widget) -> bool:
+        """Return ``True`` if ``widget`` is ``ancestor`` or a descendant of ``ancestor``."""
+        cur: Gtk.Widget | None = widget
+        while cur is not None:
+            if cur is ancestor:
+                return True
+            cur = cur.get_parent()
+        return False
 
-            drag.connect('drag-begin', _on_drag_begin)
-            drag.connect('drag-end', _on_drag_end)
-            widget.add_controller(drag)
+    def _switch_notebook_tab_if_clicked(self, picked: Gtk.Widget) -> bool:
+        """Switch a ``Gtk.Notebook`` page when ``picked`` lies inside one of its tabs."""
+        tab_gizmo: Gtk.Widget | None = None
+        notebook: Gtk.Notebook | None = None
+        cur: Gtk.Widget | None = picked
+        while cur is not None and cur is not self.canvas:
+            css_name = cur.get_css_name()
+            if css_name == 'stack':
+                return False
+            if css_name == 'tab' and tab_gizmo is None:
+                tab_gizmo = cur
+            if isinstance(cur, Gtk.Notebook):
+                notebook = cur
+                break
+            cur = cur.get_parent()
 
-        for child in widget.observe_children():
-            self._connect_widget_gestures(child)
+        if notebook is None or tab_gizmo is None:
+            return False
 
-    def _on_canvas_primary_click(
+        for page_idx in range(notebook.get_n_pages()):
+            page = notebook.get_nth_page(page_idx)
+            tab_label = notebook.get_tab_label(page)
+            if tab_label is not None and self._is_descendant_of(tab_label, tab_gizmo):
+                notebook.set_current_page(page_idx)
+                return True
+        return False
+
+    def _cycle_selection_at(self, x: float, y: float, *, reverse: bool = False) -> None:
+        """Advance (or reverse) successive-click ancestor selection at canvas coordinates ``(x, y)``."""
+        picked = self.pick_widget(x, y)
+        if picked is not None and self._is_in_popover(picked):
+            return
+
+        if picked is None or picked is self.canvas or picked.has_css_class(DESIGN_CANVAS_CSS_CLASS):
+            self.clear_selection()
+            return
+
+        self._switch_notebook_tab_if_clicked(picked)
+
+        chain = self._collect_selectable_ancestors(picked)
+        if not chain:
+            self.clear_selection()
+            return
+
+        leaf_widget = chain[0][0]
+        cycle_len = len(chain) + 1  # [leaf, ..., root, None]
+
+        if self._cycle_leaf is not leaf_widget or self._cycle_index is None:
+            next_idx = 0
+        else:
+            step = -1 if reverse else 1
+            next_idx = (self._cycle_index + step) % cycle_len
+
+        self._cycle_leaf = leaf_widget
+        self._cycle_index = next_idx
+
+        if next_idx < len(chain):
+            widget, item = chain[next_idx]
+            self._apply_selection(widget, item)
+        else:
+            self._apply_clear_selection()
+
+    def _on_canvas_primary_press(
         self,
         gesture: Gtk.GestureClick,
         _count: int,
-        _x: float,
-        _y: float,
+        x: float,
+        y: float,
     ) -> None:
-        """Deselect the active widget when clicking empty canvas space."""
-        self.clear_selection()
+        """Claim non-header/non-resize clicks in CAPTURE phase so live widgets do not activate."""
+        self._dragged = False
+        if self._is_root_resize_hit(x, y):
+            self._press_pos = None
+            return
+
+        picked = self.pick_widget(x, y)
+        if picked is not None and self._is_in_popover(picked):
+            self._press_pos = None
+            return
+
+        if picked is not None and self._is_in_root_header(picked):
+            self._press_pos = None
+            self.select_widget(self._root)
+            return
+
+        self._press_pos = (x, y)
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+    def _on_canvas_primary_release(
+        self,
+        gesture: Gtk.GestureClick,
+        _count: int,
+        x: float,
+        y: float,
+    ) -> None:
+        """Advance click-cycling selection on mouse release when the press was not a drag."""
+        press_pos = self._press_pos
+        self._press_pos = None
+        if press_pos is None:
+            return
+
+        px, py = press_pos
+        if (
+            self._dragged
+            or abs(x - px) >= _DRAG_MOVE_THRESHOLD
+            or abs(y - py) >= _DRAG_MOVE_THRESHOLD
+        ):
+            self._dragged = False
+            return
+
+        event = gesture.get_current_event()
+        reverse = bool(event and (event.get_modifier_state() & Gdk.ModifierType.SHIFT_MASK))
+        self._cycle_selection_at(x, y, reverse=reverse)
 
     def _on_canvas_secondary_click(
         self,
@@ -469,38 +625,99 @@ class DesignCanvas:
         x: float,
         y: float,
     ) -> None:
-        """Open the wired :class:`WidgetSelector` on canvas secondary-click."""
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        self.open_widget_selector(x, y)
+        """Open context menu for current selection (if hit) or clicked leaf, else :class:`WidgetSelector`."""
+        picked = self.pick_widget(x, y)
+        if picked is not None and self._is_in_popover(picked):
+            return
 
-    def _on_widget_primary_click(
-        self,
-        gesture: Gtk.GestureClick,
-        _count: int,
-        _x: float,
-        _y: float,
-    ) -> None:
-        """Select the clicked widget (or its parent on Ctrl+click when already selected)."""
-        event = gesture.get_current_event()
-        target = gesture.get_widget()
-        ctrl = bool(event and (event.get_modifier_state() & Gdk.ModifierType.CONTROL_MASK))
-        if ctrl and target is self._selected_widget:
-            self.select_widget(target.get_parent())
+        if picked is None or picked is self.canvas or picked.has_css_class(DESIGN_CANVAS_CSS_CLASS):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.open_widget_selector(x, y)
+            return
+
+        chain = self._collect_selectable_ancestors(picked)
+        if not chain:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.open_widget_selector(x, y)
+            return
+
+        chain_widgets = [w for w, _item in chain]
+        if self._selected_widget is not None and self._selected_widget in chain_widgets:
+            target_widget = self._selected_widget
         else:
-            self.select_widget(target)
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            target_widget = chain_widgets[0]
 
-    def _on_widget_secondary_click(
-        self,
-        gesture: Gtk.GestureClick,
-        _count: int,
-        x: float,
-        y: float,
-    ) -> None:
-        """Select the clicked widget and open its context menu."""
+        wx, wy = 0.0, 0.0
+        pt = Graphene.Point()
+        pt.init(x, y)
+        ok, out_pt = self.canvas.compute_point(target_widget, pt)
+        if ok:
+            wx, wy = out_pt.x, out_pt.y
+
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        target = gesture.get_widget()
-        self.open_widget_context_menu(target, x, y)
+        self.open_widget_context_menu(target_widget, wx, wy)
+
+    def _on_child_drag_begin(
+        self,
+        _gesture: Gtk.GestureDrag,
+        start_x: float,
+        start_y: float,
+    ) -> None:
+        """Capture the selected (or deepest) free-positioned ancestor under ``(start_x, start_y)``."""
+        self._drag_target = None
+        self._dragged = False
+        if self._document is None or self._is_root_resize_hit(start_x, start_y):
+            return
+
+        picked = self.pick_widget(start_x, start_y)
+        if picked is None or self._is_in_popover(picked) or self._is_in_root_header(picked):
+            return
+
+        chain = self._collect_selectable_ancestors(picked)
+        free_ancestors = [
+            (widget, item)
+            for widget, item in chain
+            if item.parent is not None and is_free_positioned(item.parent.object_class)
+        ]
+        if not free_ancestors:
+            return
+
+        chosen: tuple[Gtk.Widget, Item] = free_ancestors[0]
+        if self._selected_widget is not None:
+            for widget, item in free_ancestors:
+                if widget is self._selected_widget:
+                    chosen = (widget, item)
+                    break
+
+        chosen_widget, chosen_item = chosen
+        tx, ty = Document.parse_translate(chosen_item.layout.get('transform'))
+        self._drag_target = (chosen_widget, chosen_item, tx, ty)
+
+    def _on_child_drag_update(
+        self,
+        _gesture: Gtk.GestureDrag,
+        offset_x: float,
+        offset_y: float,
+    ) -> None:
+        """Mark the active gesture as a drag once movement exceeds the move threshold."""
+        if abs(offset_x) >= _DRAG_MOVE_THRESHOLD or abs(offset_y) >= _DRAG_MOVE_THRESHOLD:
+            self._dragged = True
+
+    def _on_child_drag_end(
+        self,
+        _gesture: Gtk.GestureDrag,
+        offset_x: float,
+        offset_y: float,
+    ) -> None:
+        """Commit ``MoveLayoutChildCommand`` when a captured child drag exceeds threshold."""
+        drag_target = self._drag_target
+        self._drag_target = None
+        if abs(offset_x) >= _DRAG_MOVE_THRESHOLD or abs(offset_y) >= _DRAG_MOVE_THRESHOLD:
+            self._dragged = True
+            if drag_target is not None:
+                widget, _item, start_x, start_y = drag_target
+                self.select_widget(widget)
+                self.move_selected_layout_child(start_x + offset_x, start_y + offset_y)
 
     def _on_root_resize_commit(self, _root_widget: Root, width: int, height: int) -> None:
         """Commit root resize dimensions emitted by :attr:`root_manager`."""
