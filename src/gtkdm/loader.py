@@ -346,6 +346,11 @@ def prepare_window_display(
 
     window.set('class', 'DisplayWindow')
     window.set('id', WINDOW_OBJECT_ID)
+    for child_el in list(window.findall('./child')):
+        if child_el.get('type') is None and child_el.find('./object') is not None:
+            child_el.tag = 'property'
+            child_el.set('name', 'display-content')
+            break
 
     merged, macro_spec = merge_macros(base_macros, macros_spec)
     missing = update_properties(tree, merged)

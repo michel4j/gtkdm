@@ -31,8 +31,8 @@ class TestGtk4HarnessAndCss(GtkTestCase):
         pkg_root = Path(gtkdm.__file__).resolve().parent
         stylesheets = (
             pkg_root / 'resources' / 'style.css',
+            pkg_root / 'resources' / 'theme-switcher.css',
             pkg_root / 'editor' / 'resources' / 'style.css',
-            pkg_root / 'editor' / 'widgets' / 'theme-switcher.css',
         )
         legacy_pattern = re.compile(
             r'@define-color\b|@[a-z][a-z0-9_-]*\b|(?<![\w-])(?:alpha|shade|mix|lighter|darker)\s*\(|\bcombobox\b|\.combo\b'

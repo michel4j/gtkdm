@@ -92,11 +92,21 @@ class TestDisplayRuntimeGtk4(GtkTestCase):
             self._widgets.Manager.show_display(parent_ui, macros_spec='P=SIM1', main=True)
             self.pump_events()
 
+            from gi.repository import Adw, Gtk
+            from gtkdm.theme import ThemeSwitcher
+
             win = self._widgets.Manager.main_window
             self.assertIsInstance(win, self._widgets.DisplayWindow)
+            self.assertIsInstance(win, Adw.ApplicationWindow)
             self.assertEqual(win.get_title(), 'Beamline SIM1')
-            self.assertEqual(win._title_label.get_label(), 'GtkDM - Beamline SIM1')
-            self.assertEqual(win._subtitle_label.get_label(), 'parent.ui')
+            self.assertEqual(win._window_title.get_title(), 'GtkDM - Beamline SIM1')
+            self.assertEqual(win._window_title.get_subtitle(), 'parent.ui')
+            self.assertFalse(win.has_css_class('gtkdm'))
+            self.assertTrue(win._content_box.has_css_class('gtkdm'))
+            self.assertIsInstance(win.menu_button.get_popover(), Gtk.PopoverMenu)
+            self.assertIsInstance(win.theme_switcher, ThemeSwitcher)
+            for action_name in ('edit', 'reload', 'about', 'close'):
+                self.assertIsNotNone(win.lookup_action(action_name))
             self.assertEqual(win.builder.get_object('main_lbl').get_label(), 'Main:SIM1')
 
             frame = win.builder.get_object('frame1')
@@ -181,6 +191,51 @@ class TestDisplayRuntimeGtk4(GtkTestCase):
             btn.on_clicked(btn.button)
             self.pump_events()
             self.assertEqual(len(self._widgets.Manager.registry), 1)
+
+    def test_display_window_reload_and_theme_switcher_sync(self) -> None:
+        """Reload replaces display_content cleanly and ThemeSwitcher syncs across windows."""
+        from gi.repository import Adw
+
+        style_manager = Adw.StyleManager.get_default()
+        orig_scheme = style_manager.get_color_scheme()
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                ui_a = os.path.join(tmpdir, 'a.ui')
+                ui_b = os.path.join(tmpdir, 'b.ui')
+                _write_gtk4_ui(ui_a, '      <object class="GtkLabel" id="lbl"><property name="label">V1</property></object>')
+                _write_gtk4_ui(ui_b, '      <object class="GtkLabel" id="lbl"><property name="label">B</property></object>')
+
+                self._widgets.Manager.show_display(ui_a, main=True)
+                self._widgets.Manager.show_display(ui_b)
+                self.pump_events()
+
+                win_a = self._widgets.Manager.main_window
+                win_b = next(iter(self._widgets.Manager.registry.values()))
+                self.assertEqual(win_a.builder.get_object('lbl').get_label(), 'V1')
+
+                # Update file on disk and trigger reload action
+                _write_gtk4_ui(ui_a, '      <object class="GtkLabel" id="lbl"><property name="label">V2</property></object>')
+                win_a.activate_action('win.reload', None)
+                self.pump_events()
+                self.assertEqual(win_a.props.display_content.get_label(), 'V2')
+
+                # ThemeSwitcher in win_a updates Adw.StyleManager and syncs win_b
+                win_a.theme_switcher.dark.set_active(True)
+                self.pump_events()
+                self.assertEqual(style_manager.get_color_scheme(), Adw.ColorScheme.FORCE_DARK)
+                self.assertTrue(win_b.theme_switcher.dark.get_active())
+
+                win_b.theme_switcher.light.set_active(True)
+                self.pump_events()
+                self.assertEqual(style_manager.get_color_scheme(), Adw.ColorScheme.FORCE_LIGHT)
+                self.assertTrue(win_a.theme_switcher.light.get_active())
+
+                win_a.theme_switcher.system.set_active(True)
+                self.pump_events()
+                self.assertEqual(style_manager.get_color_scheme(), Adw.ColorScheme.DEFAULT)
+                self.assertTrue(win_b.theme_switcher.system.get_active())
+        finally:
+            style_manager.set_color_scheme(orig_scheme)
 
 
 if __name__ == '__main__':

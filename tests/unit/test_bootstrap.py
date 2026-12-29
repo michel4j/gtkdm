@@ -123,7 +123,7 @@ class TestEntrypointBootstrap(unittest.TestCase):
     """Verify explicit bootstrap sequencing in CLI entrypoints and Glade plugin."""
 
     def test_scripts_main_boots_css_provider_and_manager_before_show_display(self) -> None:
-        """scripts.main() boots Gtk.Application, load_css, GepicsChannelAdapter, and Manager."""
+        """scripts.main() boots Adw.Application, load_css, GepicsChannelAdapter, and Manager."""
         import gtkdm.channels as channels
         import gtkdm.scripts as scripts
 
@@ -137,8 +137,8 @@ class TestEntrypointBootstrap(unittest.TestCase):
         activate_callbacks: list[object] = []
         fake_app.connect.side_effect = lambda sig, fn: activate_callbacks.append(fn) if sig == 'activate' else None
         fake_app.run.side_effect = lambda _argv: [fn(fake_app) for fn in activate_callbacks]
-        fake_gtk = mock.Mock()
-        fake_gtk.Application.return_value = fake_app
+        fake_adw = mock.Mock()
+        fake_adw.Application.return_value = fake_app
         fake_gio = mock.Mock()
         fake_gio.ApplicationFlags.NON_UNIQUE = 1
         fake_gi = mock.Mock()
@@ -150,7 +150,7 @@ class TestEntrypointBootstrap(unittest.TestCase):
         def _fake_set_factory(factory: object) -> None:
             order.append(f'set_factory:{getattr(factory, "__name__", factory)}')
 
-        fake_repo = mock.Mock(Gtk=fake_gtk, Gio=fake_gio)
+        fake_repo = mock.Mock(Adw=fake_adw, Gio=fake_gio)
         with (
             mock.patch.object(sys, 'argv', ['gtkdm', 'demo.ui']),
             mock.patch.object(gtkdm, 'load_css', side_effect=_fake_load_css),
@@ -179,7 +179,7 @@ class TestEntrypointBootstrap(unittest.TestCase):
                 'show_display',
             ],
         )
-        fake_gtk.Application.assert_called_once_with(
+        fake_adw.Application.assert_called_once_with(
             application_id='ca.lightsource.gtkdm',
             flags=fake_gio.ApplicationFlags.NON_UNIQUE,
         )

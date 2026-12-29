@@ -143,8 +143,18 @@ class TestChartingAndGuiGtk4(GtkTestCase):
 
         try:
             with use_channel_factory(factory):
+                from gi.repository import Gtk
+                from gtkdm.theme import ThemeSwitcher
+
                 win = charting.ChartWindow(title='strip.stp')
                 self._windows.append(win)
+                self.assertEqual(win._window_title.get_title(), 'GtkDM Chart')
+                self.assertEqual(win._window_title.get_subtitle(), 'strip.stp')
+                self.assertFalse(win.has_css_class('gtkdm'))
+                self.assertIsInstance(win.menu_button.get_popover(), Gtk.PopoverMenu)
+                self.assertIsInstance(win.theme_switcher, ThemeSwitcher)
+                self.assertIsNotNone(win.lookup_action('about'))
+                self.assertIsNotNone(win.lookup_action('close'))
                 win.setup_chart(spec)
                 win.present()
                 self.pump_events()

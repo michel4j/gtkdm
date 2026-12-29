@@ -189,6 +189,11 @@ class TestDisplayXmlPreparation(unittest.TestCase):
             self.assertIsNotNone(win)
             assert win is not None
             self.assertEqual(win.get('class'), 'DisplayWindow')
+            self.assertIsNone(win.find('./child'))
+            content_prop = win.find("./property[@name='display-content']/object")
+            self.assertIsNotNone(content_prop)
+            assert content_prop is not None
+            self.assertEqual(content_prop.get('class'), 'Layout')
 
             title_prop = win.find("./property[@name='title']")
             assert title_prop is not None

@@ -23,6 +23,7 @@ from matplotlib.backends.backend_gtk4agg import FigureCanvasGTK4Agg as FigureCan
 
 from . import charts, loader, version
 from .gui import Column, ColumnType, Form, FormField, Table, Validator
+from .theme import ThemeSwitcher
 from .timeseries import StripSampler
 from .utils import logger
 
@@ -293,37 +294,33 @@ class ChartWindow(Adw.ApplicationWindow):
         """
         super().__init__(*args, **kwargs)
         self.header = Adw.HeaderBar()
-        title_text = f'GtkDM Chart - {title}' if title else 'GtkDM Chart'
-        self.header.set_title_widget(Gtk.Label(label=title_text, css_classes=['title']))
+        self._window_title = Adw.WindowTitle(title='GtkDM Chart', subtitle=title or '')
+        self.header.set_title_widget(self._window_title)
 
-        button = Gtk.MenuButton(icon_name='open-menu-symbolic')
-        self.header.pack_end(button)
+        self.menu_button = Gtk.MenuButton(
+            icon_name='open-menu-symbolic',
+            tooltip_text='Main Menu',
+            primary=True,
+        )
+        self.header.pack_end(self.menu_button)
 
-        logo = Gtk.Image.new_from_icon_name('applications-engineering')
-        self.header.pack_start(logo)
-        self.add_css_class('gtkdm')
+        for name, handler in (
+            ('about', self.on_about),
+            ('close', self.on_close),
+        ):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect('activate', handler)
+            self.add_action(action)
 
-        self._popover = Gtk.Popover()
-        button.set_popover(self._popover)
-        menu_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        menu_box.set_margin_top(3)
-        menu_box.set_margin_bottom(3)
-        menu_box.set_margin_start(3)
-        menu_box.set_margin_end(3)
-        self._popover.set_child(menu_box)
-
-        about_btn = Gtk.Button(label='About GtkDM Chart', css_classes=['flat'])
-        about_btn.set_size_request(120, -1)
-        about_btn.connect('clicked', lambda b: (self._popover.popdown(), self.on_about(b)))
-        menu_box.append(about_btn)
-        menu_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-
-        quit_btn = Gtk.Button(label='Quit', css_classes=['flat'])
-        quit_btn.set_size_request(120, -1)
-        quit_btn.connect('clicked', lambda b: (self._popover.popdown(), self.on_close(b)))
-        menu_box.append(quit_btn)
+        menu = self._build_menu()
+        self._popover = Gtk.PopoverMenu.new_from_model(menu)
+        self.theme_switcher = ThemeSwitcher()
+        self._popover.add_child(self.theme_switcher, 'theme_switcher')
+        self._popover.set_autohide(True)
+        self.menu_button.set_popover(self._popover)
 
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
+        vbox.add_css_class('gtkdm')
         hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, hexpand=True, vexpand=True)
 
         self.controller = charts.StripChartController(dpi=80, marker_size=5.0)
@@ -666,23 +663,43 @@ class ChartWindow(Adw.ApplicationWindow):
         self.setup_chart(spec)
         window.destroy()
 
-    def on_about(self, btn) -> None:
-        """Display the GtkDM Charting About dialog."""
-        about_dialog = Gtk.AboutDialog(transient_for=self, modal=True)
-        about_dialog.set_program_name('GtkDM Charting')
-        about_dialog.set_logo_icon_name('applications-engineering')
-        about_dialog.set_comments(
-            'Python-based Gtk Display Manager Strip Charting for \nEPICS Process Variables'
-        )
-        about_dialog.set_version(version.get_version())
-        about_dialog.set_copyright(
-            f'© 2019-{datetime.now().year} Canadian Light Source, Inc.'
-        )
-        about_dialog.set_license_type(Gtk.License.MIT_X11)
-        about_dialog.set_authors(['Michel Fodje <michel.fodje@lightsource.ca>'])
-        about_dialog.present()
+    @staticmethod
+    def _build_menu() -> Gio.Menu:
+        """Build the primary ``Gio.Menu`` model with theme switcher, about, and quit."""
+        menu = Gio.Menu()
 
-    def on_close(self, btn) -> None:
+        theme_section = Gio.Menu()
+        theme_item = Gio.MenuItem()
+        theme_item.set_attribute_value('custom', GLib.Variant('s', 'theme_switcher'))
+        theme_section.append_item(theme_item)
+        menu.append_section(None, theme_section)
+
+        about_section = Gio.Menu()
+        about_section.append('About GtkDM Chart', 'win.about')
+        menu.append_section(None, about_section)
+
+        quit_section = Gio.Menu()
+        quit_section.append('_Quit', 'win.close')
+        menu.append_section(None, quit_section)
+
+        return menu
+
+    def on_about(self, *_args) -> None:
+        """Display the GtkDM Charting About dialog."""
+        about_dialog = Adw.AboutDialog(
+            application_name='GtkDM Charting',
+            application_icon='applications-engineering',
+            comments='Python-based Gtk Display Manager Strip Charting for EPICS Process Variables',
+            version=version.get_version(),
+            copyright=f'© 2019-{datetime.now().year} Canadian Light Source, Inc.',
+            license_type=Gtk.License.MIT_X11,
+            developer_name='Michel Fodje',
+            developers=['Michel Fodje <michel.fodje@lightsource.ca>'],
+            website='https://github.com/michel4j/gtkdm',
+        )
+        about_dialog.present(self)
+
+    def on_close(self, *_args) -> None:
         """Tear down live sampling and destroy the window."""
         self._teardown_data()
         self.destroy()

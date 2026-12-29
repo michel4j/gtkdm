@@ -28,9 +28,12 @@ def has_gtk_display() -> bool:
 
         gi.require_version('Gtk', '4.0')
         gi.require_version('Gdk', '4.0')
-        from gi.repository import Gdk, Gtk
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw, Gdk, Gtk
 
         ok = Gtk.init_check()
+        if ok:
+            Adw.init()
         _DISPLAY_AVAILABLE = bool(ok and Gdk.Display.get_default() is not None)
     except Exception:
         _DISPLAY_AVAILABLE = False

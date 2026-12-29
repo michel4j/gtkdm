@@ -28,7 +28,8 @@ def main():
     import gi
 
     gi.require_version('Gtk', '4.0')
-    from gi.repository import Gio, Gtk
+    gi.require_version('Adw', '1')
+    from gi.repository import Adw, Gio
     from gtkdm import channels, utils, widgets
 
     if args.verbose or args.debug:
@@ -36,7 +37,7 @@ def main():
     else:
         utils.log_to_console(level=logging.INFO)
 
-    app = Gtk.Application(
+    app = Adw.Application(
         application_id='ca.lightsource.gtkdm',
         flags=Gio.ApplicationFlags.NON_UNIQUE,
     )

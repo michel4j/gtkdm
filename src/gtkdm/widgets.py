@@ -24,8 +24,9 @@ import numpy
 from math import atan2, pi, cos, sin, ceil
 
 gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
 gi.require_version('PangoCairo', "1.0")
-from gi.repository import Gtk, GObject, Gdk, Gio, GdkPixbuf, GLib, PangoCairo, Pango
+from gi.repository import Adw, Gtk, GObject, Gdk, Gio, GdkPixbuf, GLib, PangoCairo, Pango
 
 matplotlib.use('Gtk4Agg')
 
@@ -35,6 +36,7 @@ from . import charts, colors, loader, utils, version, PLUGIN_DIR
 from .binding import MultiPVBinding, PVBinding, format_value
 from .channels import Alarm as ChannelAlarm, is_live_channel_factory
 from .gtk_binding import apply_alarm_classes, attach_widget
+from .theme import ThemeSwitcher
 from .timeseries import StripSampler, XYSampler
 from .utils import logger
 
@@ -317,10 +319,12 @@ class DisplayManager(object):
         builder.add_objects_from_string(prepared.xml, list(prepared.top_levels))
         display = builder.get_object(prepared.object_id)
         display._display_path = prepared.full_path
-        frame.set_child(display)
         if isinstance(frame, DisplayWindow):
+            frame.set_display_content(display)
             frame.builder = builder
             frame.macros = prepared.macro_spec
+        else:
+            frame.set_child(display)
 
 
 Manager = DisplayManager()
@@ -470,8 +474,8 @@ class Layout(Gtk.Fixed):
         super().__init__(*args, **kwargs)
 
 
-class DisplayWindow(Gtk.Window):
-    """Top-level GTK 4 operator Display window with header bar and menu."""
+class DisplayWindow(Adw.ApplicationWindow):
+    """Top-level Libadwaita operator Display window with HIG header bar and menu."""
 
     __gtype_name__ = 'DisplayWindow'
     path = GObject.Property(type=str, default='')
@@ -480,88 +484,133 @@ class DisplayWindow(Gtk.Window):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.header = Gtk.HeaderBar()
-        self.header.set_show_title_buttons(True)
-        self.set_titlebar(self.header)
+        self._display_content: Gtk.Widget | None = None
 
-        self._title_label = Gtk.Label(label='GtkDM')
-        self._title_label.add_css_class('title')
-        self._subtitle_label = Gtk.Label(label='')
-        self._subtitle_label.add_css_class('subtitle')
-        self._subtitle_label.set_visible(False)
-        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        title_box.append(self._title_label)
-        title_box.append(self._subtitle_label)
-        self.header.set_title_widget(title_box)
+        self.header = Adw.HeaderBar()
+        self._window_title = Adw.WindowTitle(title='GtkDM', subtitle='')
+        self.header.set_title_widget(self._window_title)
 
-        button = Gtk.MenuButton(icon_name='open-menu-symbolic')
-        self.header.pack_end(button)
+        self.menu_button = Gtk.MenuButton(
+            icon_name='open-menu-symbolic',
+            tooltip_text='Main Menu',
+            primary=True,
+        )
+        self.header.pack_end(self.menu_button)
 
-        logo = Gtk.Image.new_from_icon_name('applications-engineering')
-        self.header.pack_start(logo)
-        self.add_css_class('gtkdm')
+        for name, handler in (
+            ('edit', self.on_edit),
+            ('reload', self.on_reload),
+            ('about', self.on_about),
+            ('close', self.on_close),
+        ):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect('activate', handler)
+            self.add_action(action)
 
-        # prepare application menu
-        self._popover = Gtk.Popover()
-        button.set_popover(self._popover)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        box.set_margin_top(3)
-        box.set_margin_bottom(3)
-        box.set_margin_start(3)
-        box.set_margin_end(3)
-        self._popover.set_child(box)
+        menu = self._build_menu()
+        self._popover = Gtk.PopoverMenu.new_from_model(menu)
+        self.theme_switcher = ThemeSwitcher()
+        self._popover.add_child(self.theme_switcher, 'theme_switcher')
+        self._popover.set_autohide(True)
+        self.menu_button.set_popover(self._popover)
 
-        def _add_menu_item(label: str, callback) -> None:
-            btn = Gtk.Button(label=label)
-            btn.add_css_class('flat')
-            btn.set_size_request(100, -1)
-            btn.connect('clicked', lambda b: (self._popover.popdown(), callback(b)))
-            box.append(btn)
+        self._content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._content_box.add_css_class('gtkdm')
 
-        _add_menu_item('Edit ...', self.on_edit)
-        _add_menu_item('Reload', self.on_reload)
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-        _add_menu_item('About GtkDM', self.on_about)
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-        _add_menu_item('Close', self.on_close)
+        self._toolbar_view = Adw.ToolbarView()
+        self._toolbar_view.add_top_bar(self.header)
+        self._toolbar_view.set_content(self._content_box)
+        self.set_content(self._toolbar_view)
 
         self.connect('notify::title', self._sync_title)
         self._sync_title()
 
+    @staticmethod
+    def _build_menu() -> Gio.Menu:
+        """Build the primary ``Gio.Menu`` model with theme switcher and display actions."""
+        menu = Gio.Menu()
+
+        theme_section = Gio.Menu()
+        theme_item = Gio.MenuItem()
+        theme_item.set_attribute_value('custom', GLib.Variant('s', 'theme_switcher'))
+        theme_section.append_item(theme_item)
+        menu.append_section(None, theme_section)
+
+        display_section = Gio.Menu()
+        display_section.append('_Edit Display…', 'win.edit')
+        display_section.append('_Reload', 'win.reload')
+        menu.append_section(None, display_section)
+
+        about_section = Gio.Menu()
+        about_section.append('About GtkDM', 'win.about')
+        menu.append_section(None, about_section)
+
+        close_section = Gio.Menu()
+        close_section.append('_Close', 'win.close')
+        menu.append_section(None, close_section)
+
+        return menu
+
+    @GObject.Property(type=Gtk.Widget)
+    def display_content(self) -> Gtk.Widget | None:
+        """Root operator Display widget mounted inside the ``.gtkdm`` content container."""
+        return self._display_content
+
+    @display_content.setter
+    def display_content(self, widget: Gtk.Widget | None) -> None:
+        self.set_display_content(widget)
+
+    def set_display_content(self, widget: Gtk.Widget | None) -> None:
+        """Mount ``widget`` inside the plain-GTK ``.gtkdm`` content container.
+
+        :param widget: Root Display widget to display, or ``None`` to clear.
+        """
+        while (existing := self._content_box.get_first_child()) is not None:
+            self._content_box.remove(existing)
+        self._display_content = widget
+        if widget is not None:
+            self._content_box.append(widget)
+
     def _sync_title(self, *_args) -> None:
-        """Synchronize the window title property into the header title label."""
+        """Synchronize the window title property into the header ``Adw.WindowTitle``."""
         title = self.get_title()
-        self._title_label.set_label(f'GtkDM - {title}' if title else 'GtkDM')
+        self._window_title.set_title(f'GtkDM - {title}' if title else 'GtkDM')
 
     def set_subtitle(self, text: str) -> None:
         """Set the header bar subtitle (typically the Display filename).
 
         :param text: Subtitle text to display.
         """
-        self._subtitle_label.set_label(text or '')
-        self._subtitle_label.set_visible(bool(text))
+        self._window_title.set_subtitle(text or '')
 
-    def on_edit(self, btn):
+    def on_edit(self, *_args) -> None:
+        """Launch ``gtkdm-editor`` for the current Display file."""
         try:
             subprocess.Popen(['gtkdm-editor', self.path])
         except FileNotFoundError:
             logger.warn("GtkDM Editor not available")
 
-    def on_reload(self, btn):
+    def on_reload(self, *_args) -> None:
+        """Reload the current Display file with its active Macros."""
         Manager.embed_display(self, self.path, self.macros)
 
-    def on_about(self, btn):
-        about_dialog = Gtk.AboutDialog(transient_for=self, modal=True)
-        about_dialog.set_program_name("GtkDM")
-        about_dialog.set_logo_icon_name('applications-engineering')
-        about_dialog.set_comments("Python-based Gtk Display Manager for \nEPICS Operator Screens")
-        about_dialog.set_version(version.get_version())
-        about_dialog.set_copyright("© 2019-{} Canadian Light Source, Inc.".format(datetime.now().year))
-        about_dialog.set_license_type(Gtk.License.MIT_X11)
-        about_dialog.set_authors(["Michel Fodje <michel.fodje@lightsource.ca>"])
-        about_dialog.present()
+    def on_about(self, *_args) -> None:
+        """Present the GtkDM About dialog."""
+        about_dialog = Adw.AboutDialog(
+            application_name='GtkDM',
+            application_icon='applications-engineering',
+            comments='Python-based Gtk Display Manager for EPICS Operator Screens',
+            version=version.get_version(),
+            copyright=f'© 2019-{datetime.now().year} Canadian Light Source, Inc.',
+            license_type=Gtk.License.MIT_X11,
+            developer_name='Michel Fodje',
+            developers=['Michel Fodje <michel.fodje@lightsource.ca>'],
+            website='https://github.com/michel4j/gtkdm',
+        )
+        about_dialog.present(self)
 
-    def on_close(self, btn):
+    def on_close(self, *_args) -> None:
+        """Destroy the display window."""
         self.destroy()
 
 

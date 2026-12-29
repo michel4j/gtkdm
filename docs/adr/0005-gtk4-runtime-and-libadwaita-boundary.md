@@ -2,9 +2,9 @@
 status: accepted
 ---
 
-# GTK4 Runtime with Libadwaita Scoped to Editor and Charting
+# GTK4 Runtime with Libadwaita Scoped to Application Chrome
 
-GtkDM will port its runtime from GTK 3 to GTK 4 (PyGObject, `Gtk.Application`, `Gtk.DrawingArea` with Cairo for `BlankWidget`, `Gtk.EventController`, `Gtk.ColumnView`, and Matplotlib `GTK4Agg`), evolving ADR-0002 while keeping the pure-Python `Channel` seam and `PVBinding` layer unchanged. Libadwaita (`Adw`) is adopted for the Display Designer and Strip Chart application chrome, while operator Display widgets remain plain GTK 4. Runtime assets (`style.css`, `dark.mplstyle`, `chart-config.ui`) move from `src/gtkdm/glade/` to `src/gtkdm/resources/`.
+GtkDM will port its runtime from GTK 3 to GTK 4 (PyGObject, `Adw.Application`, `Gtk.DrawingArea` with Cairo for `BlankWidget`, `Gtk.EventController`, `Gtk.ColumnView`, and Matplotlib `GTK4Agg`), evolving ADR-0002 while keeping the pure-Python `Channel` seam and `PVBinding` layer unchanged. Libadwaita (`Adw`) is adopted for top-level application window chrome (`DisplayWindow`, Display Designer `MainWindow`, and Strip Chart `ChartWindow` — `Adw.ApplicationWindow`, `Adw.ToolbarView`, `Adw.HeaderBar`, `Adw.WindowTitle`, `Adw.AboutDialog`, and `ThemeSwitcher`), while all operator Display widgets remain plain GTK 4 inside a `.gtkdm`-scoped content container. Runtime assets (`style.css`, `dark.mplstyle`, `chart-config.ui`, `theme-switcher.ui`, `theme-switcher.css`) live in `src/gtkdm/resources/`.
 
 ## Considered Options
 

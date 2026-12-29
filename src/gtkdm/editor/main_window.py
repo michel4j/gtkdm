@@ -21,7 +21,7 @@ from gtkdm.editor.model.commands import (
 from gtkdm.editor.projection import ItemRow
 from gtkdm.editor.widgets.editors import gallery
 from gtkdm.editor.widgets import table
-from gtkdm.editor.widgets.theme_switcher import ThemeSwitcher
+from gtkdm.theme import ThemeSwitcher
 
 WINDOW_TITLE = 'GtkDM Display Designer'
 RECENT_DISPLAY_SUFFIXES = frozenset({'.ui', '.blp'})
