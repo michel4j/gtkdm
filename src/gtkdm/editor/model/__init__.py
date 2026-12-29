@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from enum import Enum, auto
+from enum import Enum, StrEnum, auto
 import os
 from pathlib import Path
 import re
@@ -23,16 +23,23 @@ __all__ = [
     'BlueprintError',
     'CONTAINER_SPECS',
     'ContainerSpec',
+    'DEFAULT_GRID_COLUMNS',
+    'DEFAULT_GRID_ROWS',
+    'DEFAULT_LINEAR_SLOTS',
     'DESIGN_CANVAS_CSS_CLASS',
+    'DESIGN_PLACEHOLDER_CLASS',
     'DESIGN_PLACEHOLDER_CSS_CLASS',
     'DESIGN_ROOT_CSS_CLASS',
     'Document',
     'DocumentParseError',
     'EDITOR_CSS_CLASSES',
     'Item',
+    'PANED_SLOT_NAMES',
+    'PlaceholderMode',
     'ROOT_WIDGET_CSS_CLASS',
     'ROOT_WINDOW_CSS_CLASS',
     'SELECTED_CSS_CLASS',
+    'SlotTarget',
     'get_container_spec',
     'is_container',
     'is_free_positioned',
@@ -46,6 +53,12 @@ ROOT_WINDOW_CSS_CLASS: str = 'root-window'
 ROOT_WIDGET_CSS_CLASS: str = 'root-widget'
 DESIGN_CANVAS_CSS_CLASS: str = 'design-canvas'
 DESIGN_PLACEHOLDER_CSS_CLASS: str = 'design-placeholder'
+DESIGN_PLACEHOLDER_CLASS: str = 'DesignPlaceholder'
+
+DEFAULT_LINEAR_SLOTS: int = 3
+DEFAULT_GRID_ROWS: int = 3
+DEFAULT_GRID_COLUMNS: int = 3
+PANED_SLOT_NAMES: tuple[str, str] = ('start-child', 'end-child')
 
 EDITOR_CSS_CLASSES: frozenset[str] = frozenset({
     SELECTED_CSS_CLASS,
@@ -91,6 +104,36 @@ class BlueprintError(RuntimeError):
     """Raised when ``blueprint-compiler`` is missing or fails during ``.blp`` I/O."""
 
 
+class PlaceholderMode(StrEnum):
+    """Editor placeholder synthesis mode for a registered container widget class."""
+
+    NONE = 'none'
+    SINGLE = 'single'
+    PANED = 'paned'
+    LINEAR = 'linear'
+    GRID = 'grid'
+
+
+@dataclass(frozen=True)
+class SlotTarget:
+    """Identifies a specific unoccupied container slot targeted for widget insertion.
+
+    :param parent_uuid: Parent container's internal ``__<hex>`` UUID.
+    :param slot_kind: Container :class:`PlaceholderMode` owning this slot.
+    :param child_name: Named slot identifier (e.g. ``'start-child'`` or ``'end-child'``).
+    :param is_property_child: Whether the slot wraps its child in ``<property name="...">``.
+    :param grid_column: 0-based ``GtkGrid`` column index, if applicable.
+    :param grid_row: 0-based ``GtkGrid`` row index, if applicable.
+    """
+
+    parent_uuid: str
+    slot_kind: PlaceholderMode
+    child_name: str | None = None
+    is_property_child: bool = False
+    grid_column: int | None = None
+    grid_row: int | None = None
+
+
 @dataclass(frozen=True)
 class ContainerSpec:
     """Layout and child-capacity metadata for a GTK/GtkDM container widget class.
@@ -98,34 +141,36 @@ class ContainerSpec:
     :param free_positioned: Whether children are placed via ``Layout``/``GtkFixed`` coordinates.
     :param max_children: Maximum number of unnamed children, or ``None`` if unbounded.
     :param ordered: Whether child order in ``parent.children`` governs layout/presentation order.
+    :param placeholder_mode: Editor-only placeholder synthesis strategy for unoccupied slots.
     """
 
     free_positioned: bool = False
     max_children: int | None = None
     ordered: bool = False
+    placeholder_mode: PlaceholderMode = PlaceholderMode.NONE
 
 
 CONTAINER_SPECS: dict[str, ContainerSpec] = {
     # Free-positioned multi-child containers
-    'Layout': ContainerSpec(free_positioned=True, max_children=None),
-    'GtkFixed': ContainerSpec(free_positioned=True, max_children=None),
+    'Layout': ContainerSpec(free_positioned=True, max_children=None, placeholder_mode=PlaceholderMode.NONE),
+    'GtkFixed': ContainerSpec(free_positioned=True, max_children=None, placeholder_mode=PlaceholderMode.NONE),
     # Layout-managed multi-child containers
-    'GtkBox': ContainerSpec(free_positioned=False, max_children=None, ordered=True),
-    'GtkGrid': ContainerSpec(free_positioned=False, max_children=None),
-    'GtkNotebook': ContainerSpec(free_positioned=False, max_children=None, ordered=True),
-    'GtkOverlay': ContainerSpec(free_positioned=False, max_children=None, ordered=True),
-    'DisplayMenu': ContainerSpec(free_positioned=False, max_children=None, ordered=True),
+    'GtkBox': ContainerSpec(free_positioned=False, max_children=None, ordered=True, placeholder_mode=PlaceholderMode.LINEAR),
+    'GtkGrid': ContainerSpec(free_positioned=False, max_children=None, placeholder_mode=PlaceholderMode.GRID),
+    'GtkNotebook': ContainerSpec(free_positioned=False, max_children=None, ordered=True, placeholder_mode=PlaceholderMode.NONE),
+    'GtkOverlay': ContainerSpec(free_positioned=False, max_children=None, ordered=True, placeholder_mode=PlaceholderMode.NONE),
+    'DisplayMenu': ContainerSpec(free_positioned=False, max_children=None, ordered=True, placeholder_mode=PlaceholderMode.NONE),
     # Two-child containers
-    'GtkPaned': ContainerSpec(free_positioned=False, max_children=2),
+    'GtkPaned': ContainerSpec(free_positioned=False, max_children=2, placeholder_mode=PlaceholderMode.PANED),
     # Single-child containers
-    'GtkWindow': ContainerSpec(free_positioned=False, max_children=1),
-    'GtkApplicationWindow': ContainerSpec(free_positioned=False, max_children=1),
-    'AdwWindow': ContainerSpec(free_positioned=False, max_children=1),
-    'AdwApplicationWindow': ContainerSpec(free_positioned=False, max_children=1),
-    'GtkFrame': ContainerSpec(free_positioned=False, max_children=1),
-    'GtkScrolledWindow': ContainerSpec(free_positioned=False, max_children=1),
-    'GtkExpander': ContainerSpec(free_positioned=False, max_children=1),
-    'AdwBin': ContainerSpec(free_positioned=False, max_children=1),
+    'GtkWindow': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
+    'GtkApplicationWindow': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
+    'AdwWindow': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
+    'AdwApplicationWindow': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
+    'GtkFrame': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
+    'GtkScrolledWindow': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
+    'GtkExpander': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
+    'AdwBin': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
 }
 
 
@@ -208,11 +253,55 @@ def _unnamed_child_count(parent: Item) -> int:
     return sum(1 for child in parent.children if child.child_name is None)
 
 
+def _occupied_paned_slots(parent: Item) -> set[str]:
+    """Return the set of occupied ``GtkPaned`` named child slots on ``parent``."""
+    return {child.child_name for child in parent.children if child.child_name in PANED_SLOT_NAMES}
+
+
+def _parse_nonneg_int(raw: str | None, default: int) -> int:
+    """Parse a non-negative integer layout attribute, falling back to ``default``."""
+    if raw is None:
+        return default
+    try:
+        parsed = int(raw)
+        return parsed if parsed >= 0 else default
+    except ValueError:
+        return default
+
+
+def _grid_occupied_cells(parent: Item) -> set[tuple[int, int]]:
+    """Compute occupied ``(col, row)`` cells for unnamed children of a ``GtkGrid``."""
+    occupied: set[tuple[int, int]] = set()
+    for child in parent.children:
+        if child.child_name is not None:
+            continue
+        col = _parse_nonneg_int(child.layout.get('column'), 0)
+        row = _parse_nonneg_int(child.layout.get('row'), 0)
+        col_span = max(1, _parse_nonneg_int(child.layout.get('column-span'), 1))
+        row_span = max(1, _parse_nonneg_int(child.layout.get('row-span'), 1))
+        for c in range(col, col + col_span):
+            for r in range(row, row + row_span):
+                occupied.add((c, r))
+    return occupied
+
+
+def _grid_occupied_bounds(parent: Item) -> tuple[int, int]:
+    """Return ``(columns, rows)`` bounding box of occupied cells, or ``(0, 0)`` if empty."""
+    occupied = _grid_occupied_cells(parent)
+    if not occupied:
+        return (0, 0)
+    max_col = max(c for c, _r in occupied)
+    max_row = max(r for _c, r in occupied)
+    return (max_col + 1, max_row + 1)
+
+
 def _has_container_capacity(item: Item) -> bool:
-    """Return ``True`` if ``item`` is a registered container with remaining unnamed-child capacity."""
+    """Return ``True`` if ``item`` is a registered container with remaining child capacity."""
     spec = CONTAINER_SPECS.get(item.object_class)
     if spec is None:
         return False
+    if spec.placeholder_mode is PlaceholderMode.PANED:
+        return len(_occupied_paned_slots(item)) < len(PANED_SLOT_NAMES)
     if spec.max_children is None:
         return True
     return _unnamed_child_count(item) < spec.max_children
@@ -296,6 +385,7 @@ def _emit_children_xml(
     *,
     mode: _XmlEmitMode,
     skip_named: bool = False,
+    doc: Document | None = None,
 ) -> None:
     """Serialize ``children`` under ``obj_el`` preserving property/child wrapper tags."""
     for child in children:
@@ -307,7 +397,98 @@ def _emit_children_xml(
         else:
             wrapper_attrs = {'type': child.child_name} if child.child_name else {}
             wrapper_el = ElementTree.SubElement(obj_el, 'child', wrapper_attrs)
-        _emit_item_xml(wrapper_el, child, mode=mode)
+        _emit_item_xml(wrapper_el, child, mode=mode, doc=doc)
+
+
+def _emit_placeholder_xml(
+    parent_el: ElementTree.Element,
+    *,
+    parent_uuid: str,
+    slot_kind: PlaceholderMode,
+    child_name: str | None = None,
+    is_property_child: bool = False,
+    grid_column: int | None = None,
+    grid_row: int | None = None,
+) -> None:
+    """Emit one editor-only ``DesignPlaceholder`` child under ``parent_el``."""
+    if is_property_child:
+        wrapper_attrs = {'name': child_name} if child_name else {}
+        wrapper_el = ElementTree.SubElement(parent_el, 'property', wrapper_attrs)
+    else:
+        wrapper_attrs = {'type': child_name} if child_name else {}
+        wrapper_el = ElementTree.SubElement(parent_el, 'child', wrapper_attrs)
+
+    ph_el = ElementTree.SubElement(wrapper_el, 'object', {'class': DESIGN_PLACEHOLDER_CLASS})
+    ElementTree.SubElement(ph_el, 'property', {'name': 'parent-uuid'}).text = parent_uuid
+    ElementTree.SubElement(ph_el, 'property', {'name': 'slot-kind'}).text = slot_kind.value
+    if child_name:
+        ElementTree.SubElement(ph_el, 'property', {'name': 'slot-name'}).text = child_name
+    if grid_column is not None:
+        ElementTree.SubElement(ph_el, 'property', {'name': 'grid-column'}).text = str(grid_column)
+    if grid_row is not None:
+        ElementTree.SubElement(ph_el, 'property', {'name': 'grid-row'}).text = str(grid_row)
+
+    style_el = ElementTree.SubElement(ph_el, 'style')
+    ElementTree.SubElement(style_el, 'class', {'name': DESIGN_PLACEHOLDER_CSS_CLASS})
+
+    if grid_column is not None and grid_row is not None:
+        layout_el = ElementTree.SubElement(ph_el, 'layout')
+        ElementTree.SubElement(layout_el, 'property', {'name': 'column'}).text = str(grid_column)
+        ElementTree.SubElement(layout_el, 'property', {'name': 'row'}).text = str(grid_row)
+
+
+def _emit_container_placeholders_xml(
+    obj_el: ElementTree.Element,
+    item: Item,
+    doc: Document | None,
+) -> None:
+    """Emit editor-only placeholders for unoccupied slots of ``item`` on canvas export."""
+    spec = CONTAINER_SPECS.get(item.object_class)
+    if spec is None or spec.placeholder_mode is PlaceholderMode.NONE:
+        return
+
+    mode = spec.placeholder_mode
+    if mode is PlaceholderMode.SINGLE:
+        if _unnamed_child_count(item) == 0:
+            _emit_placeholder_xml(obj_el, parent_uuid=item.uuid, slot_kind=mode)
+    elif mode is PlaceholderMode.PANED:
+        occupied = _occupied_paned_slots(item)
+        for slot_name in PANED_SLOT_NAMES:
+            if slot_name not in occupied:
+                _emit_placeholder_xml(
+                    obj_el,
+                    parent_uuid=item.uuid,
+                    slot_kind=mode,
+                    child_name=slot_name,
+                    is_property_child=True,
+                )
+    elif mode is PlaceholderMode.LINEAR:
+        total_slots = (
+            doc.get_linear_slots(item.uuid)
+            if doc is not None
+            else max(DEFAULT_LINEAR_SLOTS, _unnamed_child_count(item))
+        )
+        trailing = max(0, total_slots - _unnamed_child_count(item))
+        for _ in range(trailing):
+            _emit_placeholder_xml(obj_el, parent_uuid=item.uuid, slot_kind=mode)
+    elif mode is PlaceholderMode.GRID:
+        if doc is not None:
+            cols, rows = doc.get_grid_dimensions(item.uuid)
+        else:
+            occ_cols, occ_rows = _grid_occupied_bounds(item)
+            cols = occ_cols or DEFAULT_GRID_COLUMNS
+            rows = occ_rows or DEFAULT_GRID_ROWS
+        occupied = _grid_occupied_cells(item)
+        for r in range(rows):
+            for c in range(cols):
+                if (c, r) not in occupied:
+                    _emit_placeholder_xml(
+                        obj_el,
+                        parent_uuid=item.uuid,
+                        slot_kind=mode,
+                        grid_column=c,
+                        grid_row=r,
+                    )
 
 
 def _emit_style_and_layout_xml(obj_el: ElementTree.Element, item: Item) -> None:
@@ -327,13 +508,16 @@ def _emit_canvas_root_xml(
     parent_el: ElementTree.Element,
     item: Item,
     root_class: str,
+    *,
+    doc: Document | None = None,
 ) -> None:
     """Serialize :attr:`Document.root` as a mimic canvas root without mutating ``item``."""
     obj_el = ElementTree.SubElement(parent_el, 'object', {'class': root_class, 'id': item.uuid})
     prop_el = ElementTree.SubElement(obj_el, 'property', {'name': 'type_name'})
     prop_el.text = item.object_class
     _emit_style_and_layout_xml(obj_el, item)
-    _emit_children_xml(obj_el, item.children, mode=_XmlEmitMode.CANVAS_DESCENDANT, skip_named=True)
+    _emit_children_xml(obj_el, item.children, mode=_XmlEmitMode.CANVAS_DESCENDANT, skip_named=True, doc=doc)
+    _emit_container_placeholders_xml(obj_el, item, doc)
 
 
 def _emit_item_xml(
@@ -341,6 +525,7 @@ def _emit_item_xml(
     item: Item,
     *,
     mode: _XmlEmitMode = _XmlEmitMode.CANONICAL,
+    doc: Document | None = None,
 ) -> None:
     """Serialize ``item`` under ``parent_el`` in canonical XML order."""
     if mode is _XmlEmitMode.CANVAS_DESCENDANT:
@@ -367,7 +552,11 @@ def _emit_item_xml(
     _emit_style_and_layout_xml(obj_el, item)
 
     # 4. Children in item.children order
-    _emit_children_xml(obj_el, item.children, mode=mode)
+    _emit_children_xml(obj_el, item.children, mode=mode, doc=doc)
+
+    # 4b. Editor-only placeholders (canvas projection only, never canonical export)
+    if mode is _XmlEmitMode.CANVAS_DESCENDANT:
+        _emit_container_placeholders_xml(obj_el, item, doc)
 
     # 5. <signal> elements (omitted on canvas export)
     if mode is _XmlEmitMode.CANONICAL:
@@ -455,12 +644,15 @@ class Document:
         self.registry: dict[str, Item] = {}
         self.path: Path | None = Path(path).resolve() if path is not None else None
         self.commands: CommandStack = CommandStack()
+        self._editor_slots: dict[str, int] = {}
+        self._editor_grid_dims: dict[str, tuple[int, int]] = {}
 
         if objects:
             for obj in objects:
                 self._validate_subtree_for_register(obj)
                 self.objects.append(obj)
                 self._register_subtree(obj)
+                self._init_editor_slots_for_subtree(obj)
 
     @property
     def root(self) -> Item:
@@ -595,6 +787,147 @@ class Document:
         for node in self._iter_subtree(item):
             self.registry.pop(node.uuid, None)
 
+    def _init_editor_slots_for_subtree(self, item: Item) -> None:
+        """Initialize transient editor slot counts for ``LINEAR`` and ``GRID`` items in ``item``."""
+        for node in self._iter_subtree(item):
+            spec = CONTAINER_SPECS.get(node.object_class)
+            if spec is None:
+                continue
+            if spec.placeholder_mode is PlaceholderMode.LINEAR and node.uuid not in self._editor_slots:
+                count = _unnamed_child_count(node)
+                self._editor_slots[node.uuid] = count if count > 0 else DEFAULT_LINEAR_SLOTS
+            elif spec.placeholder_mode is PlaceholderMode.GRID and node.uuid not in self._editor_grid_dims:
+                occ_cols, occ_rows = _grid_occupied_bounds(node)
+                if occ_cols > 0 and occ_rows > 0:
+                    self._editor_grid_dims[node.uuid] = (occ_cols, occ_rows)
+                else:
+                    self._editor_grid_dims[node.uuid] = (DEFAULT_GRID_COLUMNS, DEFAULT_GRID_ROWS)
+
+    def _sync_parent_editor_bounds(self, parent: Item) -> None:
+        """Auto-expand transient slot counts on ``parent`` when children exceed configured bounds."""
+        spec = CONTAINER_SPECS.get(parent.object_class)
+        if spec is None:
+            return
+        if spec.placeholder_mode is PlaceholderMode.LINEAR:
+            count = _unnamed_child_count(parent)
+            cur = self._editor_slots.get(parent.uuid, DEFAULT_LINEAR_SLOTS)
+            if count > cur:
+                self._editor_slots[parent.uuid] = count
+        elif spec.placeholder_mode is PlaceholderMode.GRID:
+            occ_cols, occ_rows = _grid_occupied_bounds(parent)
+            cur_cols, cur_rows = self._editor_grid_dims.get(
+                parent.uuid, (DEFAULT_GRID_COLUMNS, DEFAULT_GRID_ROWS)
+            )
+            if occ_cols > cur_cols or occ_rows > cur_rows:
+                self._editor_grid_dims[parent.uuid] = (max(cur_cols, occ_cols), max(cur_rows, occ_rows))
+
+    def get_linear_slots(self, item_uuid: str) -> int:
+        """Return configured editor slot count for a linear container (e.g. ``GtkBox``).
+
+        :param item_uuid: Container item UUID.
+        :returns: Effective slot count (at least the current unnamed child count).
+        :raises KeyError: If ``item_uuid`` is unknown.
+        """
+        item = self._require_item(item_uuid)
+        count = _unnamed_child_count(item)
+        if item_uuid not in self._editor_slots:
+            self._editor_slots[item_uuid] = count if count > 0 else DEFAULT_LINEAR_SLOTS
+        elif count > self._editor_slots[item_uuid]:
+            self._editor_slots[item_uuid] = count
+        return self._editor_slots[item_uuid]
+
+    def set_linear_slots(self, item_uuid: str, slots: int) -> int:
+        """Update transient editor slot count for a linear container, clamped to occupied children.
+
+        :param item_uuid: Container item UUID.
+        :param slots: Desired slot count.
+        :returns: Clamped slot count stored for ``item_uuid``.
+        :raises KeyError: If ``item_uuid`` is unknown.
+        """
+        item = self._require_item(item_uuid)
+        min_slots = _unnamed_child_count(item)
+        clamped = max(min_slots, max(0, int(slots)))
+        self._editor_slots[item_uuid] = clamped
+        return clamped
+
+    def grid_occupied_cells(self, item_uuid: str) -> set[tuple[int, int]]:
+        """Return the set of occupied ``(col, row)`` cells for a ``GtkGrid`` container.
+
+        :param item_uuid: Grid container UUID.
+        :returns: Set of ``(column, row)`` pairs covered by unnamed children and their spans.
+        :raises KeyError: If ``item_uuid`` is unknown.
+        """
+        item = self._require_item(item_uuid)
+        return _grid_occupied_cells(item)
+
+    def grid_occupied_bounds(self, item_uuid: str) -> tuple[int, int]:
+        """Return ``(columns, rows)`` bounding box of occupied cells, or ``(0, 0)`` if empty.
+
+        :param item_uuid: Grid container UUID.
+        :returns: Tuple of ``(min_columns, min_rows)``.
+        :raises KeyError: If ``item_uuid`` is unknown.
+        """
+        item = self._require_item(item_uuid)
+        return _grid_occupied_bounds(item)
+
+    def get_grid_dimensions(self, item_uuid: str) -> tuple[int, int]:
+        """Return configured editor ``(columns, rows)`` for a ``GtkGrid`` container.
+
+        :param item_uuid: Grid container UUID.
+        :returns: Tuple of ``(columns, rows)`` encompassing all occupied cells.
+        :raises KeyError: If ``item_uuid`` is unknown.
+        """
+        item = self._require_item(item_uuid)
+        occ_cols, occ_rows = _grid_occupied_bounds(item)
+        if item_uuid not in self._editor_grid_dims:
+            if occ_cols > 0 and occ_rows > 0:
+                self._editor_grid_dims[item_uuid] = (occ_cols, occ_rows)
+            else:
+                self._editor_grid_dims[item_uuid] = (DEFAULT_GRID_COLUMNS, DEFAULT_GRID_ROWS)
+        else:
+            cfg_cols, cfg_rows = self._editor_grid_dims[item_uuid]
+            if occ_cols > cfg_cols or occ_rows > cfg_rows:
+                self._editor_grid_dims[item_uuid] = (max(cfg_cols, occ_cols), max(cfg_rows, occ_rows))
+        return self._editor_grid_dims[item_uuid]
+
+    def set_grid_dimensions(
+        self,
+        item_uuid: str,
+        *,
+        columns: int | None = None,
+        rows: int | None = None,
+    ) -> tuple[int, int]:
+        """Update transient editor ``(columns, rows)`` for a ``GtkGrid``, clamped to occupied bounds.
+
+        :param item_uuid: Grid container UUID.
+        :param columns: Optional desired column count.
+        :param rows: Optional desired row count.
+        :returns: Clamped ``(columns, rows)`` tuple stored for ``item_uuid``.
+        :raises KeyError: If ``item_uuid`` is unknown.
+        """
+        cur_cols, cur_rows = self.get_grid_dimensions(item_uuid)
+        occ_cols, occ_rows = self.grid_occupied_bounds(item_uuid)
+        new_cols = cur_cols if columns is None else max(1, occ_cols, int(columns))
+        new_rows = cur_rows if rows is None else max(1, occ_rows, int(rows))
+        self._editor_grid_dims[item_uuid] = (new_cols, new_rows)
+        return (new_cols, new_rows)
+
+    def next_unoccupied_grid_cell(self, item_uuid: str) -> tuple[int, int]:
+        """Return the first unoccupied ``(column, row)`` cell in row-major order, expanding ``rows`` if full.
+
+        :param item_uuid: Grid container UUID.
+        :returns: Unoccupied ``(column, row)`` coordinates.
+        :raises KeyError: If ``item_uuid`` is unknown.
+        """
+        cols, rows = self.get_grid_dimensions(item_uuid)
+        occupied = self.grid_occupied_cells(item_uuid)
+        for r in range(rows):
+            for c in range(cols):
+                if (c, r) not in occupied:
+                    return (c, r)
+        self.set_grid_dimensions(item_uuid, rows=rows + 1)
+        return (0, rows)
+
     def _check_container_accepts_child(
         self,
         parent: Item,
@@ -606,7 +939,21 @@ class Document:
         spec = CONTAINER_SPECS.get(parent.object_class)
         if spec is None:
             raise ValueError(f'{parent.object_class!r} is not a registered container')
-        if not ignore_capacity and incoming_child_name is None and spec.max_children is not None:
+        if ignore_capacity:
+            return
+        if spec.placeholder_mode is PlaceholderMode.PANED:
+            occupied = _occupied_paned_slots(parent)
+            if incoming_child_name in PANED_SLOT_NAMES:
+                if incoming_child_name in occupied:
+                    raise ValueError(
+                        f'Container {parent.object_class!r} slot {incoming_child_name!r} is already occupied'
+                    )
+            elif incoming_child_name is None and len(occupied) >= len(PANED_SLOT_NAMES):
+                raise ValueError(
+                    f'Container {parent.object_class!r} is at capacity ({len(PANED_SLOT_NAMES)})'
+                )
+            return
+        if incoming_child_name is None and spec.max_children is not None:
             if _unnamed_child_count(parent) >= spec.max_children:
                 raise ValueError(
                     f'Container {parent.object_class!r} is at capacity ({spec.max_children})'
@@ -711,6 +1058,8 @@ class Document:
         properties: dict[str, str] | None = None,
         layout: dict[str, str] | None = None,
         obj_id: str = '',
+        child_name: str | None = None,
+        is_property_child: bool = False,
     ) -> Item:
         """Create and append a new child :class:`Item` under ``parent_uuid``.
 
@@ -719,12 +1068,27 @@ class Document:
         :param properties: Optional initial scalar properties.
         :param layout: Optional initial layout properties.
         :param obj_id: Optional XML ``id`` (must be unique if non-empty).
+        :param child_name: Optional named child/property slot (e.g. ``'start-child'``).
+        :param is_property_child: Whether the child is wrapped in ``<property name="...">``.
         :returns: Newly created and registered :class:`Item`.
         :raises KeyError: If ``parent_uuid`` is unknown.
         :raises ValueError: If parent is not a container, is at capacity, or ``obj_id`` duplicates an existing ID.
         """
         parent = self._require_item(parent_uuid, label='parent')
-        self._check_container_accepts_child(parent)
+        spec = CONTAINER_SPECS.get(parent.object_class)
+        resolved_child_name = child_name
+        resolved_is_prop = is_property_child
+        if spec is not None and spec.placeholder_mode is PlaceholderMode.PANED:
+            if resolved_child_name is None:
+                occupied = _occupied_paned_slots(parent)
+                for slot in PANED_SLOT_NAMES:
+                    if slot not in occupied:
+                        resolved_child_name = slot
+                        break
+            if resolved_child_name in PANED_SLOT_NAMES:
+                resolved_is_prop = True
+
+        self._check_container_accepts_child(parent, incoming_child_name=resolved_child_name)
         if obj_id and self.get_item_by_id(obj_id) is not None:
             raise ValueError(f'Duplicate XML id: {obj_id!r}')
 
@@ -733,11 +1097,15 @@ class Document:
             object_class=object_class,
             id=obj_id,
             parent=parent,
+            is_property_child=resolved_is_prop,
+            child_name=resolved_child_name,
             properties=dict(properties or {}),
             layout=dict(layout or {}),
         )
         parent.children.append(item)
         self.registry[item.uuid] = item
+        self._init_editor_slots_for_subtree(item)
+        self._sync_parent_editor_bounds(parent)
         return item
 
     def insert_existing_child(self, parent_uuid: str, item: Item, index: int | None = None) -> None:
@@ -758,6 +1126,8 @@ class Document:
         item.parent = parent
         _insert_child_at(parent, item, index)
         self._register_subtree(item)
+        self._init_editor_slots_for_subtree(item)
+        self._sync_parent_editor_bounds(parent)
 
     def remove_item(self, item_uuid: str) -> tuple[Item, Item, int]:
         """Remove a non-top-level :class:`Item` subtree and unregister all its descendants.
@@ -827,6 +1197,7 @@ class Document:
             item.layout.clear()
 
         _insert_child_at(new_parent, item, index)
+        self._sync_parent_editor_bounds(new_parent)
 
     def child_order_info(self, item_uuid: str) -> tuple[int, int] | None:
         """Return ``(position, count)`` among unnamed siblings, or ``None`` if not reorderable.
@@ -950,6 +1321,8 @@ class Document:
                     item.property_attrs[prop_name] = dict(attrs)
                 else:
                     item.property_attrs.pop(prop_name, None)
+        if is_layout and item.parent is not None:
+            self._sync_parent_editor_bounds(item.parent)
 
     def to_xml(self) -> ElementTree.ElementTree:
         """Serialize this document into a canonical 2-space indented :class:`ElementTree.ElementTree`.
@@ -985,7 +1358,7 @@ class Document:
         primary_root = self.root
         for obj in self.objects:
             if obj is primary_root:
-                _emit_canvas_root_xml(interface, obj, root_class)
+                _emit_canvas_root_xml(interface, obj, root_class, doc=self)
             else:
                 _emit_item_xml(interface, obj, mode=_XmlEmitMode.CANVAS_SIBLING)
 

@@ -15,6 +15,11 @@ import xml.etree.ElementTree as ElementTree
 
 from gtkdm.editor.model import (
     CONTAINER_SPECS,
+    DEFAULT_GRID_COLUMNS,
+    DEFAULT_GRID_ROWS,
+    DEFAULT_LINEAR_SLOTS,
+    DESIGN_PLACEHOLDER_CLASS,
+    DESIGN_PLACEHOLDER_CSS_CLASS,
     EDITOR_CSS_CLASSES,
     SELECTED_CSS_CLASS,
     BlueprintError,
@@ -22,6 +27,7 @@ from gtkdm.editor.model import (
     Document,
     DocumentParseError,
     Item,
+    PlaceholderMode,
     get_container_spec,
     is_container,
     is_free_positioned,
@@ -569,8 +575,14 @@ class TestContainerAndStructuralInvariants(unittest.TestCase):
         self.assertFalse(is_free_positioned('GtkBox'))
         self.assertFalse(is_free_positioned('GtkLabel'))
 
-        self.assertEqual(get_container_spec('GtkPaned'), ContainerSpec(free_positioned=False, max_children=2))
-        self.assertEqual(get_container_spec('GtkFrame'), ContainerSpec(free_positioned=False, max_children=1))
+        self.assertEqual(
+            get_container_spec('GtkPaned'),
+            ContainerSpec(free_positioned=False, max_children=2, placeholder_mode=PlaceholderMode.PANED),
+        )
+        self.assertEqual(
+            get_container_spec('GtkFrame'),
+            ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
+        )
         self.assertIsNone(get_container_spec('GtkLabel'))
         self.assertIn('DisplayMenu', CONTAINER_SPECS)
 
@@ -1019,6 +1031,176 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
         self.assertEqual(target_first, 1)
         doc.reparent_item(a.uuid, box.uuid, index=target_first)
         self.assertEqual([child.id for child in box.children], ['named', 'a', 'b', 'c'])
+
+
+class TestContainerPlaceholdersAndSlots(unittest.TestCase):
+    """Verify projection-only placeholder XML synthesis, slot defaults/clamping, and ``GtkPaned`` slots."""
+
+    @staticmethod
+    def _find_placeholders(canvas_xml: str) -> list[ElementTree.Element]:
+        root = ElementTree.fromstring(canvas_xml)
+        return [el for el in root.findall('.//object') if el.get('class') == DESIGN_PLACEHOLDER_CLASS]
+
+    def test_single_child_container_placeholder_on_canvas_only(self) -> None:
+        """Empty single-child containers emit 1 placeholder in canvas XML and 0 in canonical XML."""
+        doc = Document.new_empty(child_class='GtkFrame')
+        frame = doc.root.children[0]
+
+        # Empty GtkFrame -> 1 placeholder; occupied GtkWindow -> 0 placeholders
+        canvas_xml = doc.to_canvas_xml('MimicGtkWindow')
+        phs = self._find_placeholders(canvas_xml)
+        self.assertEqual(len(phs), 1)
+        self.assertEqual(phs[0].findtext("./property[@name='parent-uuid']"), frame.uuid)
+        self.assertEqual(phs[0].findtext("./property[@name='slot-kind']"), 'single')
+        self.assertIsNotNone(phs[0].find(f"./style/class[@name='{DESIGN_PLACEHOLDER_CSS_CLASS}']"))
+        self.assertNotIn(DESIGN_PLACEHOLDER_CLASS, doc.to_xml_string())
+
+        # Adding a child removes the placeholder
+        lbl = doc.add_child(frame.uuid, 'GtkLabel')
+        self.assertEqual(len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))), 0)
+
+        # Removing the child restores the placeholder; removing frame gives root window a placeholder
+        doc.remove_item(lbl.uuid)
+        self.assertEqual(len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))), 1)
+        doc.remove_item(frame.uuid)
+        phs_root = self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))
+        self.assertEqual(len(phs_root), 1)
+        self.assertEqual(phs_root[0].findtext("./property[@name='parent-uuid']"), doc.root.uuid)
+
+    def test_paned_named_slots_and_xml_serialization(self) -> None:
+        """``GtkPaned`` emits ``start-child``/``end-child`` placeholders and serializes property children."""
+        doc = Document.new_empty(child_class='GtkPaned')
+        paned = doc.root.children[0]
+
+        phs = self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))
+        self.assertEqual(len(phs), 2)
+        slot_names = [ph.findtext("./property[@name='slot-name']") for ph in phs]
+        self.assertEqual(slot_names, ['start-child', 'end-child'])
+
+        # Insert into end-child explicitly via AddWidgetCommand
+        cmd_end = AddWidgetCommand(
+            doc, paned.uuid, 'GtkLabel', obj_id='end_lbl', child_name='end-child', is_property_child=True
+        )
+        doc.commands.push(cmd_end)
+        self.assertEqual(cmd_end.created_item.child_name, 'end-child')
+        self.assertTrue(cmd_end.created_item.is_property_child)
+
+        # Only start-child placeholder remains
+        phs2 = self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))
+        self.assertEqual([ph.findtext("./property[@name='slot-name']") for ph in phs2], ['start-child'])
+
+        # Canonical XML uses <property name="end-child"> and no placeholders
+        canonical = doc.to_xml_string()
+        self.assertNotIn(DESIGN_PLACEHOLDER_CLASS, canonical)
+        self.assertIn('<property name="end-child">', canonical)
+
+        # Unnamed add_child auto-fills remaining start-child
+        start_lbl = doc.add_child(paned.uuid, 'GtkButton', obj_id='start_btn')
+        self.assertEqual(start_lbl.child_name, 'start-child')
+        self.assertTrue(start_lbl.is_property_child)
+        self.assertEqual(len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))), 0)
+
+        # Full paned rejects a 3rd child or duplicate slot
+        with self.assertRaises(ValueError):
+            doc.add_child(paned.uuid, 'GtkLabel')
+
+        # Undo restores start-child/end-child cleanly
+        doc.commands.undo()
+        phs3 = self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))
+        self.assertEqual([ph.findtext("./property[@name='slot-name']") for ph in phs3], ['end-child'])
+
+    def test_linear_box_slots_defaults_clamping_and_overflow(self) -> None:
+        """``GtkBox`` emits trailing placeholders, clamps shrink, and auto-expands on overflow."""
+        doc = Document.new_empty(child_class='GtkBox')
+        box = doc.root.children[0]
+        self.assertEqual(doc.get_linear_slots(box.uuid), DEFAULT_LINEAR_SLOTS)
+        self.assertEqual(len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))), 3)
+
+        # Adding 2 children leaves 1 trailing placeholder
+        c1 = doc.add_child(box.uuid, 'GtkLabel')
+        c2 = doc.add_child(box.uuid, 'GtkLabel')
+        self.assertEqual(len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))), 1)
+
+        # Shrinking below occupied count clamps to 2
+        self.assertEqual(doc.set_linear_slots(box.uuid, 1), 2)
+        self.assertEqual(len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))), 0)
+
+        # Overflowing auto-expands slots to 3
+        c3 = doc.add_child(box.uuid, 'GtkLabel')
+        self.assertEqual(doc.get_linear_slots(box.uuid), 3)
+        self.assertEqual(len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))), 0)
+
+        # Removing a child reveals 1 trailing placeholder again
+        doc.remove_item(c3.uuid)
+        self.assertEqual(len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))), 1)
+        self.assertNotIn(DESIGN_PLACEHOLDER_CLASS, doc.to_xml_string())
+
+        # Loaded non-empty GtkBox gets len(children); empty loaded GtkBox gets DEFAULT_LINEAR_SLOTS
+        loaded_nonempty = Document.from_xml_string(doc.to_xml_string())
+        loaded_box = loaded_nonempty.root.children[0]
+        self.assertEqual(loaded_nonempty.get_linear_slots(loaded_box.uuid), 2)
+        self.assertEqual(len(self._find_placeholders(loaded_nonempty.to_canvas_xml('MimicGtkWindow'))), 0)
+
+        doc.remove_item(c1.uuid)
+        doc.remove_item(c2.uuid)
+        loaded_empty = Document.from_xml_string(doc.to_xml_string())
+        self.assertEqual(loaded_empty.get_linear_slots(loaded_empty.root.children[0].uuid), DEFAULT_LINEAR_SLOTS)
+
+    def test_grid_placeholders_spans_clamping_auto_expand_and_next_cell(self) -> None:
+        """``GtkGrid`` emits unoccupied cell placeholders respecting spans and supports row-major placement."""
+        doc = Document.new_empty(child_class='GtkGrid')
+        grid = doc.root.children[0]
+        self.assertEqual(doc.get_grid_dimensions(grid.uuid), (DEFAULT_GRID_COLUMNS, DEFAULT_GRID_ROWS))
+        self.assertEqual(len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))), 9)
+
+        # Add a 2x2 spanning child at (0, 0) -> covers 4 cells, leaving 5 placeholders
+        span_child = doc.add_child(
+            grid.uuid,
+            'GtkLabel',
+            layout={'column': '0', 'row': '0', 'column-span': '2', 'row-span': '2'},
+        )
+        phs = self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))
+        coords = {
+            (int(ph.findtext("./property[@name='grid-column']")), int(ph.findtext("./property[@name='grid-row']")))
+            for ph in phs
+        }
+        self.assertEqual(coords, {(2, 0), (2, 1), (0, 2), (1, 2), (2, 2)})
+
+        # Shrinking clamps to occupied bounding box (2, 2)
+        self.assertEqual(doc.set_grid_dimensions(grid.uuid, columns=1, rows=1), (2, 2))
+        self.assertEqual(len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))), 0)
+
+        # next_unoccupied_grid_cell expands rows by 1 when full -> (0, 2)
+        self.assertEqual(doc.next_unoccupied_grid_cell(grid.uuid), (0, 2))
+        self.assertEqual(doc.get_grid_dimensions(grid.uuid), (2, 3))
+
+        # Editing child layout past current bounds auto-expands grid dimensions
+        doc.set_property(span_child.uuid, 'column', '3', is_layout=True)
+        self.assertEqual(doc.get_grid_dimensions(grid.uuid), (5, 3))
+
+        # Loaded non-empty GtkGrid uses occupied bounding box; empty loaded uses 3x3
+        loaded = Document.from_xml_string(doc.to_xml_string())
+        self.assertEqual(loaded.get_grid_dimensions(loaded.root.children[0].uuid), (5, 2))
+
+        empty_grid_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<interface><object class="GtkWindow"><child><object class="GtkGrid"/></child></object></interface>'
+        )
+        loaded_empty = Document.from_xml_string(empty_grid_xml)
+        self.assertEqual(
+            loaded_empty.get_grid_dimensions(loaded_empty.root.children[0].uuid),
+            (DEFAULT_GRID_COLUMNS, DEFAULT_GRID_ROWS),
+        )
+
+    def test_no_placeholders_for_free_positioned_and_deferred_containers(self) -> None:
+        """``Layout``, ``GtkFixed``, ``GtkNotebook``, ``GtkOverlay``, ``DisplayMenu`` emit no placeholders."""
+        for cls_name in ('Layout', 'GtkFixed', 'GtkNotebook', 'GtkOverlay', 'DisplayMenu'):
+            doc = Document.new_empty(child_class=cls_name)
+            self.assertEqual(
+                len(self._find_placeholders(doc.to_canvas_xml('MimicGtkWindow'))),
+                0,
+                f'Unexpected placeholder for {cls_name}',
+            )
 
 
 if __name__ == '__main__':

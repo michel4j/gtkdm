@@ -187,9 +187,17 @@ class MainWindow(Adw.ApplicationWindow):
         *,
         parent_uuid: str | None = None,
         layout: dict[str, str] | None = None,
+        child_name: str | None = None,
+        is_property_child: bool = False,
     ) -> Item | None:
         """Insert a widget requested from the canvas context selector."""
-        return self.add_widget(gtype_name, parent_uuid=parent_uuid, layout=layout)
+        return self.add_widget(
+            gtype_name,
+            parent_uuid=parent_uuid,
+            layout=layout,
+            child_name=child_name,
+            is_property_child=is_property_child,
+        )
 
     def new_design(self, root_class: str = 'GtkWindow', child_class: str = 'Layout') -> None:
         """Create and mount a new empty Display document."""
@@ -243,15 +251,32 @@ class MainWindow(Adw.ApplicationWindow):
         properties: dict[str, str] | None = None,
         layout: dict[str, str] | None = None,
         obj_id: str = '',
+        child_name: str | None = None,
+        is_property_child: bool = False,
     ) -> Item | None:
         """Insert ``object_class`` via :class:`AddWidgetCommand` and refresh the canvas."""
         if self.document is None:
             self.new_design()
         if parent_uuid is None:
-            target = self._target_container_item()
-            if target is None:
-                return None
-            parent_uuid = target.uuid
+            slot = self.design_canvas.selected_slot_target
+            if slot is not None:
+                parent_uuid = slot.parent_uuid
+                if child_name is None and slot.child_name is not None:
+                    child_name = slot.child_name
+                    is_property_child = slot.is_property_child
+                if layout is None and slot.grid_column is not None and slot.grid_row is not None:
+                    layout = {
+                        'column': str(slot.grid_column),
+                        'row': str(slot.grid_row),
+                    }
+            else:
+                target = self._target_container_item()
+                if target is None:
+                    return None
+                parent_uuid = target.uuid
+                if layout is None and target.object_class == 'GtkGrid':
+                    col, row = self.document.next_unoccupied_grid_cell(target.uuid)
+                    layout = {'column': str(col), 'row': str(row)}
         cmd = AddWidgetCommand(
             self.document,
             parent_uuid,
@@ -259,6 +284,8 @@ class MainWindow(Adw.ApplicationWindow):
             properties=properties,
             layout=layout,
             obj_id=obj_id,
+            child_name=child_name,
+            is_property_child=is_property_child,
         )
         self.document.commands.push(cmd)
         created = cmd.created_item
@@ -357,6 +384,8 @@ class MainWindow(Adw.ApplicationWindow):
         if self.document is None:
             return (None, None)
         uid = self.design_canvas.selected_uuid
+        if uid is None and self.design_canvas.selected_slot_target is not None:
+            return (None, self.design_canvas.selected_slot_target.parent_uuid)
         item = self.document.get_item(uid) if uid else None
         parent_uid = item.parent.uuid if (item is not None and item.parent is not None) else None
         return (uid, parent_uid)
@@ -380,7 +409,10 @@ class MainWindow(Adw.ApplicationWindow):
         if kind == MutationKind.TREE:
             self._refresh_document_tree()
         elif kind == MutationKind.REBUILD:
-            self.rebuild_canvas(select_uuid=self.design_canvas.selected_uuid)
+            select_uid = self.design_canvas.selected_uuid
+            if select_uid is None and self.design_canvas.selected_slot_target is not None:
+                select_uid = self.design_canvas.selected_slot_target.parent_uuid
+            self.rebuild_canvas(select_uuid=select_uid)
         self._notify_state_changed()
 
     def on_palette_widget_selected(self, palette, _pspec) -> None:

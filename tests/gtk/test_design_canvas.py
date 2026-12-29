@@ -584,6 +584,124 @@ class TestDesignCanvas(GtkTestCase):
         design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, hx, hy)
         self.assertEqual(design_canvas.selected_uuid, doc.root.uuid)
 
+    def test_placeholder_projection_selection_cycling_and_right_click_insertion(self) -> None:
+        """Placeholders project into containers, cycle selection, and target ``WidgetSelector`` to their slot."""
+        from gtkdm.editor.widgets.placeholder import DesignPlaceholder
+
+        selections: list[tuple[str | None, Gtk.Widget | None]] = []
+        add_requests: list[tuple[str, dict]] = []
+        surface, _menu, design_canvas = self._make_canvas(
+            on_selection_changed=lambda item, w: selections.append((item.uuid if item else None, w)),
+            on_add_widget_requested=lambda gtype, **kw: add_requests.append((gtype, kw)),
+        )
+
+        # 1. GtkPaned projects two placeholders with start/end hints
+        paned_doc = Document.new_empty(child_class='GtkPaned')
+        paned_item = paned_doc.root.children[0]
+        design_canvas.mount(paned_doc)
+        self.pump_events(150)
+
+        paned_w = design_canvas.get_widget(paned_item.uuid)
+        assert isinstance(paned_w, Gtk.Paned)
+        start_ph = paned_w.get_start_child()
+        end_ph = paned_w.get_end_child()
+        self.assertIsInstance(start_ph, DesignPlaceholder)
+        self.assertIsInstance(end_ph, DesignPlaceholder)
+        assert isinstance(end_ph, DesignPlaceholder)
+        self.assertEqual(end_ph._label.get_text(), 'end')
+        self.assertEqual(end_ph.to_slot_target().child_name, 'end-child')
+
+        # Left-click end placeholder: selects placeholder, inspects parent paned, cycles [ph, paned, root, None]
+        ok, rect = end_ph.compute_bounds(surface)
+        self.assertTrue(ok)
+        cx = rect.origin.x + rect.size.width / 2.0
+        cy = rect.origin.y + rect.size.height / 2.0
+
+        design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, cx, cy)
+        design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, cx, cy)
+        self.assertIs(design_canvas.selected_placeholder, end_ph)
+        self.assertIsNone(design_canvas.selected_uuid)
+        self.assertTrue(end_ph.has_css_class(SELECTED_CSS_CLASS))
+        self.assertEqual(selections[-1][0], paned_item.uuid)
+        self.assertIs(selections[-1][1], paned_w)
+
+        # 2nd click cycles up to GtkPaned itself
+        design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, cx, cy)
+        design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, cx, cy)
+        self.assertIsNone(design_canvas.selected_placeholder)
+        self.assertEqual(design_canvas.selected_uuid, paned_item.uuid)
+
+        # 3rd click -> root, 4th -> None, 5th -> back to end_ph
+        design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, cx, cy)
+        design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, cx, cy)
+        self.assertEqual(design_canvas.selected_uuid, paned_doc.root.uuid)
+        design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, cx, cy)
+        design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, cx, cy)
+        self.assertIsNone(design_canvas.selected_widget)
+
+        # Right-click end placeholder opens WidgetSelector targeted at end-child
+        design_canvas._on_canvas_secondary_click(design_canvas._secondary_click, 1, cx, cy)
+        self.assertIsInstance(design_canvas.active_popover, WidgetSelector)
+        selector = design_canvas.active_popover
+        assert isinstance(selector, WidgetSelector)
+        selector.on_select(selector.gallery.icon_view, 0)
+        self.assertEqual(len(add_requests), 1)
+        _gtype, kw = add_requests[0]
+        self.assertEqual(kw['parent_uuid'], paned_item.uuid)
+        self.assertEqual(kw['child_name'], 'end-child')
+        self.assertTrue(kw['is_property_child'])
+
+    def test_mainwindow_placeholder_palette_insertion_grid_auto_place_and_action_sync(self) -> None:
+        """``MainWindow`` routes palette clicks to selected placeholders/grid cells and disables delete/move."""
+        from gtkdm.editor.app import Application
+        from gtkdm.editor.widgets.placeholder import DesignPlaceholder
+
+        app = Application()
+        app.register()
+        app.activate()
+        self.pump_events(150)
+        win = app.window
+        assert win is not None
+        try:
+            # Mount a GtkGrid (3x3 default -> 9 placeholders)
+            win.new_design(child_class='GtkGrid')
+            self.pump_events(100)
+            grid_item = win.document.root.children[0]
+            grid_w = win.design_canvas.get_widget(grid_item.uuid)
+            assert isinstance(grid_w, Gtk.Grid)
+
+            # Find placeholder at (2, 1) and select it
+            ph_2_1 = grid_w.get_child_at(2, 1)
+            self.assertIsInstance(ph_2_1, DesignPlaceholder)
+            assert isinstance(ph_2_1, DesignPlaceholder)
+            self.assertEqual(ph_2_1._label.get_text(), '2, 1')
+
+            win.design_canvas.select_widget(ph_2_1)
+            self.assertIs(win.design_canvas.selected_placeholder, ph_2_1)
+            self.assertIsNone(win.design_canvas.selected_uuid)
+            # Delete / move-up / move-down are disabled while placeholder is selected
+            self.assertFalse(app.lookup_action('delete').get_enabled())
+            self.assertFalse(app.lookup_action('move-up').get_enabled())
+            self.assertFalse(app.lookup_action('move-down').get_enabled())
+            self.assertFalse(win.delete_selected())
+
+            # Palette insertion places widget at (2, 1)
+            created = win.add_widget('GtkLabel')
+            assert created is not None
+            self.assertEqual(created.layout, {'column': '2', 'row': '1'})
+
+            # Selecting GtkGrid itself and inserting auto-places at first unoccupied cell (0, 0)
+            win.design_canvas.select_uuid(grid_item.uuid)
+            created2 = win.add_widget('GtkLabel')
+            assert created2 is not None
+            self.assertEqual(created2.layout, {'column': '0', 'row': '0'})
+
+            # Exported XML never contains DesignPlaceholder
+            self.assertNotIn('DesignPlaceholder', win.document.to_xml_string())
+        finally:
+            win.destroy()
+            self.pump_events(50)
+
 
 if __name__ == '__main__':
     unittest.main()

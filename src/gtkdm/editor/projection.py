@@ -14,6 +14,7 @@ from gi.repository import GLib, GObject, Gtk  # noqa: E402
 from gtkdm import widgets as _gtkdm_widgets  # noqa: E402, F401
 from gtkdm.editor.model import Document, Item  # noqa: E402
 from gtkdm.editor.widgets.mimic import MimicType  # noqa: E402
+from gtkdm.editor.widgets.placeholder import DesignPlaceholder  # noqa: E402, F401
 from gtkdm.editor.widgets.window import Root  # noqa: E402
 
 __all__ = [

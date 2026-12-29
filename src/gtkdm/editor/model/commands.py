@@ -134,6 +134,8 @@ class AddWidgetCommand(Command):
         properties: dict[str, str] | None = None,
         layout: dict[str, str] | None = None,
         obj_id: str = '',
+        child_name: str | None = None,
+        is_property_child: bool = False,
     ) -> None:
         self.document = document
         self.parent_uuid = parent_uuid
@@ -141,6 +143,8 @@ class AddWidgetCommand(Command):
         self.properties = dict(properties or {})
         self.layout = dict(layout or {})
         self.obj_id = obj_id
+        self.child_name = child_name
+        self.is_property_child = is_property_child
         self.created_item: Item | None = None
         self.description = f'Add {object_class}'
 
@@ -153,6 +157,8 @@ class AddWidgetCommand(Command):
                 properties=self.properties,
                 layout=self.layout,
                 obj_id=self.obj_id,
+                child_name=self.child_name,
+                is_property_child=self.is_property_child,
             )
         else:
             self.document.insert_existing_child(self.parent_uuid, self.created_item)

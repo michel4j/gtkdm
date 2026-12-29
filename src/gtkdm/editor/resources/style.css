@@ -103,6 +103,21 @@ popover.popup-selector .tools {
     outline-offset: -2px;
 }
 
+.design-placeholder {
+    min-width: 16px;
+    min-height: 16px;
+    border: 1px dashed color-mix(in srgb, var(--view-fg-color) 35%, transparent);
+    background-color: color-mix(in srgb, var(--view-fg-color) 5%, transparent);
+    border-radius: 4px;
+    padding: 0;
+}
+
+.design-placeholder-label {
+    font-size: 0.7em;
+    font-family: monospace;
+    opacity: 0.55;
+}
+
 .name-label {
     font-family: monospace;
 }

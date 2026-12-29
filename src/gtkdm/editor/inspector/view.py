@@ -32,6 +32,8 @@ from gtkdm.editor.model import (  # noqa: E402
     Document,
     EDITOR_CSS_CLASSES,
     Item,
+    PlaceholderMode,
+    get_container_spec,
     is_ordered_container,
     normalize_styles,
 )
@@ -116,6 +118,86 @@ class PropertyRow(GObject.Object):
         if self.is_group:
             return self.group_name
         return self.descriptor.name if self.descriptor is not None else ''
+
+
+_EDITOR_SLOT_GROUP = 'Editor'
+_EDITOR_SLOT_PROPS = frozenset({'slots', 'columns', 'rows'})
+_GRID_LAYOUT_REBUILD_PROPS = frozenset({'column', 'row', 'column-span', 'row-span'})
+
+
+def _is_synthetic_editor_slot(descriptor: PropertyDescriptor) -> bool:
+    """Return ``True`` if ``descriptor`` is an editor-only container slot control."""
+    return (
+        not descriptor.is_layout
+        and descriptor.owner_class == _EDITOR_SLOT_GROUP
+        and descriptor.name in _EDITOR_SLOT_PROPS
+    )
+
+
+def _make_editor_slot_group(document: Document, item: Item) -> PropertyRow | None:
+    """Build a top ``Editor`` property group for linear/grid container slot counts."""
+    spec = get_container_spec(item.object_class)
+    if spec is None:
+        return None
+
+    if spec.placeholder_mode is PlaceholderMode.LINEAR:
+        slots = document.get_linear_slots(item.uuid)
+        min_slots = sum(1 for c in item.children if c.child_name is None)
+        desc = PropertyDescriptor(
+            name='slots',
+            nick='Slots',
+            kind=PropertyKind.SCALAR,
+            param_type_name='GParamInt',
+            value_type_name='gint',
+            owner_class=_EDITOR_SLOT_GROUP,
+            default=slots,
+            minimum=min_slots,
+            maximum=64,
+            is_layout=False,
+        )
+        return PropertyRow(
+            is_group=True,
+            group_name=_EDITOR_SLOT_GROUP,
+            children=[PropertyRow(descriptor=desc, value=slots, is_default=False)],
+        )
+
+    if spec.placeholder_mode is PlaceholderMode.GRID:
+        cols, rows = document.get_grid_dimensions(item.uuid)
+        occ_cols, occ_rows = document.grid_occupied_bounds(item.uuid)
+        cols_desc = PropertyDescriptor(
+            name='columns',
+            nick='Columns',
+            kind=PropertyKind.SCALAR,
+            param_type_name='GParamInt',
+            value_type_name='gint',
+            owner_class=_EDITOR_SLOT_GROUP,
+            default=cols,
+            minimum=max(1, occ_cols),
+            maximum=64,
+            is_layout=False,
+        )
+        rows_desc = PropertyDescriptor(
+            name='rows',
+            nick='Rows',
+            kind=PropertyKind.SCALAR,
+            param_type_name='GParamInt',
+            value_type_name='gint',
+            owner_class=_EDITOR_SLOT_GROUP,
+            default=rows,
+            minimum=max(1, occ_rows),
+            maximum=64,
+            is_layout=False,
+        )
+        return PropertyRow(
+            is_group=True,
+            group_name=_EDITOR_SLOT_GROUP,
+            children=[
+                PropertyRow(descriptor=cols_desc, value=cols, is_default=False),
+                PropertyRow(descriptor=rows_desc, value=rows, is_default=False),
+            ],
+        )
+
+    return None
 
 
 def _is_synthetic_position(item: Item, descriptor: PropertyDescriptor) -> bool:
@@ -643,6 +725,9 @@ class PropertyInspector:
             self.object_id.set_sensitive(True)
 
             prop_rows = introspect_properties(widget, item, group=True, is_layout=False)
+            editor_group = _make_editor_slot_group(document, item)
+            if editor_group is not None:
+                prop_rows = [editor_group, *prop_rows]
             layout_rows = introspect_properties(resolved_lc, item, group=False, is_layout=True)
             pos_row = _make_child_position_row(document, item)
             if pos_row is not None:
@@ -727,6 +812,11 @@ class PropertyInspector:
         def _on_revert() -> Any:
             if self._item is None or row.descriptor is None:
                 return row.value
+            if _is_synthetic_editor_slot(row.descriptor) and self._document is not None:
+                if row.descriptor.name == 'slots':
+                    return self._document.get_linear_slots(self._item.uuid)
+                cols, rows = self._document.get_grid_dimensions(self._item.uuid)
+                return cols if row.descriptor.name == 'columns' else rows
             target = self._layout_child if row.descriptor.is_layout else self._widget
             return _read_property_value(target, self._item, row.descriptor)
 
@@ -748,7 +838,11 @@ class PropertyInspector:
             return
         desc = row.descriptor
         target = self._layout_child if desc.is_layout else self._widget
-        if target is not None and not _is_synthetic_position(self._item, desc):
+        if (
+            target is not None
+            and not _is_synthetic_position(self._item, desc)
+            and not _is_synthetic_editor_slot(desc)
+        ):
             try:
                 target.set_property(desc.name, value)
             except (AttributeError, TypeError):
@@ -785,6 +879,29 @@ class PropertyInspector:
         item = self._item
         doc = self._document
         target = self._layout_child if desc.is_layout else self._widget
+
+        # 0a. Synthetic Editor slot/grid counts → transient non-undoable Document state + canvas rebuild
+        if _is_synthetic_editor_slot(desc):
+            int_val = int(round(float(value)))
+            if desc.name == 'slots':
+                old_val = doc.get_linear_slots(item.uuid)
+                clamped = doc.set_linear_slots(item.uuid, int_val)
+                row.value = clamped
+                if clamped != old_val:
+                    self._emit_mutation(MutationKind.REBUILD)
+            elif desc.name == 'columns':
+                old_cols, _old_rows = doc.get_grid_dimensions(item.uuid)
+                new_cols, _new_rows = doc.set_grid_dimensions(item.uuid, columns=int_val)
+                row.value = new_cols
+                if new_cols != old_cols:
+                    self._emit_mutation(MutationKind.REBUILD)
+            elif desc.name == 'rows':
+                _old_cols, old_rows = doc.get_grid_dimensions(item.uuid)
+                _new_cols, new_rows = doc.set_grid_dimensions(item.uuid, rows=int_val)
+                row.value = new_rows
+                if new_rows != old_rows:
+                    self._emit_mutation(MutationKind.REBUILD)
+            return None
 
         # 0. Synthetic child-order position → ReparentWidgetCommand (never stored in item.layout)
         if _is_synthetic_position(item, desc):
@@ -849,9 +966,18 @@ class PropertyInspector:
         )
         row.props.is_default = serialized is None
 
-        # 3. Object-ref / Diagram::pixbuf → full canvas rebuild
+        # 3. Object-ref / Diagram::pixbuf / GtkGrid cell placement → full canvas rebuild
         if desc.param_type_name == 'GParamObject' and desc.kind in (PropertyKind.WIDGET_REF, PropertyKind.ASSET):
             row.value = serialized or ''
+            self._emit_mutation(MutationKind.REBUILD)
+            return None
+        if (
+            desc.is_layout
+            and desc.name in _GRID_LAYOUT_REBUILD_PROPS
+            and item.parent is not None
+            and item.parent.object_class == 'GtkGrid'
+        ):
+            row.value = desc.default if serialized is None else value
             self._emit_mutation(MutationKind.REBUILD)
             return None
 

@@ -18,6 +18,7 @@ from gtkdm.editor.model import (  # noqa: E402
     Document,
     Item,
     SELECTED_CSS_CLASS,
+    SlotTarget,
     is_free_positioned,
 )
 from gtkdm.editor.model.commands import (  # noqa: E402
@@ -27,6 +28,7 @@ from gtkdm.editor.model.commands import (  # noqa: E402
 )
 from gtkdm.editor.projection import CanvasProjection  # noqa: E402
 from gtkdm.editor.widgets.editors import gallery  # noqa: E402
+from gtkdm.editor.widgets.placeholder import DesignPlaceholder  # noqa: E402
 from gtkdm.editor.widgets.window import Root, RootManager  # noqa: E402
 
 __all__ = ['DesignCanvas']
@@ -73,6 +75,8 @@ class DesignCanvas:
         self._projection: CanvasProjection | None = None
         self._root: Gtk.Widget | None = None
         self._selected_widget: Gtk.Widget | None = None
+        self._selected_placeholder: DesignPlaceholder | None = None
+        self._pending_selector_slot: SlotTarget | None = None
         self._active_popover: Gtk.Popover | None = None
         self._drag_target: tuple[Gtk.Widget, Item, float, float] | None = None
         self._press_pos: tuple[float, float] | None = None
@@ -124,13 +128,25 @@ class DesignCanvas:
 
     @property
     def selected_widget(self) -> Gtk.Widget | None:
-        """Return the currently selected projected widget, or ``None``."""
+        """Return the currently selected projected widget or placeholder, or ``None``."""
         return self._selected_widget
 
     @property
+    def selected_placeholder(self) -> DesignPlaceholder | None:
+        """Return the currently selected :class:`DesignPlaceholder`, or ``None``."""
+        return self._selected_placeholder
+
+    @property
+    def selected_slot_target(self) -> SlotTarget | None:
+        """Return the :class:`SlotTarget` of the selected placeholder, or ``None``."""
+        if self._selected_placeholder is None:
+            return None
+        return self._selected_placeholder.to_slot_target()
+
+    @property
     def selected_uuid(self) -> str | None:
-        """Return the internal UUID of the currently selected widget, or ``None``."""
-        if self._selected_widget is None:
+        """Return the internal UUID of the currently selected document widget, or ``None``."""
+        if self._selected_widget is None or self._selected_placeholder is not None:
             return None
         return self._selected_widget.get_buildable_id()
 
@@ -302,14 +318,22 @@ class DesignCanvas:
         self._notify_document_mutated()
         return True
 
-    def open_widget_selector(self, x: float, y: float) -> gallery.WidgetSelector:
+    def open_widget_selector(
+        self,
+        x: float,
+        y: float,
+        *,
+        slot_target: SlotTarget | None = None,
+    ) -> gallery.WidgetSelector:
         """Open a wired :class:`WidgetSelector` popover on :attr:`canvas` at ``(x, y)``.
 
         :param x: Canvas-relative horizontal coordinate.
         :param y: Canvas-relative vertical coordinate.
+        :param slot_target: Optional placeholder :class:`SlotTarget` to insert into directly.
         :returns: The opened :class:`WidgetSelector` popover.
         """
         self._dismiss_active_popover()
+        self._pending_selector_slot = slot_target
         selector = gallery.WidgetSelector(
             xpos=x,
             ypos=y,
@@ -365,6 +389,7 @@ class DesignCanvas:
         if self._selected_widget is not None:
             self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
             self._selected_widget = None
+        self._selected_placeholder = None
         if self._root is not None:
             self.canvas.remove(self._root)
             self._root = None
@@ -377,10 +402,12 @@ class DesignCanvas:
 
     def _apply_clear_selection(self) -> None:
         """Clear selection state and notify listeners without altering cycle state."""
-        if self._selected_widget is None:
+        if self._selected_widget is None and self._selected_placeholder is None:
             return
-        self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
-        self._selected_widget = None
+        if self._selected_widget is not None:
+            self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
+            self._selected_widget = None
+        self._selected_placeholder = None
         self._notify_selection_changed(None, None)
 
     def _apply_selection(self, widget: Gtk.Widget, item: Item) -> None:
@@ -391,10 +418,16 @@ class DesignCanvas:
             self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
         self._selected_widget = widget
         self._selected_widget.add_css_class(SELECTED_CSS_CLASS)
-        self._notify_selection_changed(item, widget)
+        if isinstance(widget, DesignPlaceholder):
+            self._selected_placeholder = widget
+            parent_widget = self.get_widget(item.uuid)
+            self._notify_selection_changed(item, parent_widget if isinstance(parent_widget, Gtk.Widget) else None)
+        else:
+            self._selected_placeholder = None
+            self._notify_selection_changed(item, widget)
 
     def _collect_selectable_ancestors(self, target: Gtk.Widget) -> list[tuple[Gtk.Widget, Item]]:
-        """Collect all document-backed ``Gtk.Widget`` ancestors from ``target`` up to the root."""
+        """Collect selectable placeholder and document-backed ``Gtk.Widget`` ancestors from ``target``."""
         if self._document is None:
             return []
         chain: list[tuple[Gtk.Widget, Item]] = []
@@ -402,11 +435,16 @@ class DesignCanvas:
         while cur is not None:
             if cur is self.canvas or cur.has_css_class(DESIGN_CANVAS_CSS_CLASS):
                 break
-            uid = cur.get_buildable_id() if hasattr(cur, 'get_buildable_id') else None
-            if uid:
-                item = self._document.get_item(uid)
-                if item is not None:
-                    chain.append((cur, item))
+            if isinstance(cur, DesignPlaceholder):
+                parent_item = self._document.get_item(cur.props.parent_uuid)
+                if parent_item is not None:
+                    chain.append((cur, parent_item))
+            else:
+                uid = cur.get_buildable_id() if hasattr(cur, 'get_buildable_id') else None
+                if uid:
+                    item = self._document.get_item(uid)
+                    if item is not None:
+                        chain.append((cur, item))
             cur = cur.get_parent()
         return chain
 
@@ -429,6 +467,7 @@ class DesignCanvas:
         """Pop down and unparent any tracked popover."""
         popover = self._active_popover
         self._active_popover = None
+        self._pending_selector_slot = None
         if popover is not None:
             popover.popdown()
             if popover.get_parent() is not None:
@@ -438,6 +477,7 @@ class DesignCanvas:
         """Unparent a closed popover so it does not leak as a stray child."""
         if self._active_popover is popover:
             self._active_popover = None
+            self._pending_selector_slot = None
         if popover.get_parent() is not None:
             popover.unparent()
 
@@ -647,6 +687,12 @@ class DesignCanvas:
         else:
             target_widget = chain_widgets[0]
 
+        if isinstance(target_widget, DesignPlaceholder):
+            self._apply_selection(target_widget, chain[0][1])
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.open_widget_selector(x, y, slot_target=target_widget.to_slot_target())
+            return
+
         wx, wy = 0.0, 0.0
         pt = Graphene.Point()
         pt.init(x, y)
@@ -677,7 +723,9 @@ class DesignCanvas:
         free_ancestors = [
             (widget, item)
             for widget, item in chain
-            if item.parent is not None and is_free_positioned(item.parent.object_class)
+            if not isinstance(widget, DesignPlaceholder)
+            and item.parent is not None
+            and is_free_positioned(item.parent.object_class)
         ]
         if not free_ancestors:
             return
@@ -733,9 +781,24 @@ class DesignCanvas:
         if self._on_add_widget_requested is None:
             return
 
+        slot_target = self._pending_selector_slot or self.selected_slot_target
+        self._pending_selector_slot = None
+
         parent_uuid: str | None = None
         layout: dict[str, str] | None = None
-        if self._document is not None:
+        child_name: str | None = None
+        is_property_child: bool = False
+
+        if slot_target is not None:
+            parent_uuid = slot_target.parent_uuid
+            child_name = slot_target.child_name
+            is_property_child = slot_target.is_property_child
+            if slot_target.grid_column is not None and slot_target.grid_row is not None:
+                layout = {
+                    'column': str(slot_target.grid_column),
+                    'row': str(slot_target.grid_row),
+                }
+        elif self._document is not None:
             target = self._document.resolve_target_container(self.selected_uuid)
             if target is not None:
                 parent_uuid = target.uuid
@@ -751,9 +814,15 @@ class DesignCanvas:
                     sx = snap_coord(rel_x, self.snap)
                     sy = snap_coord(rel_y, self.snap)
                     layout = {'transform': f'translate({sx}, {sy})'}
+                elif target.object_class == 'GtkGrid':
+                    col, row = self._document.next_unoccupied_grid_cell(target.uuid)
+                    layout = {'column': str(col), 'row': str(row)}
 
-        self._on_add_widget_requested(
-            spec.gtype_name,
-            parent_uuid=parent_uuid,
-            layout=layout,
-        )
+        kwargs: dict[str, Any] = {
+            'parent_uuid': parent_uuid,
+            'layout': layout,
+        }
+        if child_name is not None or is_property_child:
+            kwargs['child_name'] = child_name
+            kwargs['is_property_child'] = is_property_child
+        self._on_add_widget_requested(spec.gtype_name, **kwargs)

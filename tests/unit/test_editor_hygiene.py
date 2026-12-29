@@ -20,12 +20,11 @@ class TestEditorHygiene(unittest.TestCase):
     """Verify dead ``gtk-wright`` modules, symbols, and stylesheet rules remain removed."""
 
     def test_pruned_files_and_directories_do_not_exist(self) -> None:
-        """Deleted ``editor/utils/``, ``placeholder.py``, and ``theme-switcher.blp`` stay absent."""
+        """Deleted ``editor/utils/`` and ``theme-switcher.blp`` stay absent."""
         for rel in (
             'src/gtkdm/editor/utils',
             'src/gtkdm/editor/utils/colors.py',
             'src/gtkdm/editor/utils/__init__.py',
-            'src/gtkdm/editor/widgets/placeholder.py',
             'src/gtkdm/editor/widgets/theme-switcher.blp',
         ):
             self.assertFalse((REPO_ROOT / rel).exists(), f'Pruned path still exists: {rel}')
@@ -80,9 +79,9 @@ class TestEditorHygiene(unittest.TestCase):
             self.assertNotIn(removed, all_defs)
 
     def test_legacy_css_rules_removed_but_strip_constants_retained(self) -> None:
-        """Dead rules are removed from ``style.css`` while ``EDITOR_CSS_CLASSES`` keeps stripping them."""
+        """Dead ``.root-widget`` rule stays removed while ``EDITOR_CSS_CLASSES`` keeps stripping editor classes."""
         css_text = (EDITOR_ROOT / 'resources' / 'style.css').read_text(encoding='utf-8')
-        self.assertNotIn('.design-placeholder', css_text)
+        self.assertIn('.design-placeholder', css_text)
         self.assertNotIn('.root-widget', css_text)
         self.assertIn(DESIGN_PLACEHOLDER_CSS_CLASS, EDITOR_CSS_CLASSES)
         self.assertIn(ROOT_WIDGET_CSS_CLASS, EDITOR_CSS_CLASSES)

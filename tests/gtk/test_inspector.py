@@ -668,6 +668,60 @@ class TestPropertyInspectorEditorsAndUndo(GtkTestCase):
         inspector.inspect(layout_doc, child_item, Gtk.Label())
         self.assertIsNone(_find_property_row(_iter_table_rows(inspector._layout_table), 'position'))
 
+    def test_editor_slot_group_for_box_and_grid_is_non_undoable_and_clamped(self) -> None:
+        """``GtkBox`` and ``GtkGrid`` expose top ``Editor`` slot controls that rebuild without undo commands."""
+        inspector, mutations = self._make_inspector()
+
+        # GtkBox -> top Editor group with 'slots'
+        box_doc = Document.new_empty(child_class='GtkBox')
+        box_item = box_doc.root.children[0]
+        box_doc.add_child(box_item.uuid, 'GtkLabel')
+        box_doc.add_child(box_item.uuid, 'GtkLabel')
+        inspector.inspect(box_doc, box_item, Gtk.Box())
+
+        prop_groups = _iter_table_rows(inspector._property_table)
+        self.assertEqual(prop_groups[0].group_name, 'Editor')
+        slots_row = _find_property_row(prop_groups, 'slots')
+        assert slots_row is not None
+        self.assertEqual(slots_row.value, 3)
+        self.assertEqual(slots_row.descriptor.minimum, 2)
+
+        # Updating slots mutates transient state, triggers REBUILD, and pushes 0 undo commands
+        inspector._commit_row(slots_row, 5)
+        self.assertEqual(box_doc.get_linear_slots(box_item.uuid), 5)
+        self.assertEqual(len(box_doc.commands._undo), 0)
+        self.assertEqual(mutations, [MutationKind.REBUILD])
+
+        # Shrinking below occupied count clamps to 2
+        inspector._commit_row(slots_row, 1)
+        self.assertEqual(box_doc.get_linear_slots(box_item.uuid), 2)
+        self.assertEqual(slots_row.value, 2)
+
+        # GtkGrid -> top Editor group with 'columns' and 'rows'
+        mutations.clear()
+        grid_doc = Document.new_empty(child_class='GtkGrid')
+        grid_item = grid_doc.root.children[0]
+        grid_doc.add_child(grid_item.uuid, 'GtkLabel', layout={'column': '1', 'row': '0'})
+        inspector.inspect(grid_doc, grid_item, Gtk.Grid())
+
+        grid_groups = _iter_table_rows(inspector._property_table)
+        self.assertEqual(grid_groups[0].group_name, 'Editor')
+        cols_row = _find_property_row(grid_groups, 'columns')
+        rows_row = _find_property_row(grid_groups, 'rows')
+        assert cols_row is not None and rows_row is not None
+        self.assertEqual(cols_row.descriptor.minimum, 2)
+        self.assertEqual(rows_row.descriptor.minimum, 1)
+
+        inspector._commit_row(rows_row, 4)
+        self.assertEqual(grid_doc.get_grid_dimensions(grid_item.uuid), (3, 4))
+        self.assertEqual(len(grid_doc.commands._undo), 0)
+        self.assertEqual(mutations, [MutationKind.REBUILD])
+
+        # Layout (free-positioned) has no Editor group
+        lay_doc = Document.new_empty(child_class='Layout')
+        inspector.inspect(lay_doc, lay_doc.root.children[0], Gtk.Fixed())
+        self.assertNotEqual(_iter_table_rows(inspector._property_table)[0].group_name, 'Editor')
+
 
 if __name__ == '__main__':
     unittest.main()
