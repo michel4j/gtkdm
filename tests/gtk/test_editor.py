@@ -870,6 +870,77 @@ class TestApplicationSeam(GtkTestCase):
         self.assertEqual(len(presented), 1)
         self.assertEqual(presented[0][0], 'Failed to Open Display')
 
+    def test_box_child_reorder_actions_and_undo_redo(self) -> None:
+        """``app.move-up`` / ``app.move-down`` and ``MainWindow`` reorder ``GtkBox`` children with undo/redo."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        gi.require_version('Gtk', '4.0')
+        from gi.repository import Adw, Gtk
+        from gtkdm.editor.app import Application
+        from gtkdm.editor.main_window import MainWindow
+
+        Adw.init()
+        app = Application()
+        win = MainWindow(on_state_changed=app.sync_actions)
+        self._windows.append(win)
+        app.window = win
+
+        win.new_design(child_class='GtkBox')
+        assert win.document is not None
+        box_item = win.document.root.children[0]
+        a = win.add_widget('GtkLabel', parent_uuid=box_item.uuid, properties={'label': 'A'}, obj_id='a')
+        b = win.add_widget('GtkLabel', parent_uuid=box_item.uuid, properties={'label': 'B'}, obj_id='b')
+        c = win.add_widget('GtkLabel', parent_uuid=box_item.uuid, properties={'label': 'C'}, obj_id='c')
+        assert a is not None and b is not None and c is not None
+        self.pump_events()
+
+        move_up = app.lookup_action('move-up')
+        move_down = app.lookup_action('move-down')
+        assert move_up is not None and move_down is not None
+
+        # Last child 'c' selected -> can move up, cannot move down
+        self.assertTrue(move_up.get_enabled())
+        self.assertFalse(move_down.get_enabled())
+
+        # Move 'c' up -> [a, c, b]
+        app.on_move_up_action()
+        self.pump_events()
+        self.assertEqual([child.id for child in box_item.children], ['a', 'c', 'b'])
+        self.assertTrue(move_up.get_enabled())
+        self.assertTrue(move_down.get_enabled())
+
+        # Verify live Gtk.Box widget order matches model
+        box_widget = win.design_canvas.get_widget(box_item.uuid)
+        self.assertIsInstance(box_widget, Gtk.Box)
+        live_labels: list[str] = []
+        child_w = box_widget.get_first_child()
+        while child_w is not None:
+            if isinstance(child_w, Gtk.Label):
+                live_labels.append(child_w.get_label())
+            child_w = child_w.get_next_sibling()
+        self.assertEqual(live_labels, ['A', 'C', 'B'])
+
+        # Move 'c' up again -> [c, a, b]; now at top so move-up disabled
+        app.on_move_up_action()
+        self.pump_events()
+        self.assertEqual([child.id for child in box_item.children], ['c', 'a', 'b'])
+        self.assertFalse(move_up.get_enabled())
+        self.assertTrue(move_down.get_enabled())
+
+        # Move 'c' down -> [a, c, b]
+        app.on_move_down_action()
+        self.pump_events()
+        self.assertEqual([child.id for child in box_item.children], ['a', 'c', 'b'])
+
+        # Undo restores [c, a, b]; redo restores [a, c, b]
+        win.undo()
+        self.pump_events()
+        self.assertEqual([child.id for child in box_item.children], ['c', 'a', 'b'])
+        win.redo()
+        self.pump_events()
+        self.assertEqual([child.id for child in box_item.children], ['a', 'c', 'b'])
+
 
 if __name__ == '__main__':
     unittest.main()

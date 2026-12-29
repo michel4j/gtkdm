@@ -25,6 +25,7 @@ from gtkdm.editor.model import (
     get_container_spec,
     is_container,
     is_free_positioned,
+    is_ordered_container,
 )
 from gtkdm.editor.model.commands import (
     AddWidgetCommand,
@@ -958,6 +959,66 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
             ResizeRootCommand(doc, 0, 200)
         with self.assertRaises(ValueError):
             ResizeRootCommand(doc, 200, -10)
+
+    def test_child_order_info_and_target_child_index_reordering(self) -> None:
+        """``is_ordered_container``, ``child_order_info``, and ``target_child_index`` govern sibling reordering."""
+        self.assertTrue(is_ordered_container('GtkBox'))
+        self.assertTrue(is_ordered_container('GtkNotebook'))
+        self.assertTrue(is_ordered_container('GtkOverlay'))
+        self.assertTrue(is_ordered_container('DisplayMenu'))
+        self.assertFalse(is_ordered_container('Layout'))
+        self.assertFalse(is_ordered_container('GtkWindow'))
+
+        doc = Document.new_empty(child_class='GtkBox')
+        box = doc.root.children[0]
+        # Root and single-child window child are not reorderable
+        self.assertIsNone(doc.child_order_info(doc.root.uuid))
+        self.assertIsNone(doc.child_order_info(box.uuid))
+
+        a = doc.add_child(box.uuid, 'GtkLabel', obj_id='a')
+        b = doc.add_child(box.uuid, 'GtkLabel', obj_id='b')
+        c = doc.add_child(box.uuid, 'GtkLabel', obj_id='c')
+
+        self.assertEqual(doc.child_order_info(a.uuid), (0, 3))
+        self.assertEqual(doc.child_order_info(b.uuid), (1, 3))
+        self.assertEqual(doc.child_order_info(c.uuid), (2, 3))
+
+        # No-op when targeting current position (or clamped out-of-range equivalent)
+        self.assertIsNone(doc.target_child_index(a.uuid, 0))
+        self.assertIsNone(doc.target_child_index(a.uuid, -5))
+        self.assertIsNone(doc.target_child_index(c.uuid, 2))
+        self.assertIsNone(doc.target_child_index(c.uuid, 99))
+
+        # Move 'a' to index 2 via ReparentWidgetCommand -> [b, c, a]
+        idx = doc.target_child_index(a.uuid, 2)
+        self.assertEqual(idx, 2)
+        doc.commands.push(ReparentWidgetCommand(doc, a.uuid, box.uuid, index=idx))
+        self.assertEqual([child.id for child in box.children], ['b', 'c', 'a'])
+        self.assertEqual(a.layout, {})
+
+        # Exported XML reflects new child order without synthetic position layout prop
+        xml = doc.to_xml_string()
+        self.assertNotIn('name="position"', xml)
+        self.assertLess(xml.index('id="b"'), xml.index('id="c"'))
+        self.assertLess(xml.index('id="c"'), xml.index('id="a"'))
+
+        # Undo restores [a, b, c]; redo restores [b, c, a]
+        doc.commands.undo()
+        self.assertEqual([child.id for child in box.children], ['a', 'b', 'c'])
+        doc.commands.redo()
+        self.assertEqual([child.id for child in box.children], ['b', 'c', 'a'])
+
+        # Mixed named and unnamed children: named siblings are skipped in position calculation
+        named = Item(uuid='__named_child', object_class='GtkLabel', id='named', parent=box, child_name='prefix')
+        box.children.insert(0, named)
+        doc.registry[named.uuid] = named
+        self.assertIsNone(doc.child_order_info(named.uuid))
+        self.assertEqual(doc.child_order_info(b.uuid), (0, 3))
+        self.assertEqual(doc.child_order_info(a.uuid), (2, 3))
+        target_first = doc.target_child_index(a.uuid, 0)
+        self.assertEqual(target_first, 1)
+        doc.reparent_item(a.uuid, box.uuid, index=target_first)
+        self.assertEqual([child.id for child in box.children], ['named', 'a', 'b', 'c'])
 
 
 if __name__ == '__main__':

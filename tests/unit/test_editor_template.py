@@ -18,6 +18,8 @@ EXPECTED_ACTIONS = frozenset({
     'app.save-as',
     'app.undo',
     'app.redo',
+    'app.move-up',
+    'app.move-down',
     'app.delete',
     'app.about',
     'app.quit',
@@ -80,8 +82,8 @@ class TestEditorTemplateContract(unittest.TestCase):
         self.assertEqual(unknown, set(), f'Unregistered actions in app.ui: {unknown}')
         self.assertTrue({'app.new', 'app.open', 'app.save', 'app.save-as', 'app.undo', 'app.redo', 'app.delete'}.issubset(referenced_actions))
 
-    def test_context_menu_contains_only_delete_action(self) -> None:
-        """Canvas ``context_menu`` contains only the ``app.delete`` item."""
+    def test_context_menu_contains_reorder_and_delete_actions(self) -> None:
+        """Canvas ``context_menu`` contains ``app.move-up``, ``app.move-down``, and ``app.delete``."""
         root = ElementTree.fromstring(APP_UI_PATH.read_text(encoding='utf-8'))
         ctx = root.find("./menu[@id='context_menu']")
         self.assertIsNotNone(ctx)
@@ -92,7 +94,7 @@ class TestEditorTemplateContract(unittest.TestCase):
             for attr in ctx.iter('attribute')
             if attr.attrib.get('name') == 'action' and attr.text
         ]
-        self.assertEqual(actions, ['app.delete'])
+        self.assertEqual(actions, ['app.move-up', 'app.move-down', 'app.delete'])
 
 
 if __name__ == '__main__':

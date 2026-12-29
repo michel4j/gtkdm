@@ -205,6 +205,8 @@ class Application(Adw.Application):
             ('save-as', None, self.on_save_as_action),
             ('undo', None, self.on_undo_action),
             ('redo', None, self.on_redo_action),
+            ('move-up', None, self.on_move_up_action),
+            ('move-down', None, self.on_move_down_action),
             ('delete', None, self.on_delete_action),
             ('open-recent', GLib.VariantType.new('s'), self.on_open_recent),
         ]
@@ -219,6 +221,8 @@ class Application(Adw.Application):
         self.set_accels_for_action('app.save-as', ['<Control><Shift>s'])
         self.set_accels_for_action('app.undo', ['<Control>z'])
         self.set_accels_for_action('app.redo', ['<Control><Shift>z', '<Control>y'])
+        self.set_accels_for_action('app.move-up', ['<Alt>Up'])
+        self.set_accels_for_action('app.move-down', ['<Alt>Down'])
         self.set_accels_for_action('app.delete', ['Delete'])
         self.set_accels_for_action('app.quit', ['<Control>q'])
         self.sync_actions()
@@ -237,15 +241,24 @@ class Application(Adw.Application):
         can_redo = bool(doc is not None and doc.commands.can_redo)
 
         can_delete = False
+        can_move_up = False
+        can_move_down = False
         if doc is not None and self.window is not None:
             canvas = getattr(self.window, 'design_canvas', None)
             uid = canvas.selected_uuid if canvas is not None else None
             if uid:
                 selected_item = doc.get_item(uid)
                 can_delete = selected_item is not None and selected_item.parent is not None
+                order_info = doc.child_order_info(uid)
+                if isinstance(order_info, tuple) and len(order_info) == 2:
+                    pos, count = order_info
+                    can_move_up = pos > 0
+                    can_move_down = pos < count - 1
 
         self._set_action_enabled('undo', can_undo)
         self._set_action_enabled('redo', can_redo)
+        self._set_action_enabled('move-up', can_move_up)
+        self._set_action_enabled('move-down', can_move_down)
         self._set_action_enabled('delete', can_delete)
         self._set_action_enabled('save', has_doc)
         self._set_action_enabled('save-as', has_doc)
@@ -343,6 +356,18 @@ class Application(Adw.Application):
         """Redo the most recently undone authoring command."""
         if self.window is not None:
             self.window.redo()
+            self.sync_actions()
+
+    def on_move_up_action(self, *_args) -> None:
+        """Move the currently selected widget one position earlier among its siblings."""
+        if self.window is not None:
+            self.window.move_selected_up()
+            self.sync_actions()
+
+    def on_move_down_action(self, *_args) -> None:
+        """Move the currently selected widget one position later among its siblings."""
+        if self.window is not None:
+            self.window.move_selected_down()
             self.sync_actions()
 
     def on_delete_action(self, *_args) -> None:

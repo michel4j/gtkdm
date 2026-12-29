@@ -36,6 +36,7 @@ __all__ = [
     'get_container_spec',
     'is_container',
     'is_free_positioned',
+    'is_ordered_container',
     'normalize_styles',
 ]
 
@@ -96,10 +97,12 @@ class ContainerSpec:
 
     :param free_positioned: Whether children are placed via ``Layout``/``GtkFixed`` coordinates.
     :param max_children: Maximum number of unnamed children, or ``None`` if unbounded.
+    :param ordered: Whether child order in ``parent.children`` governs layout/presentation order.
     """
 
     free_positioned: bool = False
     max_children: int | None = None
+    ordered: bool = False
 
 
 CONTAINER_SPECS: dict[str, ContainerSpec] = {
@@ -107,11 +110,11 @@ CONTAINER_SPECS: dict[str, ContainerSpec] = {
     'Layout': ContainerSpec(free_positioned=True, max_children=None),
     'GtkFixed': ContainerSpec(free_positioned=True, max_children=None),
     # Layout-managed multi-child containers
-    'GtkBox': ContainerSpec(free_positioned=False, max_children=None),
+    'GtkBox': ContainerSpec(free_positioned=False, max_children=None, ordered=True),
     'GtkGrid': ContainerSpec(free_positioned=False, max_children=None),
-    'GtkNotebook': ContainerSpec(free_positioned=False, max_children=None),
-    'GtkOverlay': ContainerSpec(free_positioned=False, max_children=None),
-    'DisplayMenu': ContainerSpec(free_positioned=False, max_children=None),
+    'GtkNotebook': ContainerSpec(free_positioned=False, max_children=None, ordered=True),
+    'GtkOverlay': ContainerSpec(free_positioned=False, max_children=None, ordered=True),
+    'DisplayMenu': ContainerSpec(free_positioned=False, max_children=None, ordered=True),
     # Two-child containers
     'GtkPaned': ContainerSpec(free_positioned=False, max_children=2),
     # Single-child containers
@@ -152,6 +155,16 @@ def is_free_positioned(object_class: str) -> bool:
     """
     spec = CONTAINER_SPECS.get(object_class)
     return bool(spec and spec.free_positioned)
+
+
+def is_ordered_container(object_class: str) -> bool:
+    """Return ``True`` if ``object_class`` is an ordered multi-child container.
+
+    :param object_class: GTK or GtkDM GType class name.
+    :returns: Whether unnamed child order in ``parent.children`` governs layout order.
+    """
+    spec = CONTAINER_SPECS.get(object_class)
+    return bool(spec and spec.ordered)
 
 
 def _new_uuid() -> str:
@@ -814,6 +827,50 @@ class Document:
             item.layout.clear()
 
         _insert_child_at(new_parent, item, index)
+
+    def child_order_info(self, item_uuid: str) -> tuple[int, int] | None:
+        """Return ``(position, count)`` among unnamed siblings, or ``None`` if not reorderable.
+
+        Only non-top-level unnamed children (``child_name is None``) inside a registered
+        multi-child container have a reorderable sibling position.
+
+        :param item_uuid: UUID of the child item to inspect.
+        :returns: ``(position, sibling_count)`` tuple, or ``None`` if not eligible.
+        """
+        item = self.registry.get(item_uuid)
+        if item is None or item.parent is None or item.child_name is not None:
+            return None
+        spec = CONTAINER_SPECS.get(item.parent.object_class)
+        if spec is None or spec.max_children == 1:
+            return None
+        siblings = [c for c in item.parent.children if c.child_name is None]
+        if item not in siblings:
+            return None
+        return (siblings.index(item), len(siblings))
+
+    def target_child_index(self, item_uuid: str, new_position: int) -> int | None:
+        """Map a desired unnamed-sibling ``new_position`` to a ``parent.children`` index.
+
+        Returns ``None`` if ``item_uuid`` is not reorderable or ``new_position`` equals
+        its current sibling position after clamping to ``[0, count - 1]``.
+
+        :param item_uuid: UUID of the child item to move.
+        :param new_position: Desired 0-based index among unnamed siblings.
+        :returns: Target ``parent.children`` index for :meth:`reparent_item`, or ``None`` if no-op.
+        """
+        info = self.child_order_info(item_uuid)
+        if info is None:
+            return None
+        cur_pos, count = info
+        if count <= 1:
+            return None
+        clamped = max(0, min(int(new_position), count - 1))
+        if clamped == cur_pos:
+            return None
+        item = self.registry[item_uuid]
+        assert item.parent is not None
+        siblings = [c for c in item.parent.children if c.child_name is None]
+        return item.parent.children.index(siblings[clamped])
 
     @staticmethod
     def parse_translate(transform: str | None) -> tuple[float, float]:

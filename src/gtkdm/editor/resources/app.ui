@@ -59,6 +59,26 @@
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
                                 <child>
+                                  <object class="GtkButton" id="move_up_button">
+                                    <property name="icon-name">go-up-symbolic</property>
+                                    <property name="tooltip-text" translatable="yes">Move Widget Up</property>
+                                    <property name="action-name">app.move-up</property>
+                                    <style>
+                                      <class name="flat"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton" id="move_down_button">
+                                    <property name="icon-name">go-down-symbolic</property>
+                                    <property name="tooltip-text" translatable="yes">Move Widget Down</property>
+                                    <property name="action-name">app.move-down</property>
+                                    <style>
+                                      <class name="flat"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
                                   <object class="GtkButton" id="toggle_expand">
                                     <property name="halign">2</property>
                                     <property name="hexpand">true</property>
@@ -361,6 +381,16 @@
   </menu>
   <menu id="recent_menu"></menu>
   <menu id="context_menu">
+    <section>
+      <item>
+        <attribute name="label" translatable="yes">Move Up</attribute>
+        <attribute name="action">app.move-up</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">Move Down</attribute>
+        <attribute name="action">app.move-down</attribute>
+      </item>
+    </section>
     <section>
       <item>
         <attribute name="label" translatable="yes">Delete</attribute>

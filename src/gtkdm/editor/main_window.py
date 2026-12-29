@@ -16,6 +16,7 @@ from gtkdm.editor.model import (
 from gtkdm.editor.model.commands import (
     AddWidgetCommand,
     RemoveWidgetCommand,
+    ReparentWidgetCommand,
 )
 from gtkdm.editor.projection import ItemRow
 from gtkdm.editor.widgets.editors import gallery
@@ -164,6 +165,10 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_canvas_selection_changed(self, item: Item | None, widget: Gtk.Widget | None) -> None:
         """Synchronize :attr:`inspector` and actions with canvas selection."""
         self.inspector.flush()
+        if item is not None:
+            current_widget = self.design_canvas.get_widget(item.uuid)
+            if current_widget is not None:
+                widget = current_widget
         self.inspector.clear()
         if item is None or widget is None or self.document is None:
             self._notify_state_changed()
@@ -260,6 +265,52 @@ class MainWindow(Adw.ApplicationWindow):
         self.rebuild_canvas(select_uuid=created.uuid if created else None)
         self._notify_state_changed()
         return created
+
+    def reorder_selected(self, new_position: int) -> bool:
+        """Move the currently selected widget to ``new_position`` among its unnamed siblings.
+
+        :param new_position: Target 0-based sibling position.
+        :returns: ``True`` if a reorder command was pushed, ``False`` otherwise.
+        """
+        if self.document is None:
+            return False
+        uid = self.design_canvas.selected_uuid
+        if not uid:
+            return False
+        item = self.document.get_item(uid)
+        if item is None or item.parent is None:
+            return False
+        target_index = self.document.target_child_index(uid, new_position)
+        if target_index is None:
+            return False
+        self.document.commands.push(
+            ReparentWidgetCommand(self.document, uid, item.parent.uuid, index=target_index)
+        )
+        self.rebuild_canvas(select_uuid=uid)
+        self._notify_state_changed()
+        return True
+
+    def move_selected_up(self) -> bool:
+        """Move the currently selected widget one slot earlier among its siblings."""
+        if self.document is None:
+            return False
+        uid = self.design_canvas.selected_uuid
+        info = self.document.child_order_info(uid) if uid else None
+        if info is None:
+            return False
+        pos, _count = info
+        return self.reorder_selected(pos - 1)
+
+    def move_selected_down(self) -> bool:
+        """Move the currently selected widget one slot later among its siblings."""
+        if self.document is None:
+            return False
+        uid = self.design_canvas.selected_uuid
+        info = self.document.child_order_info(uid) if uid else None
+        if info is None:
+            return False
+        pos, _count = info
+        return self.reorder_selected(pos + 1)
 
     def delete_selected(self) -> bool:
         """Delete the currently selected non-root widget via :class:`RemoveWidgetCommand`."""

@@ -618,6 +618,56 @@ class TestPropertyInspectorEditorsAndUndo(GtkTestCase):
                 rows = _iter_table_rows(inspector._property_table)
                 self.assertGreater(len(rows), 0)
 
+    def test_synthetic_position_row_reorders_box_children_without_layout_xml(self) -> None:
+        """Children of ``GtkBox`` get a synthetic ``position`` Layout row backed by ``ReparentWidgetCommand``."""
+        inspector, mutations = self._make_inspector()
+        doc = Document.new_empty(child_class='GtkBox')
+        box_item = doc.root.children[0]
+        a = doc.add_child(box_item.uuid, 'GtkLabel', properties={'label': 'A'}, obj_id='lbl_a')
+        b = doc.add_child(box_item.uuid, 'GtkLabel', properties={'label': 'B'}, obj_id='lbl_b')
+        c = doc.add_child(box_item.uuid, 'GtkLabel', properties={'label': 'C'}, obj_id='lbl_c')
+
+        box = Gtk.Box()
+        wa, wb, wc = Gtk.Label(label='A'), Gtk.Label(label='B'), Gtk.Label(label='C')
+        box.append(wa)
+        box.append(wb)
+        box.append(wc)
+
+        # Inspect first child: synthetic position row exists with bounds [0, 2]
+        inspector.inspect(doc, a, wa)
+        layout_rows = _iter_table_rows(inspector._layout_table)
+        pos_row = _find_property_row(layout_rows, 'position')
+        self.assertIsNotNone(pos_row)
+        assert pos_row is not None
+        self.assertEqual(pos_row.value, 0)
+        self.assertEqual(pos_row.descriptor.minimum, 0)
+        self.assertEqual(pos_row.descriptor.maximum, 2)
+
+        # No-op commit at current position pushes no command
+        before_cmds = len(doc.commands._undo)
+        inspector._commit_row(pos_row, 0)
+        self.assertEqual(len(doc.commands._undo), before_cmds)
+        self.assertEqual(mutations, [])
+
+        # Commit move to position 2 -> reorders children, emits REBUILD, writes nothing to item.layout
+        inspector._commit_row(pos_row, 2)
+        self.assertEqual(len(doc.commands._undo), before_cmds + 1)
+        self.assertEqual(mutations, [MutationKind.REBUILD])
+        self.assertEqual([child.id for child in box_item.children], ['lbl_b', 'lbl_c', 'lbl_a'])
+        self.assertEqual(a.layout, {})
+        self.assertNotIn('name="position"', doc.to_xml_string())
+
+        # Undo restores order
+        doc.commands.undo()
+        self.assertEqual([child.id for child in box_item.children], ['lbl_a', 'lbl_b', 'lbl_c'])
+
+        # Non-ordered container (Layout) does not expose synthetic position row
+        layout_doc = Document.new_empty(child_class='Layout')
+        lay = layout_doc.root.children[0]
+        child_item = layout_doc.add_child(lay.uuid, 'GtkLabel', obj_id='in_layout')
+        inspector.inspect(layout_doc, child_item, Gtk.Label())
+        self.assertIsNone(_find_property_row(_iter_table_rows(inspector._layout_table), 'position'))
+
 
 if __name__ == '__main__':
     unittest.main()

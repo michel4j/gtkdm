@@ -32,9 +32,15 @@ from gtkdm.editor.model import (  # noqa: E402
     Document,
     EDITOR_CSS_CLASSES,
     Item,
+    is_ordered_container,
     normalize_styles,
 )
-from gtkdm.editor.model.commands import SetIdCommand, SetPropertyCommand, SetStylesCommand  # noqa: E402
+from gtkdm.editor.model.commands import (  # noqa: E402
+    ReparentWidgetCommand,
+    SetIdCommand,
+    SetPropertyCommand,
+    SetStylesCommand,
+)
 
 __all__ = [
     'PropertyInspector',
@@ -112,10 +118,51 @@ class PropertyRow(GObject.Object):
         return self.descriptor.name if self.descriptor is not None else ''
 
 
+def _is_synthetic_position(item: Item, descriptor: PropertyDescriptor) -> bool:
+    """Return ``True`` if ``descriptor`` is the synthetic child-order ``position`` row."""
+    return (
+        descriptor.is_layout
+        and descriptor.name == 'position'
+        and item.parent is not None
+        and item.child_name is None
+        and is_ordered_container(item.parent.object_class)
+    )
+
+
+def _make_child_position_row(document: Document, item: Item) -> PropertyRow | None:
+    """Build a synthetic Layout-tab ``position`` row for children of ordered containers."""
+    if item.parent is None or item.child_name is not None:
+        return None
+    if not is_ordered_container(item.parent.object_class):
+        return None
+    info = document.child_order_info(item.uuid)
+    if info is None:
+        return None
+    pos, count = info
+    descriptor = PropertyDescriptor(
+        name='position',
+        nick='Position',
+        kind=PropertyKind.SCALAR,
+        param_type_name='GParamInt',
+        value_type_name='gint',
+        owner_class=item.parent.object_class,
+        default=0,
+        minimum=0,
+        maximum=max(0, count - 1),
+        is_layout=True,
+    )
+    return PropertyRow(descriptor=descriptor, value=pos, is_default=True)
+
+
 def _read_property_value(obj: Any, item: Item, descriptor: PropertyDescriptor) -> Any:
     """Safely read a property's current value without triggering broken GTK getters."""
     kind = descriptor.kind
     name = descriptor.name
+
+    if _is_synthetic_position(item, descriptor):
+        assert item.parent is not None
+        siblings = [c for c in item.parent.children if c.child_name is None]
+        return siblings.index(item) if item in siblings else 0
 
     if kind == PropertyKind.CSS_CLASSES:
         return [s for s in item.styles if s not in EDITOR_CSS_CLASSES]
@@ -597,6 +644,9 @@ class PropertyInspector:
 
             prop_rows = introspect_properties(widget, item, group=True, is_layout=False)
             layout_rows = introspect_properties(resolved_lc, item, group=False, is_layout=True)
+            pos_row = _make_child_position_row(document, item)
+            if pos_row is not None:
+                layout_rows = [pos_row, *layout_rows]
             self._property_table.set_rows(prop_rows)
             self._layout_table.set_rows(layout_rows)
 
@@ -698,7 +748,7 @@ class PropertyInspector:
             return
         desc = row.descriptor
         target = self._layout_child if desc.is_layout else self._widget
-        if target is not None:
+        if target is not None and not _is_synthetic_position(self._item, desc):
             try:
                 target.set_property(desc.name, value)
             except (AttributeError, TypeError):
@@ -735,6 +785,21 @@ class PropertyInspector:
         item = self._item
         doc = self._document
         target = self._layout_child if desc.is_layout else self._widget
+
+        # 0. Synthetic child-order position → ReparentWidgetCommand (never stored in item.layout)
+        if _is_synthetic_position(item, desc):
+            assert item.parent is not None
+            target_index = doc.target_child_index(item.uuid, int(value))
+            if target_index is None:
+                return None
+            doc.commands.push(
+                ReparentWidgetCommand(doc, item.uuid, item.parent.uuid, index=target_index)
+            )
+            info = doc.child_order_info(item.uuid)
+            row.value = info[0] if info is not None else int(value)
+            row.props.is_default = True
+            self._emit_mutation(MutationKind.REBUILD)
+            return None
 
         # 1. CSS classes → SetStylesCommand
         if desc.kind == PropertyKind.CSS_CLASSES:
