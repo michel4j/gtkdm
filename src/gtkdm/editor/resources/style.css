@@ -103,6 +103,12 @@ popover.popup-selector .tools {
     outline-offset: -2px;
 }
 
+.design-dragging {
+    outline: 2px dashed var(--accent-bg-color);
+    outline-offset: -1px;
+    opacity: 0.75;
+}
+
 .design-placeholder {
     --placeholder-fg-color: color-mix(in srgb, var(--view-fg-color) 10%, transparent);
     --placeholder-bg-color: color-mix(in srgb, var(--view-fg-color) 2.5%, transparent);

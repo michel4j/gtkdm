@@ -14,7 +14,12 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gdk, Gio, Gtk  # noqa: E402
 
 from gtkdm.channels import reset_channel_factory  # noqa: E402
-from gtkdm.editor.model import DESIGN_CANVAS_CSS_CLASS, Document, SELECTED_CSS_CLASS  # noqa: E402
+from gtkdm.editor.model import (  # noqa: E402
+    DESIGN_CANVAS_CSS_CLASS,
+    DRAGGING_CSS_CLASS,
+    Document,
+    SELECTED_CSS_CLASS,
+)
 from gtkdm.editor.projection import CanvasProjection  # noqa: E402
 from gtkdm.editor.widgets.editors.gallery import WidgetSelector  # noqa: E402
 from gtkdm.editor.widgets.window import Root, RootManager  # noqa: E402
@@ -701,6 +706,79 @@ class TestDesignCanvas(GtkTestCase):
         finally:
             win.destroy()
             self.pump_events(50)
+
+    def test_child_drag_live_preview_outline_noop_and_cancel(self) -> None:
+        """Dragging a free-positioned child previews snapped drop position with ``design-dragging``."""
+        surface, _menu, design_canvas = self._make_canvas()
+        window = self._windows[-1]
+
+        doc = Document.new_empty()
+        layout = doc.root.children[0]
+        lbl = doc.add_child(
+            layout.uuid,
+            'GtkLabel',
+            properties={'label': 'Draggable'},
+            obj_id='drag_lbl',
+            layout={'transform': 'translate(32, 40)'},
+        )
+
+        design_canvas.mount(doc)
+        window.present()
+        self.pump_events(200)
+
+        layout_w = design_canvas.get_widget(layout.uuid)
+        lbl_w = design_canvas.get_widget(lbl.uuid)
+        assert isinstance(layout_w, Gtk.Fixed) and isinstance(lbl_w, Gtk.Widget)
+
+        ok, rect = lbl_w.compute_bounds(surface)
+        self.assertTrue(ok)
+        cx = rect.origin.x + rect.size.width / 2.0
+        cy = rect.origin.y + rect.size.height / 2.0
+
+        def child_xy(widget: Gtk.Widget) -> tuple[float, float]:
+            tr = layout_w.get_child_transform(widget)
+            return tr.to_translate() if tr is not None else (0.0, 0.0)
+
+        # 1. Below threshold: no preview class, no position change
+        design_canvas._on_child_drag_begin(design_canvas._child_drag, cx, cy)
+        design_canvas._on_child_drag_update(design_canvas._child_drag, 1.0, 1.0)
+        self.assertFalse(lbl_w.has_css_class(DRAGGING_CSS_CLASS))
+        self.assertEqual(child_xy(lbl_w), (32.0, 40.0))
+
+        # 2. Past threshold: live snapped move + design-dragging class, document still untouched
+        design_canvas._on_child_drag_update(design_canvas._child_drag, 21.0, 14.0)
+        self.assertTrue(lbl_w.has_css_class(DRAGGING_CSS_CLASS))
+        self.assertEqual(child_xy(lbl_w), (56.0, 56.0))
+        self.assertEqual(lbl.layout.get('transform'), 'translate(32, 40)')
+
+        # 3. Cancel mid-drag reverts position and clears design-dragging without pushing a command
+        design_canvas._on_child_drag_cancel(design_canvas._child_drag, None)
+        self.assertFalse(lbl_w.has_css_class(DRAGGING_CSS_CLASS))
+        self.assertEqual(child_xy(lbl_w), (32.0, 40.0))
+        self.assertFalse(doc.commands.can_undo)
+
+        # 4. Drag away then drop back onto original snapped cell (no-op): clears preview and restores position
+        design_canvas._on_child_drag_begin(design_canvas._child_drag, cx, cy)
+        design_canvas._on_child_drag_update(design_canvas._child_drag, 32.0, 24.0)
+        self.assertTrue(lbl_w.has_css_class(DRAGGING_CSS_CLASS))
+        self.assertEqual(child_xy(lbl_w), (64.0, 64.0))
+        design_canvas._on_child_drag_end(design_canvas._child_drag, 1.0, -1.0)
+        self.assertFalse(lbl_w.has_css_class(DRAGGING_CSS_CLASS))
+        self.assertEqual(child_xy(lbl_w), (32.0, 40.0))
+        self.assertFalse(doc.commands.can_undo)
+
+        # 5. Drag and drop to new snapped cell commits command and clears design-dragging
+        design_canvas._on_child_drag_begin(design_canvas._child_drag, cx, cy)
+        design_canvas._on_child_drag_update(design_canvas._child_drag, 24.0, 16.0)
+        self.assertTrue(lbl_w.has_css_class(DRAGGING_CSS_CLASS))
+        self.assertEqual(child_xy(lbl_w), (56.0, 56.0))
+        design_canvas._on_child_drag_end(design_canvas._child_drag, 24.0, 16.0)
+        self.assertEqual(lbl.layout.get('transform'), 'translate(56, 56)')
+        self.assertTrue(doc.commands.can_undo)
+        rebuilt_lbl = design_canvas.get_widget(lbl.uuid)
+        assert isinstance(rebuilt_lbl, Gtk.Widget)
+        self.assertFalse(rebuilt_lbl.has_css_class(DRAGGING_CSS_CLASS))
+        self.assertTrue(rebuilt_lbl.has_css_class(SELECTED_CSS_CLASS))
 
 
 if __name__ == '__main__':

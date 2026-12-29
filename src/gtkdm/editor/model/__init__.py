@@ -39,6 +39,7 @@ __all__ = [
     'DESIGN_PLACEHOLDER_CLASS',
     'DESIGN_PLACEHOLDER_CSS_CLASS',
     'DESIGN_ROOT_CSS_CLASS',
+    'DRAGGING_CSS_CLASS',
     'Document',
     'DocumentParseError',
     'EDITOR_CSS_CLASSES',
@@ -59,6 +60,7 @@ __all__ = [
 ]
 
 SELECTED_CSS_CLASS: str = 'design-selected'
+DRAGGING_CSS_CLASS: str = 'design-dragging'
 DESIGN_ROOT_CSS_CLASS: str = 'design-root'
 ROOT_WINDOW_CSS_CLASS: str = 'root-window'
 ROOT_WIDGET_CSS_CLASS: str = 'root-widget'
@@ -73,6 +75,7 @@ PANED_SLOT_NAMES: tuple[str, str] = ('start-child', 'end-child')
 
 EDITOR_CSS_CLASSES: frozenset[str] = frozenset({
     SELECTED_CSS_CLASS,
+    DRAGGING_CSS_CLASS,
     DESIGN_ROOT_CSS_CLASS,
     ROOT_WINDOW_CSS_CLASS,
     ROOT_WIDGET_CSS_CLASS,

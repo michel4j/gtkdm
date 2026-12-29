@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import gi
@@ -10,11 +11,13 @@ import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
 gi.require_version('Graphene', '1.0')
+gi.require_version('Gsk', '4.0')
 
-from gi.repository import Gdk, Gio, Graphene, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, Graphene, Gsk, Gtk  # noqa: E402
 
 from gtkdm.editor.model import (  # noqa: E402
     DESIGN_CANVAS_CSS_CLASS,
+    DRAGGING_CSS_CLASS,
     Document,
     Item,
     SELECTED_CSS_CLASS,
@@ -36,6 +39,19 @@ __all__ = ['DesignCanvas']
 _DEFAULT_ROOT_X = 20
 _DEFAULT_ROOT_Y = 20
 _DRAG_MOVE_THRESHOLD = 2.0
+
+
+@dataclass
+class _DragState:
+    """In-flight drag preview state for a free-positioned child widget."""
+
+    widget: Gtk.Widget
+    item: Item
+    start_x: float
+    start_y: float
+    orig_transform: Gsk.Transform | None = None
+    last_preview: tuple[int, int] | None = None
+    preview_active: bool = False
 
 
 class DesignCanvas:
@@ -78,7 +94,7 @@ class DesignCanvas:
         self._selected_placeholder: DesignPlaceholder | None = None
         self._pending_selector_slot: SlotTarget | None = None
         self._active_popover: Gtk.Popover | None = None
-        self._drag_target: tuple[Gtk.Widget, Item, float, float] | None = None
+        self._drag_target: _DragState | None = None
         self._press_pos: tuple[float, float] | None = None
         self._dragged: bool = False
         self._cycle_leaf: Gtk.Widget | None = None
@@ -108,6 +124,7 @@ class DesignCanvas:
         self._child_drag.connect('drag-begin', self._on_child_drag_begin)
         self._child_drag.connect('drag-update', self._on_child_drag_update)
         self._child_drag.connect('drag-end', self._on_child_drag_end)
+        self._child_drag.connect('cancel', self._on_child_drag_cancel)
         self.canvas.add_controller(self._child_drag)
         self._child_drag.group(self._primary_click)
 
@@ -382,7 +399,9 @@ class DesignCanvas:
     def _unmount_root(self) -> None:
         """Remove the currently projected root widget and dismiss any open popover."""
         self._reset_cycle()
-        self._drag_target = None
+        if self._drag_target is not None:
+            self._end_drag_preview(self._drag_target, restore=True)
+            self._drag_target = None
         self._press_pos = None
         self._dragged = False
         self._dismiss_active_popover()
@@ -739,7 +758,19 @@ class DesignCanvas:
 
         chosen_widget, chosen_item = chosen
         tx, ty = Document.parse_translate(chosen_item.layout.get('transform'))
-        self._drag_target = (chosen_widget, chosen_item, tx, ty)
+        parent = chosen_widget.get_parent()
+        orig_transform = (
+            parent.get_child_transform(chosen_widget)
+            if isinstance(parent, Gtk.Fixed)
+            else None
+        )
+        self._drag_target = _DragState(
+            widget=chosen_widget,
+            item=chosen_item,
+            start_x=tx,
+            start_y=ty,
+            orig_transform=orig_transform,
+        )
 
     def _on_child_drag_update(
         self,
@@ -747,9 +778,27 @@ class DesignCanvas:
         offset_x: float,
         offset_y: float,
     ) -> None:
-        """Mark the active gesture as a drag once movement exceeds the move threshold."""
-        if abs(offset_x) >= _DRAG_MOVE_THRESHOLD or abs(offset_y) >= _DRAG_MOVE_THRESHOLD:
+        """Update live snapped position and outline feedback during a child drag."""
+        if not self._dragged:
+            if abs(offset_x) < _DRAG_MOVE_THRESHOLD and abs(offset_y) < _DRAG_MOVE_THRESHOLD:
+                return
             self._dragged = True
+
+        drag_state = self._drag_target
+        if drag_state is None:
+            return
+
+        if not drag_state.preview_active:
+            drag_state.widget.add_css_class(DRAGGING_CSS_CLASS)
+            drag_state.preview_active = True
+
+        preview_x = snap_coord(drag_state.start_x + offset_x, self.snap)
+        preview_y = snap_coord(drag_state.start_y + offset_y, self.snap)
+        if drag_state.last_preview != (preview_x, preview_y):
+            parent = drag_state.widget.get_parent()
+            if isinstance(parent, Gtk.Fixed):
+                parent.move(drag_state.widget, preview_x, preview_y)
+            drag_state.last_preview = (preview_x, preview_y)
 
     def _on_child_drag_end(
         self,
@@ -758,14 +807,56 @@ class DesignCanvas:
         offset_y: float,
     ) -> None:
         """Commit ``MoveLayoutChildCommand`` when a captured child drag exceeds threshold."""
-        drag_target = self._drag_target
+        drag_state = self._drag_target
         self._drag_target = None
-        if abs(offset_x) >= _DRAG_MOVE_THRESHOLD or abs(offset_y) >= _DRAG_MOVE_THRESHOLD:
-            self._dragged = True
-            if drag_target is not None:
-                widget, _item, start_x, start_y = drag_target
-                self.select_widget(widget)
-                self.move_selected_layout_child(start_x + offset_x, start_y + offset_y)
+        moved_past_threshold = (
+            self._dragged
+            or abs(offset_x) >= _DRAG_MOVE_THRESHOLD
+            or abs(offset_y) >= _DRAG_MOVE_THRESHOLD
+        )
+        if not moved_past_threshold:
+            if drag_state is not None:
+                self._end_drag_preview(drag_state, restore=True)
+            return
+
+        self._dragged = True
+        if drag_state is not None:
+            self._end_drag_preview(drag_state, restore=False)
+            self.select_widget(drag_state.widget)
+            committed = self.move_selected_layout_child(
+                drag_state.start_x + offset_x,
+                drag_state.start_y + offset_y,
+            )
+            if not committed:
+                self._restore_drag_transform(drag_state)
+
+    def _on_child_drag_cancel(
+        self,
+        _gesture: Gtk.GestureDrag,
+        _sequence: Gdk.EventSequence | None,
+    ) -> None:
+        """Revert any active drag preview if the gesture is cancelled."""
+        drag_state = self._drag_target
+        self._drag_target = None
+        self._dragged = False
+        if drag_state is not None:
+            self._end_drag_preview(drag_state, restore=True)
+
+    @staticmethod
+    def _restore_drag_transform(drag_state: _DragState) -> None:
+        """Restore the pre-drag ``Gtk.Fixed`` child transform after a cancelled or no-op drag."""
+        parent = drag_state.widget.get_parent()
+        if isinstance(parent, Gtk.Fixed):
+            parent.set_child_transform(drag_state.widget, drag_state.orig_transform)
+
+    def _end_drag_preview(self, drag_state: _DragState, *, restore: bool) -> None:
+        """Remove drag-preview styling and optionally restore the widget's original transform."""
+        if drag_state.preview_active:
+            drag_state.widget.remove_css_class(DRAGGING_CSS_CLASS)
+            drag_state.preview_active = False
+        if restore and drag_state.last_preview is not None:
+            self._restore_drag_transform(drag_state)
+            drag_state.last_preview = None
 
     def _on_root_resize_commit(self, _root_widget: Root, width: int, height: int) -> None:
         """Commit root resize dimensions emitted by :attr:`root_manager`."""

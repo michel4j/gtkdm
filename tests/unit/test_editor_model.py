@@ -21,6 +21,7 @@ from gtkdm.editor.model import (
     DEFAULT_LINEAR_SLOTS,
     DESIGN_PLACEHOLDER_CLASS,
     DESIGN_PLACEHOLDER_CSS_CLASS,
+    DRAGGING_CSS_CLASS,
     EDITOR_CSS_CLASSES,
     SCHEMA_LIB,
     SELECTED_CSS_CLASS,
@@ -853,11 +854,13 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
     def test_editor_css_classes_constants(self) -> None:
         """Canonical ``EDITOR_CSS_CLASSES`` and ``SELECTED_CSS_CLASS`` cover all editor classes."""
         self.assertEqual(SELECTED_CSS_CLASS, 'design-selected')
+        self.assertEqual(DRAGGING_CSS_CLASS, 'design-dragging')
         self.assertIsInstance(EDITOR_CSS_CLASSES, frozenset)
         self.assertEqual(
             EDITOR_CSS_CLASSES,
             frozenset({
                 'design-selected',
+                'design-dragging',
                 'design-root',
                 'root-window',
                 'root-widget',
