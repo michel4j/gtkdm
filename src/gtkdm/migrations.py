@@ -12,7 +12,7 @@ import re
 import xml.etree.ElementTree as ET
 
 SCHEMA_LIB: str = 'gtkdm'
-CURRENT_SCHEMA_VERSION: int = 1
+CURRENT_SCHEMA_VERSION: int = 2
 
 _SCHEMA_VERSION_RE = re.compile(r'^(\d+)\.(\d+)$')
 
@@ -530,9 +530,28 @@ def _migrate_v0_to_v1(tree: ET.ElementTree) -> bool:
     return modified
 
 
+def _migrate_v1_to_v2(tree: ET.ElementTree) -> bool:
+    """Strip legacy GTK 3 ``can-focus`` properties that block descendant focus in GTK 4.
+
+    In GTK 3 (Glade), ``can-focus`` controlled per-widget keyboard focusability
+    and was serialized as ``False`` on containers. In GTK 4, ``can-focus``
+    defaults to ``True`` and setting it ``False`` on any ancestor blocks focus
+    and editing on all descendant widgets such as ``GtkEntry``.
+    """
+    root = tree.getroot()
+    modified = False
+    for obj in root.iter('object'):
+        for prop in list(obj.findall('./property')):
+            if _norm(prop.get('name', '')) == 'can-focus':
+                obj.remove(prop)
+                modified = True
+    return modified
+
+
 # Ordered step migrations: key ``v`` migrates schema version ``v`` -> ``v + 1``.
 SCHEMA_MIGRATIONS: dict[int, Callable[[ET.ElementTree], bool]] = {
     0: _migrate_v0_to_v1,
+    1: _migrate_v1_to_v2,
 }
 
 

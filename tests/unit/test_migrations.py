@@ -285,6 +285,47 @@ class TestSchemaVersioning(unittest.TestCase):
         with self.assertRaises(UnsupportedSchemaVersionError):
             migrate_tree(ET.ElementTree(ET.fromstring(future_xml)))
 
+    def test_v1_to_v2_strips_legacy_can_focus_properties(self) -> None:
+        """v1->v2 strips legacy ``can-focus``/``can_focus`` while preserving ``editable``."""
+        v1_xml = (
+            '<interface>'
+            '<requires lib="gtk" version="4.0"/>'
+            '<requires lib="gtkdm" version="1.0"/>'
+            '<object class="GtkWindow">'
+            '  <property name="can-focus">False</property>'
+            '  <child>'
+            '    <object class="GtkBox">'
+            '      <property name="can_focus">False</property>'
+            '      <child>'
+            '        <object class="TextControl" id="tc1">'
+            '          <property name="can-focus">True</property>'
+            '          <property name="editable">False</property>'
+            '        </object>'
+            '      </child>'
+            '      <child>'
+            '        <object class="TextEntryMonitor" id="tem1">'
+            '          <property name="can-focus">False</property>'
+            '        </object>'
+            '      </child>'
+            '    </object>'
+            '  </child>'
+            '</object>'
+            '</interface>'
+        )
+        out, modified = migrate_xml(v1_xml)
+        self.assertTrue(modified)
+        root = ET.fromstring(out)
+        self.assertEqual(get_schema_version(root), CURRENT_SCHEMA_VERSION)
+        for prop in root.findall('.//property'):
+            self.assertNotIn(prop.get('name'), {'can-focus', 'can_focus'})
+        tc1 = root.find('.//object[@id="tc1"]')
+        assert tc1 is not None
+        self.assertEqual(tc1.find('./property[@name="editable"]').text, 'False')
+
+        # Second pass is a no-op
+        _out2, modified2 = migrate_xml(out)
+        self.assertFalse(modified2)
+
 
 if __name__ == '__main__':
     unittest.main()

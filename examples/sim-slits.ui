@@ -1,12 +1,11 @@
 <?xml version='1.0' encoding='utf-8'?>
 <interface>
   <requires lib="gtk" version="4.0" />
+  <requires lib="gtkdm" version="2.0" />
   <object class="GtkWindow">
-    <property name="can-focus">False</property>
     <property name="title">SIM1 Beamline Slits</property>
     <child>
       <object class="GtkBox">
-        <property name="can-focus">False</property>
         <property name="orientation">vertical</property>
         <property name="spacing">10</property>
         <property name="margin-top">12</property>
@@ -15,7 +14,6 @@
         <property name="margin-end">12</property>
         <child>
           <object class="TextLabel">
-            <property name="can-focus">False</property>
             <property name="bold">True</property>
             <property name="font-size">3</property>
             <property name="text">Beamline Slits (Slit 1 &amp; Slit 2)</property>
@@ -24,30 +22,25 @@
         </child>
         <child>
           <object class="GtkSeparator">
-            <property name="can-focus">False</property>
-          </object>
+            </object>
         </child>
         <child>
           <object class="GtkBox">
-            <property name="can-focus">False</property>
             <property name="spacing">12</property>
             <property name="homogeneous">True</property>
             <property name="vexpand">True</property>
             <child>
               <object class="GtkFrame">
-                <property name="can-focus">False</property>
                 <property name="label-xalign">0.05</property>
                 <property name="hexpand">True</property>
                 <child type="label">
                   <object class="TextLabel">
-                    <property name="can-focus">False</property>
                     <property name="bold">True</property>
                     <property name="text">Slit 1 (Primary)</property>
                   </object>
                 </child>
                 <child>
                   <object class="GtkBox">
-                    <property name="can-focus">False</property>
                     <property name="orientation">vertical</property>
                     <property name="spacing">8</property>
                     <property name="margin-top">8</property>
@@ -59,7 +52,6 @@
                     </style>
                     <child>
                       <object class="GtkGrid">
-                        <property name="can-focus">False</property>
                         <property name="row-spacing">6</property>
                         <property name="column-spacing">8</property>
                         <property name="row-homogeneous">True</property>
@@ -69,7 +61,6 @@
                         </style>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="text">H Size</property>
                             <property name="xalign">1</property>
                             <layout>
@@ -80,7 +71,6 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit1Ht2.C</property>
                             <property name="tgt-channel">SIM1:Slit1Hsize</property>
                             <property name="prec">3</property>
@@ -99,7 +89,6 @@
                         </child>
                         <child>
                           <object class="Indicator">
-                            <property name="can-focus">False</property>
                             <property name="channel">SIM1:Slit1HDMOV</property>
                             <property name="colors">AG</property>
                             <property name="label">H Done</property>
@@ -112,7 +101,6 @@
                         </child>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="text">H Center</property>
                             <property name="xalign">1</property>
                             <style>
@@ -127,7 +115,6 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit1Ht2.D</property>
                             <property name="tgt-channel">SIM1:Slit1Hcenter</property>
                             <property name="prec">3</property>
@@ -144,7 +131,6 @@
                         </child>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="text">V Size</property>
                             <property name="xalign">1</property>
                             <style>
@@ -159,7 +145,6 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit1Vt2.C</property>
                             <property name="tgt-channel">SIM1:Slit1Vsize</property>
                             <property name="prec">3</property>
@@ -176,7 +161,6 @@
                         </child>
                         <child>
                           <object class="Indicator">
-                            <property name="can-focus">False</property>
                             <property name="channel">SIM1:Slit1VDMOV</property>
                             <property name="colors">AG</property>
                             <property name="label">V Done</property>
@@ -189,7 +173,6 @@
                         </child>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="text">V Center</property>
                             <property name="xalign">1</property>
                             <layout>
@@ -200,7 +183,6 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit1Vt2.D</property>
                             <property name="tgt-channel">SIM1:Slit1Vcenter</property>
                             <property name="prec">3</property>
@@ -219,17 +201,14 @@
                     </child>
                     <child>
                       <object class="GtkSeparator">
-                        <property name="can-focus">False</property>
-                      </object>
+                        </object>
                     </child>
                     <child>
                       <object class="GtkGrid">
-                        <property name="can-focus">False</property>
                         <property name="row-spacing">4</property>
                         <property name="column-spacing">4</property>
                         <child>
                           <object class="DisplayFrame">
-                            <property name="can-focus">False</property>
                             <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                             <property name="macros">motor=SIM1:m49</property>
                             <layout>
@@ -240,7 +219,6 @@
                         </child>
                         <child>
                           <object class="DisplayFrame">
-                            <property name="can-focus">False</property>
                             <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                             <property name="macros">motor=SIM1:m50</property>
                             <layout>
@@ -251,7 +229,6 @@
                         </child>
                         <child>
                           <object class="DisplayFrame">
-                            <property name="can-focus">False</property>
                             <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                             <property name="macros">motor=SIM1:m51</property>
                             <layout>
@@ -262,7 +239,6 @@
                         </child>
                         <child>
                           <object class="DisplayFrame">
-                            <property name="can-focus">False</property>
                             <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                             <property name="macros">motor=SIM1:m52</property>
                             <layout>
@@ -279,19 +255,16 @@
             </child>
             <child>
               <object class="GtkFrame">
-                <property name="can-focus">False</property>
                 <property name="label-xalign">0.05</property>
                 <property name="hexpand">True</property>
                 <child type="label">
                   <object class="TextLabel">
-                    <property name="can-focus">False</property>
                     <property name="bold">True</property>
                     <property name="text">Slit 2 (Secondary)</property>
                   </object>
                 </child>
                 <child>
                   <object class="GtkBox">
-                    <property name="can-focus">False</property>
                     <property name="orientation">vertical</property>
                     <property name="spacing">8</property>
                     <property name="margin-top">8</property>
@@ -303,7 +276,6 @@
                     </style>
                     <child>
                       <object class="GtkGrid">
-                        <property name="can-focus">False</property>
                         <property name="row-spacing">6</property>
                         <property name="column-spacing">8</property>
                         <property name="row-homogeneous">True</property>
@@ -313,7 +285,6 @@
                         </style>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="text">H Size</property>
                             <property name="xalign">1</property>
                             <layout>
@@ -324,7 +295,6 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit2HtRev.C</property>
                             <property name="tgt-channel">SIM1:Slit2Hsize</property>
                             <property name="prec">3</property>
@@ -342,7 +312,6 @@
                         </child>
                         <child>
                           <object class="Indicator">
-                            <property name="can-focus">False</property>
                             <property name="channel">SIM1:Slit2HcalcDone</property>
                             <property name="colors">AG</property>
                             <property name="label">H Done</property>
@@ -355,7 +324,6 @@
                         </child>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="text">H Center</property>
                             <property name="xalign">1</property>
                             <layout>
@@ -366,7 +334,6 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit2HtRev.D</property>
                             <property name="tgt-channel">SIM1:Slit2Hcenter</property>
                             <property name="prec">3</property>
@@ -383,7 +350,6 @@
                         </child>
                         <child>
                           <object class="CommandButton">
-                            <property name="can-focus">True</property>
                             <property name="channel">SIM1:Slit2HdoStop</property>
                             <property name="label">Stop H</property>
                             <style>
@@ -397,7 +363,6 @@
                         </child>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="text">V Size</property>
                             <property name="xalign">1</property>
                             <style>
@@ -412,7 +377,6 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit2VtRev.C</property>
                             <property name="tgt-channel">SIM1:Slit2Vsize</property>
                             <property name="prec">3</property>
@@ -429,7 +393,6 @@
                         </child>
                         <child>
                           <object class="Indicator">
-                            <property name="can-focus">False</property>
                             <property name="channel">SIM1:Slit2VcalcDone</property>
                             <property name="colors">AG</property>
                             <property name="label">V Done</property>
@@ -442,7 +405,6 @@
                         </child>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="text">V Center</property>
                             <property name="xalign">1</property>
                             <layout>
@@ -453,7 +415,6 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="can-focus">False</property>
                             <property name="fbk-channel">SIM1:Slit2VtRev.D</property>
                             <property name="tgt-channel">SIM1:Slit2Vcenter</property>
                             <property name="prec">3</property>
@@ -470,7 +431,6 @@
                         </child>
                         <child>
                           <object class="CommandButton">
-                            <property name="can-focus">True</property>
                             <property name="channel">SIM1:Slit2VdoStop</property>
                             <property name="label">Stop V</property>
                             <style>
@@ -486,17 +446,14 @@
                     </child>
                     <child>
                       <object class="GtkSeparator">
-                        <property name="can-focus">False</property>
-                      </object>
+                        </object>
                     </child>
                     <child>
                       <object class="GtkGrid">
-                        <property name="can-focus">False</property>
                         <property name="row-spacing">4</property>
                         <property name="column-spacing">4</property>
                         <child>
                           <object class="DisplayFrame">
-                            <property name="can-focus">False</property>
                             <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                             <property name="macros">motor=SIM1:m53</property>
                             <layout>
@@ -507,7 +464,6 @@
                         </child>
                         <child>
                           <object class="DisplayFrame">
-                            <property name="can-focus">False</property>
                             <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                             <property name="macros">motor=SIM1:m54</property>
                             <layout>
@@ -518,7 +474,6 @@
                         </child>
                         <child>
                           <object class="DisplayFrame">
-                            <property name="can-focus">False</property>
                             <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                             <property name="macros">motor=SIM1:m55</property>
                             <layout>
@@ -529,7 +484,6 @@
                         </child>
                         <child>
                           <object class="DisplayFrame">
-                            <property name="can-focus">False</property>
                             <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                             <property name="macros">motor=SIM1:m56</property>
                             <layout>

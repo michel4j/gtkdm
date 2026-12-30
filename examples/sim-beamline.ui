@@ -1,13 +1,11 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='utf-8'?>
 <interface>
   <requires lib="gtk" version="4.0" />
-  <requires lib="gtkdm" version="1.0" />
+  <requires lib="gtkdm" version="2.0" />
   <object class="GtkWindow">
-    <property name="can-focus">False</property>
     <property name="title">Simulated Beamline (SIM1)</property>
     <child>
       <object class="GtkBox">
-        <property name="can-focus">False</property>
         <property name="orientation">vertical</property>
         <property name="spacing">8</property>
         <property name="margin-top">12</property>
@@ -16,11 +14,9 @@
         <property name="margin-end">12</property>
         <child>
           <object class="GtkBox">
-            <property name="can-focus">False</property>
             <property name="spacing">12</property>
             <child>
               <object class="TextLabel">
-                <property name="can-focus">False</property>
                 <property name="bold">True</property>
                 <property name="font-size">3</property>
                 <property name="text">Simulated Beamline (SIM1)</property>
@@ -30,7 +26,6 @@
             </child>
             <child>
               <object class="Indicator">
-                <property name="can-focus">False</property>
                 <property name="channel">SIM1:SR_heartbeat</property>
                 <property name="colors">OG</property>
                 <property name="label">IOC</property>
@@ -38,7 +33,6 @@
             </child>
             <child>
               <object class="TextMonitor">
-                <property name="can-focus">False</property>
                 <property name="channel">SIM1:TOD</property>
                 <property name="font-size">-1</property>
                 <property name="monospace">True</property>
@@ -48,11 +42,9 @@
         </child>
         <child>
           <object class="GtkBox">
-            <property name="can-focus">False</property>
             <property name="spacing">6</property>
             <child>
               <object class="DisplayButton">
-                <property name="can-focus">True</property>
                 <property name="display">eiger.ui</property>
                 <property name="label">Eiger 4M...</property>
                 <property name="macros">detector=SIM1:EIG</property>
@@ -65,21 +57,18 @@
             </child>
             <child>
               <object class="DisplayButton">
-                <property name="can-focus">True</property>
                 <property name="display">sim-slits.ui</property>
                 <property name="label">Slits...</property>
               </object>
             </child>
             <child>
               <object class="DisplayButton">
-                <property name="can-focus">True</property>
                 <property name="display">sim-table.ui</property>
                 <property name="label">Table &amp; 4-Circle...</property>
               </object>
             </child>
             <child>
               <object class="DisplayButton">
-                <property name="can-focus">True</property>
                 <property name="display">calc.ui</property>
                 <property name="label">User Calc 1...</property>
                 <property name="macros">P=SIM1:,C=userCalc1</property>
@@ -87,7 +76,6 @@
             </child>
             <child>
               <object class="DisplayButton">
-                <property name="can-focus">True</property>
                 <property name="display">transform.ui</property>
                 <property name="label">User Transform 1...</property>
                 <property name="macros">P=SIM1:,T=userTran1</property>
@@ -97,13 +85,11 @@
         </child>
         <child>
           <object class="GtkNotebook">
-            <property name="can-focus">True</property>
             <property name="vexpand">True</property>
             <child>
               <object class="GtkNotebookPage">
                 <property name="child">
                   <object class="GtkBox">
-                    <property name="can-focus">False</property>
                     <property name="orientation">vertical</property>
                     <property name="spacing">10</property>
                     <property name="margin-top">10</property>
@@ -112,16 +98,13 @@
                     <property name="margin-end">10</property>
                     <child>
                       <object class="GtkBox">
-                        <property name="can-focus">False</property>
                         <property name="spacing">10</property>
                         <child>
                           <object class="GtkFrame">
-                            <property name="can-focus">False</property>
                             <property name="label-xalign">0.05000000074505806</property>
                             <property name="hexpand">True</property>
                             <child>
                               <object class="GtkBox">
-                                <property name="can-focus">False</property>
                                 <property name="spacing">8</property>
                                 <property name="margin-top">6</property>
                                 <property name="margin-bottom">6</property>
@@ -131,7 +114,6 @@
                                   <object class="Gauge">
                                     <property name="width-request">130</property>
                                     <property name="height-request">110</property>
-                                    <property name="can-focus">False</property>
                                     <property name="angle">140</property>
                                     <property name="channel">SIM1:m1.RBV</property>
                                     <property name="label">Energy</property>
@@ -143,19 +125,16 @@
                                 </child>
                                 <child>
                                   <object class="GtkBox">
-                                    <property name="can-focus">False</property>
                                     <property name="orientation">vertical</property>
                                     <property name="spacing">4</property>
                                     <child>
                                       <object class="DisplayFrame">
-                                        <property name="can-focus">False</property>
                                         <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                                         <property name="macros">motor=SIM1:m1</property>
                                       </object>
                                     </child>
                                     <child>
                                       <object class="DisplayFrame">
-                                        <property name="can-focus">False</property>
                                         <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                                         <property name="macros">motor=SIM1:m2</property>
                                       </object>
@@ -166,7 +145,6 @@
                             </child>
                             <child type="label">
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="text">Optics &amp; Monochromator</property>
                               </object>
@@ -175,12 +153,10 @@
                         </child>
                         <child>
                           <object class="GtkFrame">
-                            <property name="can-focus">False</property>
                             <property name="label-xalign">0.05000000074505806</property>
                             <property name="hexpand">True</property>
                             <child>
                               <object class="GtkBox">
-                                <property name="can-focus">False</property>
                                 <property name="spacing">5</property>
                                 <property name="margin-top">6</property>
                                 <property name="margin-bottom">6</property>
@@ -188,21 +164,18 @@
                                 <property name="margin-end">6</property>
                                 <child>
                                   <object class="DisplayFrame">
-                                    <property name="can-focus">False</property>
                                     <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                                     <property name="macros">motor=SIM1:m5</property>
                                   </object>
                                 </child>
                                 <child>
                                   <object class="DisplayFrame">
-                                    <property name="can-focus">False</property>
                                     <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                                     <property name="macros">motor=SIM1:m6</property>
                                   </object>
                                 </child>
                                 <child>
                                   <object class="DisplayFrame">
-                                    <property name="can-focus">False</property>
                                     <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                                     <property name="macros">motor=SIM1:m7</property>
                                   </object>
@@ -211,7 +184,6 @@
                             </child>
                             <child type="label">
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="text">Goniometer</property>
                               </object>
@@ -222,11 +194,9 @@
                     </child>
                     <child>
                       <object class="GtkFrame">
-                        <property name="can-focus">False</property>
                         <property name="label-xalign">0.05000000074505806</property>
                         <child>
                           <object class="GtkBox">
-                            <property name="can-focus">False</property>
                             <property name="spacing">8</property>
                             <property name="margin-top">6</property>
                             <property name="margin-bottom">6</property>
@@ -236,7 +206,6 @@
                               <object class="Gauge">
                                 <property name="width-request">130</property>
                                 <property name="height-request">110</property>
-                                <property name="can-focus">False</property>
                                 <property name="angle">140</property>
                                 <property name="channel">SIM1:m3.RBV</property>
                                 <property name="label">Det Dist</property>
@@ -248,12 +217,10 @@
                             </child>
                             <child>
                               <object class="GtkGrid">
-                                <property name="can-focus">False</property>
                                 <property name="row-spacing">4</property>
                                 <property name="column-spacing">4</property>
                                 <child>
                                   <object class="DisplayFrame">
-                                    <property name="can-focus">False</property>
                                     <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                                     <property name="macros">motor=SIM1:m3</property>
                                     <layout>
@@ -264,7 +231,6 @@
                                 </child>
                                 <child>
                                   <object class="DisplayFrame">
-                                    <property name="can-focus">False</property>
                                     <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                                     <property name="macros">motor=SIM1:m4</property>
                                     <layout>
@@ -275,7 +241,6 @@
                                 </child>
                                 <child>
                                   <object class="DisplayFrame">
-                                    <property name="can-focus">False</property>
                                     <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                                     <property name="macros">motor=SIM1:m8</property>
                                     <layout>
@@ -286,7 +251,6 @@
                                 </child>
                                 <child>
                                   <object class="DisplayFrame">
-                                    <property name="can-focus">False</property>
                                     <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                                     <property name="macros">motor=SIM1:m9</property>
                                     <layout>
@@ -297,7 +261,6 @@
                                 </child>
                                 <child>
                                   <object class="DisplayFrame">
-                                    <property name="can-focus">False</property>
                                     <property name="display">../../gtkdm-displays/common/apsMtr.ui</property>
                                     <property name="macros">motor=SIM1:m10</property>
                                     <layout>
@@ -312,7 +275,6 @@
                         </child>
                         <child type="label">
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="bold">True</property>
                             <property name="text">Detector &amp; Beamstop</property>
                           </object>
@@ -321,11 +283,9 @@
                     </child>
                     <child>
                       <object class="GtkFrame">
-                        <property name="can-focus">False</property>
                         <property name="label-xalign">0.05000000074505806</property>
                         <child>
                           <object class="GtkGrid">
-                            <property name="can-focus">False</property>
                             <property name="row-spacing">4</property>
                             <property name="column-spacing">12</property>
                             <property name="margin-top">6</property>
@@ -334,7 +294,6 @@
                             <property name="margin-end">6</property>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="text">Model</property>
                                 <property name="xalign">1</property>
@@ -346,7 +305,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:EIG:cam1:Model_RBV</property>
                                 <property name="xalign">0</property>
                                 <layout>
@@ -357,7 +315,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="text">State</property>
                                 <property name="xalign">1</property>
@@ -369,7 +326,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:EIG:cam1:DetectorState_RBV</property>
                                 <property name="xalign">0</property>
                                 <layout>
@@ -380,7 +336,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="text">Photon Energy</property>
                                 <property name="xalign">1</property>
@@ -392,7 +347,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:EIG:cam1:PhotonEnergy_RBV</property>
                                 <property name="monospace">True</property>
                                 <property name="prec">1</property>
@@ -405,7 +359,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="text">Temp / Humid</property>
                                 <property name="xalign">1</property>
@@ -417,7 +370,6 @@
                             </child>
                             <child>
                               <object class="GtkBox">
-                                <property name="can-focus">False</property>
                                 <property name="spacing">6</property>
                                 <layout>
                                   <property name="column">1</property>
@@ -425,7 +377,6 @@
                                 </layout>
                                 <child>
                                   <object class="TextMonitor">
-                                    <property name="can-focus">False</property>
                                     <property name="channel">SIM1:EIG:cam1:Temp0_RBV</property>
                                     <property name="monospace">True</property>
                                     <property name="prec">1</property>
@@ -433,13 +384,11 @@
                                 </child>
                                 <child>
                                   <object class="TextLabel">
-                                    <property name="can-focus">False</property>
                                     <property name="text">/</property>
                                   </object>
                                 </child>
                                 <child>
                                   <object class="TextMonitor">
-                                    <property name="can-focus">False</property>
                                     <property name="channel">SIM1:EIG:cam1:Humid0_RBV</property>
                                     <property name="monospace">True</property>
                                     <property name="prec">1</property>
@@ -449,7 +398,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="text">Acquire Time</property>
                                 <property name="xalign">1</property>
@@ -461,7 +409,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:EIG:cam1:AcquireTime_RBV</property>
                                 <property name="monospace">True</property>
                                 <property name="prec">4</property>
@@ -474,7 +421,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="text">Trigger Mode</property>
                                 <property name="xalign">1</property>
@@ -486,7 +432,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:EIG:cam1:TriggerMode_RBV</property>
                                 <property name="xalign">0</property>
                                 <layout>
@@ -499,7 +444,6 @@
                         </child>
                         <child type="label">
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="bold">True</property>
                             <property name="monospace">True</property>
                             <property name="text">Eiger 4M Detector Status (SIM1:EIG)</property>
@@ -511,7 +455,6 @@
                 </property>
                 <property name="tab">
                   <object class="GtkLabel">
-                    <property name="can-focus">False</property>
                     <property name="label">Beamline</property>
                   </object>
                 </property>
@@ -521,13 +464,10 @@
               <object class="GtkNotebookPage">
                 <property name="child">
                   <object class="GtkScrolledWindow">
-                    <property name="can-focus">True</property>
                     <child>
                       <object class="GtkViewport">
-                        <property name="can-focus">False</property>
                         <child>
                           <object class="DisplayFrame">
-                            <property name="can-focus">False</property>
                             <property name="display">../../gtkdm-displays/common/eiger.ui</property>
                             <property name="macros">detector=SIM1:EIG</property>
                           </object>
@@ -538,7 +478,6 @@
                 </property>
                 <property name="tab">
                   <object class="GtkLabel">
-                    <property name="can-focus">False</property>
                     <property name="label">Eiger 4M</property>
                   </object>
                 </property>
@@ -548,13 +487,11 @@
               <object class="GtkNotebookPage">
                 <property name="child">
                   <object class="DisplayFrame">
-                    <property name="can-focus">False</property>
                     <property name="display">sim-slits.ui</property>
                   </object>
                 </property>
                 <property name="tab">
                   <object class="GtkLabel">
-                    <property name="can-focus">False</property>
                     <property name="label">Slits</property>
                   </object>
                 </property>
@@ -564,7 +501,6 @@
               <object class="GtkNotebookPage">
                 <property name="child">
                   <object class="GtkBox">
-                    <property name="can-focus">False</property>
                     <property name="spacing">12</property>
                     <property name="homogeneous">True</property>
                     <property name="margin-top">10</property>
@@ -573,11 +509,9 @@
                     <property name="margin-end">10</property>
                     <child>
                       <object class="GtkFrame">
-                        <property name="can-focus">False</property>
                         <property name="label-xalign">0.05000000074505806</property>
                         <child>
                           <object class="GtkGrid">
-                            <property name="can-focus">False</property>
                             <property name="row-spacing">6</property>
                             <property name="column-spacing">10</property>
                             <property name="margin-top">8</property>
@@ -586,7 +520,6 @@
                             <property name="margin-end">8</property>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">Count</property>
                                 <property name="xalign">1</property>
                                 <layout>
@@ -597,7 +530,6 @@
                             </child>
                             <child>
                               <object class="ChoiceButton">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:scaler1.CNT</property>
                                 <layout>
                                   <property name="column">1</property>
@@ -607,7 +539,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">Mode</property>
                                 <property name="xalign">1</property>
                                 <layout>
@@ -618,7 +549,6 @@
                             </child>
                             <child>
                               <object class="ChoiceButton">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:scaler1.CONT</property>
                                 <layout>
                                   <property name="column">1</property>
@@ -628,7 +558,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">Count Time (s)</property>
                                 <property name="xalign">1</property>
                                 <layout>
@@ -639,7 +568,6 @@
                             </child>
                             <child>
                               <object class="TextEntryMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="fbk-channel">SIM1:scaler1.T</property>
                                 <property name="prec">2</property>
                                 <property name="tgt-channel">SIM1:scaler1.TP</property>
@@ -652,7 +580,6 @@
                             </child>
                             <child>
                               <object class="GtkSeparator">
-                                <property name="can-focus">False</property>
                                 <layout>
                                   <property name="column">0</property>
                                   <property name="row">3</property>
@@ -662,7 +589,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="channel">SIM1:scaler1.NM1</property>
                                 <layout>
@@ -673,7 +599,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:scaler1.S1</property>
                                 <property name="monospace">True</property>
                                 <property name="prec">0</property>
@@ -688,7 +613,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="channel">SIM1:scaler1.NM2</property>
                                 <layout>
@@ -699,7 +623,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:scaler1.S2</property>
                                 <property name="monospace">True</property>
                                 <property name="prec">0</property>
@@ -714,7 +637,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="channel">SIM1:scaler1.NM3</property>
                                 <layout>
@@ -725,7 +647,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:scaler1.S3</property>
                                 <property name="monospace">True</property>
                                 <property name="prec">0</property>
@@ -740,7 +661,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="channel">SIM1:scaler1.NM4</property>
                                 <layout>
@@ -751,7 +671,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:scaler1.S4</property>
                                 <property name="monospace">True</property>
                                 <property name="prec">0</property>
@@ -766,7 +685,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="channel">SIM1:scaler1.NM5</property>
                                 <layout>
@@ -777,7 +695,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:scaler1.S5</property>
                                 <property name="monospace">True</property>
                                 <property name="prec">0</property>
@@ -792,7 +709,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="bold">True</property>
                                 <property name="channel">SIM1:scaler1.NM6</property>
                                 <layout>
@@ -803,7 +719,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:scaler1.S6</property>
                                 <property name="monospace">True</property>
                                 <property name="prec">0</property>
@@ -820,7 +735,6 @@
                         </child>
                         <child type="label">
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="bold">True</property>
                             <property name="text">Scaler 1 (SIM1:scaler1)</property>
                           </object>
@@ -829,11 +743,9 @@
                     </child>
                     <child>
                       <object class="GtkFrame">
-                        <property name="can-focus">False</property>
                         <property name="label-xalign">0.05000000074505806</property>
                         <child>
                           <object class="GtkGrid">
-                            <property name="can-focus">False</property>
                             <property name="row-spacing">6</property>
                             <property name="column-spacing">10</property>
                             <property name="margin-top">8</property>
@@ -842,7 +754,6 @@
                             <property name="margin-end">8</property>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">Feedback</property>
                                 <property name="xalign">1</property>
                                 <layout>
@@ -853,7 +764,6 @@
                             </child>
                             <child>
                               <object class="ChoiceButton">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:epid1.FBON</property>
                                 <layout>
                                   <property name="column">1</property>
@@ -863,7 +773,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">Setpoint / Readback</property>
                                 <property name="xalign">1</property>
                                 <layout>
@@ -874,7 +783,6 @@
                             </child>
                             <child>
                               <object class="TextEntryMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="fbk-channel">SIM1:epid1.CVAL</property>
                                 <property name="prec">4</property>
                                 <property name="tgt-channel">SIM1:epid1.VAL</property>
@@ -887,7 +795,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">Error</property>
                                 <property name="xalign">1</property>
                                 <layout>
@@ -898,7 +805,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:epid1.ERR</property>
                                 <property name="monospace">True</property>
                                 <property name="prec">4</property>
@@ -910,7 +816,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">Output</property>
                                 <property name="xalign">1</property>
                                 <layout>
@@ -921,7 +826,6 @@
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:epid1.OVAL</property>
                                 <property name="monospace">True</property>
                                 <property name="prec">4</property>
@@ -933,7 +837,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">KP</property>
                                 <property name="xalign">1</property>
                                 <layout>
@@ -944,7 +847,6 @@
                             </child>
                             <child>
                               <object class="TextControl">
-                                <property name="can-focus">True</property>
                                 <property name="channel">SIM1:epid1.KP</property>
                                 <property name="prec">4</property>
                                 <property name="xalign">1</property>
@@ -956,7 +858,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">KI</property>
                                 <property name="xalign">1</property>
                                 <layout>
@@ -967,7 +868,6 @@
                             </child>
                             <child>
                               <object class="TextControl">
-                                <property name="can-focus">True</property>
                                 <property name="channel">SIM1:epid1.KI</property>
                                 <property name="prec">4</property>
                                 <property name="xalign">1</property>
@@ -979,7 +879,6 @@
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">KD</property>
                                 <property name="xalign">1</property>
                                 <layout>
@@ -990,7 +889,6 @@
                             </child>
                             <child>
                               <object class="TextControl">
-                                <property name="can-focus">True</property>
                                 <property name="channel">SIM1:epid1.KD</property>
                                 <property name="prec">4</property>
                                 <property name="xalign">1</property>
@@ -1004,7 +902,6 @@
                         </child>
                         <child type="label">
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="bold">True</property>
                             <property name="text">EPID Feedback (SIM1:epid1)</property>
                           </object>
@@ -1015,7 +912,6 @@
                 </property>
                 <property name="tab">
                   <object class="GtkLabel">
-                    <property name="can-focus">False</property>
                     <property name="label">Scaler &amp; PID</property>
                   </object>
                 </property>
@@ -1025,7 +921,6 @@
               <object class="GtkNotebookPage">
                 <property name="child">
                   <object class="GtkBox">
-                    <property name="can-focus">False</property>
                     <property name="orientation">vertical</property>
                     <property name="spacing">10</property>
                     <property name="margin-top">10</property>
@@ -1034,12 +929,10 @@
                     <property name="margin-end">10</property>
                     <child>
                       <object class="GtkGrid">
-                        <property name="can-focus">False</property>
                         <property name="row-spacing">6</property>
                         <property name="column-spacing">12</property>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="bold">True</property>
                             <property name="text">Host</property>
                             <property name="xalign">1</property>
@@ -1051,7 +944,6 @@
                         </child>
                         <child>
                           <object class="TextMonitor">
-                            <property name="can-focus">False</property>
                             <property name="channel">SIM1:HOSTNAME</property>
                             <property name="xalign">0</property>
                             <layout>
@@ -1062,7 +954,6 @@
                         </child>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="bold">True</property>
                             <property name="text">EPICS Version</property>
                             <property name="xalign">1</property>
@@ -1074,7 +965,6 @@
                         </child>
                         <child>
                           <object class="TextMonitor">
-                            <property name="can-focus">False</property>
                             <property name="channel">SIM1:EPICS_VERS</property>
                             <property name="xalign">0</property>
                             <layout>
@@ -1085,7 +975,6 @@
                         </child>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="bold">True</property>
                             <property name="text">Uptime</property>
                             <property name="xalign">1</property>
@@ -1097,7 +986,6 @@
                         </child>
                         <child>
                           <object class="TextMonitor">
-                            <property name="can-focus">False</property>
                             <property name="channel">SIM1:UPTIME</property>
                             <property name="xalign">0</property>
                             <layout>
@@ -1108,7 +996,6 @@
                         </child>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="bold">True</property>
                             <property name="text">CA Clients / Conns</property>
                             <property name="xalign">1</property>
@@ -1120,7 +1007,6 @@
                         </child>
                         <child>
                           <object class="GtkBox">
-                            <property name="can-focus">False</property>
                             <property name="spacing">6</property>
                             <layout>
                               <property name="column">3</property>
@@ -1128,20 +1014,17 @@
                             </layout>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:CA_CLNT_CNT</property>
                                 <property name="prec">0</property>
                               </object>
                             </child>
                             <child>
                               <object class="TextLabel">
-                                <property name="can-focus">False</property>
                                 <property name="text">/</property>
                               </object>
                             </child>
                             <child>
                               <object class="TextMonitor">
-                                <property name="can-focus">False</property>
                                 <property name="channel">SIM1:CA_CONN_CNT</property>
                                 <property name="prec">0</property>
                               </object>
@@ -1150,7 +1033,6 @@
                         </child>
                         <child>
                           <object class="TextLabel">
-                            <property name="can-focus">False</property>
                             <property name="bold">True</property>
                             <property name="text">Save/Restore</property>
                             <property name="xalign">1</property>
@@ -1162,7 +1044,6 @@
                         </child>
                         <child>
                           <object class="TextMonitor">
-                            <property name="can-focus">False</property>
                             <property name="channel">SIM1:SR_statusStr</property>
                             <property name="xalign">0</property>
                             <layout>
@@ -1178,7 +1059,6 @@
                       <object class="Plot">
                         <property name="width-request">560</property>
                         <property name="height-request">240</property>
-                        <property name="can-focus">False</property>
                         <property name="buffer">120</property>
                         <property name="legend">True</property>
                         <property name="specs">sim-beamline.plot</property>
@@ -1191,7 +1071,6 @@
                 </property>
                 <property name="tab">
                   <object class="GtkLabel">
-                    <property name="can-focus">False</property>
                     <property name="label">IOC &amp; Plot</property>
                   </object>
                 </property>

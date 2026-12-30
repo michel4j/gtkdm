@@ -1,21 +1,18 @@
 <?xml version='1.0' encoding='utf-8'?>
 <interface>
   <requires lib="gtk" version="4.0" />
+  <requires lib="gtkdm" version="2.0" />
   <object class="GtkWindow">
-    <property name="can-focus">False</property>
     <child>
       <object class="GtkBox">
-        <property name="can-focus">False</property>
         <property name="orientation">vertical</property>
         <child>
           <object class="GtkLabel">
-            <property name="can-focus">False</property>
             <property name="label" translatable="yes">1</property>
           </object>
         </child>
         <child>
           <object class="GtkLabel">
-            <property name="can-focus">False</property>
             <property name="label" translatable="yes">2</property>
             <property name="margin-top">6</property>
             <property name="margin-bottom">6</property>
@@ -23,7 +20,6 @@
         </child>
         <child>
           <object class="Gauge">
-            <property name="can-focus">False</property>
             <property name="angle">140</property>
             <property name="channel">michel:cathodeTempM</property>
             <property name="levels">True</property>

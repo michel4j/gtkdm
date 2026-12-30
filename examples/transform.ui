@@ -1,12 +1,11 @@
 <?xml version='1.0' encoding='utf-8'?>
 <interface>
   <requires lib="gtk" version="4.0" />
+  <requires lib="gtkdm" version="2.0" />
   <object class="GtkWindow">
-    <property name="can_focus">False</property>
     <property name="resizable">False</property>
     <child>
       <object class="GtkBox">
-        <property name="can_focus">False</property>
         <property name="halign">start</property>
         <property name="valign">start</property>
         <property name="orientation">vertical</property>
@@ -17,11 +16,9 @@
         <property name="margin-end">12</property>
         <child>
           <object class="GtkGrid">
-            <property name="can_focus">False</property>
             <property name="column_spacing">6</property>
             <child>
               <object class="TextMonitor">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.DESC</property>
                 <property name="font_size">4</property>
                 <property name="xalign">0</property>
@@ -34,7 +31,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="hexpand">True</property>
                 <property name="font_size">4</property>
                 <property name="text">({P}{T})</property>
@@ -48,7 +44,6 @@
             </child>
             <child>
               <object class="ChoiceMenu">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.SCAN</property>
                 <layout>
                   <property name="column">4</property>
@@ -60,16 +55,13 @@
         </child>
         <child>
           <object class="GtkSeparator">
-            <property name="can_focus">False</property>
-          </object>
+            </object>
         </child>
         <child>
           <object class="GtkGrid">
-            <property name="can_focus">False</property>
             <property name="row_homogeneous">True</property>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">Comment</property>
                 <property name="xalign">0.050000000000000003</property>
                 <layout>
@@ -80,7 +72,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="hexpand">True</property>
                 <property name="text">Input PV</property>
                 <property name="xalign">0.050000000000000003</property>
@@ -92,7 +83,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="hexpand">True</property>
                 <property name="text">Expression</property>
                 <property name="xalign">0.050000000000000003</property>
@@ -104,7 +94,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">Value</property>
                 <property name="xalign">0.050000000000000003</property>
                 <layout>
@@ -115,7 +104,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="hexpand">True</property>
                 <property name="text">Output PV</property>
                 <property name="xalign">0.050000000000000003</property>
@@ -128,7 +116,6 @@
             <child>
               <object class="TextLabel">
                 <property name="width_request">30</property>
-                <property name="can_focus">False</property>
                 <property name="text">A</property>
                 <layout>
                   <property name="column">0</property>
@@ -138,7 +125,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">B</property>
                 <layout>
                   <property name="column">0</property>
@@ -148,7 +134,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">C</property>
                 <layout>
                   <property name="column">0</property>
@@ -158,7 +143,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">D</property>
                 <layout>
                   <property name="column">0</property>
@@ -168,7 +152,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">E</property>
                 <layout>
                   <property name="column">0</property>
@@ -178,7 +161,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">F</property>
                 <layout>
                   <property name="column">0</property>
@@ -188,7 +170,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">G</property>
                 <layout>
                   <property name="column">0</property>
@@ -198,7 +179,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">H</property>
                 <layout>
                   <property name="column">0</property>
@@ -208,7 +188,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">I</property>
                 <layout>
                   <property name="column">0</property>
@@ -218,7 +197,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">J</property>
                 <layout>
                   <property name="column">0</property>
@@ -228,7 +206,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">K</property>
                 <layout>
                   <property name="column">0</property>
@@ -238,7 +215,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">L</property>
                 <layout>
                   <property name="column">0</property>
@@ -248,7 +224,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">M</property>
                 <layout>
                   <property name="column">0</property>
@@ -258,7 +233,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">N</property>
                 <layout>
                   <property name="column">0</property>
@@ -268,7 +242,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">O</property>
                 <layout>
                   <property name="column">0</property>
@@ -278,7 +251,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">P</property>
                 <layout>
                   <property name="column">0</property>
@@ -290,7 +262,6 @@
               <object class="TextControl">
                 <property name="width_request">125</property>
                 <property name="height_request">24</property>
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTA</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -301,7 +272,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTB</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -312,7 +282,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTC</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -323,7 +292,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTD</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -334,7 +302,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTE</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -345,7 +312,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTF</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -356,7 +322,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTG</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -367,7 +332,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTH</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -378,7 +342,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTI</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -389,7 +352,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTJ</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -400,7 +362,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTK</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -411,7 +372,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTL</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -422,7 +382,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTM</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -433,7 +392,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTN</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -444,7 +402,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTO</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -455,7 +412,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CMTP</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -467,7 +423,6 @@
             <child>
               <object class="TextControl">
                 <property name="width_request">200</property>
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPA</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -478,7 +433,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPB</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -489,7 +443,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPC</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -500,7 +453,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPD</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -511,7 +463,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPE</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -522,7 +473,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPF</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -533,7 +483,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPG</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -544,7 +493,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPH</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -555,7 +503,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPI</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -566,7 +513,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPJ</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -577,7 +523,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPK</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -588,7 +533,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPL</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -599,7 +543,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPM</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -610,7 +553,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPN</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -621,7 +563,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPO</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -632,7 +573,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.INPP</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -644,7 +584,6 @@
             <child>
               <object class="TextControl">
                 <property name="width_request">200</property>
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCA</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -655,7 +594,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCB</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -666,7 +604,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCC</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -677,7 +614,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCD</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -688,7 +624,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCE</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -699,7 +634,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCF</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -710,7 +644,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCG</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -721,7 +654,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCH</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -732,7 +664,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCI</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -743,7 +674,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCJ</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -754,7 +684,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCK</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -765,7 +694,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCL</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -776,7 +704,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCM</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -787,7 +714,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCN</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -798,7 +724,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCO</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -809,7 +734,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.CLCP</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -821,7 +745,6 @@
             <child>
               <object class="TextControl">
                 <property name="width_request">75</property>
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.A</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -833,7 +756,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.B</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -845,7 +767,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.C</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -857,7 +778,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.D</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -869,7 +789,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.E</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -881,7 +800,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.F</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -893,7 +811,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.G</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -905,7 +822,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.H</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -917,7 +833,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.I</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -929,7 +844,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.J</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -941,7 +855,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.K</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -953,7 +866,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.L</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -965,7 +877,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.M</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -977,7 +888,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.N</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -989,7 +899,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.O</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -1001,7 +910,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.P</property>
                 <property name="editable">False</property>
                 <property name="xalign">0.90000000000000002</property>
@@ -1014,7 +922,6 @@
             <child>
               <object class="TextControl">
                 <property name="width_request">200</property>
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTA</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1025,7 +932,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTB</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1036,7 +942,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTC</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1047,7 +952,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTD</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1058,7 +962,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTE</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1069,7 +972,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTF</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1080,7 +982,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTG</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1091,7 +992,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTH</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1102,7 +1002,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTI</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1113,7 +1012,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTJ</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1124,7 +1022,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTK</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1135,7 +1032,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTL</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1146,7 +1042,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTM</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1157,7 +1052,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTN</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1168,7 +1062,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTO</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1179,7 +1072,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.OUTP</property>
                 <property name="xalign">0</property>
                 <layout>
@@ -1195,17 +1087,14 @@
         </child>
         <child>
           <object class="GtkSeparator">
-            <property name="can_focus">False</property>
-          </object>
+            </object>
         </child>
         <child>
           <object class="GtkBox">
-            <property name="can_focus">False</property>
             <property name="spacing">6</property>
             <child>
               <object class="CommandButton">
                 <property name="height_request">30</property>
-                <property name="can_focus">False</property>
                 <property name="halign">end</property>
                 <property name="channel">{P}{T}.PROC</property>
                 <property name="icon_name">media-playback-start-symbolic</property>
@@ -1214,7 +1103,6 @@
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">Calc. Option</property>
                 <property name="xalign">1</property>
                 <property name="hexpand">True</property>
@@ -1222,13 +1110,11 @@
             </child>
             <child>
               <object class="ChoiceMenu">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.COPT</property>
               </object>
             </child>
             <child>
               <object class="TextLabel">
-                <property name="can_focus">False</property>
                 <property name="text">Fwd Link</property>
                 <property name="xalign">1</property>
                 <property name="hexpand">True</property>
@@ -1236,7 +1122,6 @@
             </child>
             <child>
               <object class="TextControl">
-                <property name="can_focus">False</property>
                 <property name="channel">{P}{T}.FLNK</property>
                 <property name="hexpand">True</property>
               </object>

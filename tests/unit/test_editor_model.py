@@ -1276,10 +1276,10 @@ class TestDocumentSchemaVersioning(unittest.TestCase):
 
     def test_newer_schema_version_raises_unsupported_error(self) -> None:
         """Loading a document with a schema version newer than supported fails fast."""
-        future_xml = """<?xml version="1.0" encoding="UTF-8"?>
+        future_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <interface>
   <requires lib="gtk" version="4.0"/>
-  <requires lib="gtkdm" version="2.0"/>
+  <requires lib="gtkdm" version="{CURRENT_SCHEMA_VERSION + 1}.0"/>
   <object class="GtkWindow"/>
 </interface>
 """

@@ -17,6 +17,8 @@ import re
 import string
 import xml.etree.ElementTree as ET
 
+from . import migrations
+
 logger = logging.getLogger('gtkdm')
 
 _MACRO_PATTERN = re.compile(r'(\w+)=([^,]*)')
@@ -340,6 +342,8 @@ def prepare_window_display(
     directory, filename = os.path.split(norm_path)
 
     tree = ET.parse(norm_path)
+    if migrations.get_schema_version(tree.getroot()) < migrations.CURRENT_SCHEMA_VERSION:
+        migrations.migrate_tree(tree)
     window = tree.find(".//object[@class='GtkWindow']")
     if window is None:
         raise ValueError(f"Display '{norm_path}' has no GtkWindow object")
@@ -406,6 +410,8 @@ def prepare_embedded_display(
     directory, filename = os.path.split(norm_path)
 
     tree = ET.parse(norm_path)
+    if migrations.get_schema_version(tree.getroot()) < migrations.CURRENT_SCHEMA_VERSION:
+        migrations.migrate_tree(tree)
     child = tree.find(".//object[@class='GtkWindow']/child/object[1]")
     if child is None:
         raise ValueError(f"Display '{norm_path}' has no embeddable GtkWindow child object")

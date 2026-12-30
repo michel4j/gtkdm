@@ -237,6 +237,105 @@ class TestDisplayRuntimeGtk4(GtkTestCase):
         finally:
             style_manager.set_color_scheme(orig_scheme)
 
+    def test_entry_widgets_focusable_and_editable_in_legacy_displays_at_runtime(self) -> None:
+        """Entry widgets in top-level and embedded displays can focus/edit even with legacy can-focus=False."""
+        from gtkdm.channels import ChannelMetadata, FakeChannelFactory, reset_channel_factory
+
+        factory = FakeChannelFactory()
+        from gtkdm import channels
+
+        channels.set_channel_factory(factory)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                child_ui = os.path.join(tmpdir, 'child.ui')
+                parent_ui = os.path.join(tmpdir, 'parent.ui')
+
+                _write_gtk4_ui(
+                    child_ui,
+                    '      <object class="GtkBox">\n'
+                    '        <property name="can-focus">False</property>\n'
+                    '        <child>\n'
+                    '          <object class="TextEntryMonitor" id="embedded_tem">\n'
+                    '            <property name="can-focus">False</property>\n'
+                    '            <property name="tgt-channel">SIM:TGT</property>\n'
+                    '            <property name="fbk-channel">SIM:FBK</property>\n'
+                    '          </object>\n'
+                    '        </child>\n'
+                    '      </object>',
+                )
+                # Write parent with legacy can-focus=False on GtkWindow and containers
+                parent_xml = (
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<interface>\n'
+                    '  <requires lib="gtk" version="4.0"/>\n'
+                    '  <requires lib="gtkdm" version="1.0"/>\n'
+                    '  <object class="GtkWindow">\n'
+                    '    <property name="can-focus">False</property>\n'
+                    '    <child>\n'
+                    '      <object class="GtkBox">\n'
+                    '        <property name="can-focus">False</property>\n'
+                    '        <child>\n'
+                    '          <object class="TextControl" id="tc_edit">\n'
+                    '            <property name="can-focus">False</property>\n'
+                    '            <property name="channel">SIM:EDIT</property>\n'
+                    '          </object>\n'
+                    '        </child>\n'
+                    '        <child>\n'
+                    '          <object class="TextControl" id="tc_ro">\n'
+                    '            <property name="channel">SIM:RO</property>\n'
+                    '            <property name="editable">False</property>\n'
+                    '          </object>\n'
+                    '        </child>\n'
+                    '        <child>\n'
+                    '          <object class="GtkEntry" id="plain_entry"/>\n'
+                    '        </child>\n'
+                    '        <child>\n'
+                    '          <object class="DisplayFrame" id="sub_frame">\n'
+                    '            <property name="can-focus">False</property>\n'
+                    '            <property name="display">child.ui</property>\n'
+                    '          </object>\n'
+                    '        </child>\n'
+                    '      </object>\n'
+                    '    </child>\n'
+                    '  </object>\n'
+                    '</interface>\n'
+                )
+                with open(parent_ui, 'w', encoding='utf-8') as handle:
+                    handle.write(parent_xml)
+
+                self._widgets.Manager.show_display(parent_ui, main=True)
+                self.pump_events()
+
+                for pv in list(factory._pvs.values()):
+                    pv.emit_active(True, metadata=ChannelMetadata(data_type='double', precision=2))
+                    pv.emit_change(1.5)
+                self.pump_events()
+
+                win = self._widgets.Manager.main_window
+                self.assertTrue(win.get_can_focus())
+
+                tc_edit = win.builder.get_object('tc_edit')
+                self.assertTrue(tc_edit.entry.get_editable())
+                self.assertTrue(tc_edit.entry.grab_focus())
+
+                tc_ro = win.builder.get_object('tc_ro')
+                self.assertFalse(tc_ro.entry.get_editable())
+                self.assertFalse(tc_ro.entry.grab_focus())
+
+                plain_entry = win.builder.get_object('plain_entry')
+                self.assertTrue(plain_entry.get_editable())
+                self.assertTrue(plain_entry.grab_focus())
+
+                frame = win.builder.get_object('sub_frame')
+                embedded_tem = frame.get_child().get_first_child()
+                self.assertIsInstance(embedded_tem, self._widgets.TextEntryMonitor)
+                self.assertTrue(embedded_tem.entries['target'].get_editable())
+                self.assertTrue(embedded_tem.entries['target'].grab_focus())
+                self.assertFalse(embedded_tem.entries['feedback'].get_editable())
+                self.assertFalse(embedded_tem.entries['feedback'].grab_focus())
+        finally:
+            reset_channel_factory()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -252,6 +252,44 @@ class TestDisplayXmlPreparation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 loader.prepare_embedded_display(empty_win)
 
+    def test_prepare_display_migrates_legacy_can_focus_for_window_and_embedded(self) -> None:
+        """prepare_window_display and prepare_embedded_display strip legacy can-focus in memory."""
+        legacy_ui = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<interface>\n'
+            '  <requires lib="gtk" version="4.0"/>\n'
+            '  <requires lib="gtkdm" version="1.0"/>\n'
+            '  <object class="GtkWindow">\n'
+            '    <property name="can-focus">False</property>\n'
+            '    <child>\n'
+            '      <object class="GtkBox">\n'
+            '        <property name="can-focus">False</property>\n'
+            '        <child>\n'
+            '          <object class="TextEntryMonitor" id="tem1">\n'
+            '            <property name="can-focus">False</property>\n'
+            '            <property name="tgt-channel">{P}:TGT</property>\n'
+            '          </object>\n'
+            '        </child>\n'
+            '      </object>\n'
+            '    </child>\n'
+            '  </object>\n'
+            '</interface>\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            ui_path = Path(tmp, 'legacy.ui')
+            ui_path.write_text(legacy_ui, encoding='utf-8')
+
+            for prepared in (
+                loader.prepare_window_display(ui_path, base_macros={'P': 'SIM1'}),
+                loader.prepare_embedded_display(ui_path, base_macros={'P': 'SIM1'}),
+            ):
+                root = ET.fromstring(prepared.xml)
+                self.assertEqual(root.findall('.//property[@name="can-focus"]'), [])
+                self.assertEqual(root.findall('.//property[@name="can_focus"]'), [])
+                tem = root.find('.//object[@id="tem1"]/property[@name="tgt-channel"]')
+                assert tem is not None
+                self.assertEqual(tem.text, 'SIM1:TGT')
+
 
 if __name__ == '__main__':
     unittest.main()
