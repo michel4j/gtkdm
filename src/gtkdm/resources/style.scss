@@ -1,11 +1,11 @@
 @use "sass:list";
 @use "sass:math";
 
-$base-font: "Fira Sans Condensed", "Liberation Sans Narrow", "Arial Narrow", "Roboto Condensed", sans-serif;
-$base-monospace-font: "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
-$border-radius: 3px;
-$btn-size: 14px;
-$tiny-btn-size: 10px;
+$base-font: "IBM Plex Sans Condensed", "Liberation Sans Narrow", "Arial Narrow", "Roboto Condensed", sans-serif;
+$base-monospace-font: "IBM Plex Mono", "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
+$border-radius: 4px;
+$btn-size: 18px;
+$tiny-btn-size: 14px;
 
 
 $colors: (
@@ -39,20 +39,23 @@ $colors: (
 	.tiny button {
 		min-height: $tiny-btn-size;
 		min-width: $tiny-btn-size;
-		padding: 1px;
+		padding: 4px;
 		font-size: 0.9em;
+	}
+	frame, notebook {
+		border-radius: $border-radius;
 	}
 	.tiny {
 		entry {
 			min-height: $tiny-btn-size;
 			min-width: $tiny-btn-size;
-			padding: 1px;
+			padding: 4px;
 			font-size: 0.9em;
 		}
 		dropdown > button {
 			min-height: $tiny-btn-size;
 			min-width: $tiny-btn-size;
-			padding: 1px 4px;
+			padding: 4px;
 			font-size: 0.9em;
 		}
 	}

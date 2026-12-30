@@ -1,5 +1,5 @@
 .gtkdm {
-  font-family: "Fira Sans Condensed", "Liberation Sans Narrow", "Arial Narrow", "Roboto Condensed", sans-serif;
+  font-family: "IBM Plex Sans Condensed", "Liberation Sans Narrow", "Arial Narrow", "Roboto Condensed", sans-serif;
   font-size: 0.95rem;
 }
 .gtkdm text-monitor.dark > label {
@@ -14,60 +14,63 @@
 }
 .gtkdm button.tiny,
 .gtkdm .tiny button {
-  min-height: 10px;
-  min-width: 10px;
-  padding: 1px;
+  min-height: 14px;
+  min-width: 14px;
+  padding: 4px;
   font-size: 0.9em;
 }
+.gtkdm frame, .gtkdm notebook {
+  border-radius: 4px;
+}
 .gtkdm .tiny entry {
-  min-height: 10px;
-  min-width: 10px;
-  padding: 1px;
+  min-height: 14px;
+  min-width: 14px;
+  padding: 4px;
   font-size: 0.9em;
 }
 .gtkdm .tiny dropdown > button {
-  min-height: 10px;
-  min-width: 10px;
-  padding: 1px 4px;
+  min-height: 14px;
+  min-width: 14px;
+  padding: 4px;
   font-size: 0.9em;
 }
 .gtkdm entry {
-  font-family: "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
+  font-family: "IBM Plex Mono", "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
   font-size: 0.9em;
-  min-height: 14px;
-  border-radius: 3px;
+  min-height: 18px;
+  border-radius: 4px;
 }
 .gtkdm entry.feedback {
   background-color: rgba(0, 0, 0, 0.15);
   font-size: 0.85em;
 }
 .gtkdm button {
-  min-height: 14px;
-  border-radius: 3px;
+  min-height: 18px;
+  border-radius: 4px;
 }
 .gtkdm dropdown > button {
-  min-height: 14px;
-  border-radius: 3px;
-  padding-left: 7px;
-  padding-right: 7px;
+  min-height: 18px;
+  border-radius: 4px;
+  padding-left: 9px;
+  padding-right: 9px;
 }
 .gtkdm button.toggle {
-  min-height: 14px;
-  border-radius: 3px;
+  min-height: 18px;
+  border-radius: 4px;
 }
 .gtkdm spinbutton {
-  min-height: 14px;
-  border-radius: 3px;
+  min-height: 18px;
+  border-radius: 4px;
   font-size: 0.95em;
 }
 .gtkdm switch slider {
-  min-height: 14px;
-  min-width: 16px;
+  min-height: 18px;
+  min-width: 20px;
 }
 .gtkdm textview {
   font-size: 0.9em;
   margin: 2px;
-  font-family: "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
+  font-family: "IBM Plex Mono", "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
 }
 .gtkdm .linked > *:not(:first-child):not(:last-child) {
   border-radius: 0px;
@@ -108,7 +111,7 @@
   border-top-right-radius: 0px;
 }
 .gtkdm .linked > *:first-child:last-child {
-  border-radius: 3px;
+  border-radius: 4px;
 }
 .gtkdm on-off switch {
   border-color: rgba(0, 0, 0, 0.45);
@@ -160,10 +163,10 @@
   font-size: 1.5em;
 }
 .gtkdm .monospace {
-  font-family: "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
+  font-family: "IBM Plex Mono", "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
 }
 .gtkdm .mono-font {
-  font-family: "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
+  font-family: "IBM Plex Mono", "Adwaita Mono", "Iosevka", "Inconsolata", "Cascadia Code", "Consolas", "SF Mono", "Liberation Mono", monospace;
 }
 .gtkdm .bold-font {
   font-weight: bold;
@@ -359,7 +362,7 @@
   opacity: 0.5;
 }
 .gtkdm tooltip {
-  border-radius: 3px;
+  border-radius: 4px;
 }
 .gtkdm tooltip * {
   font-size: 90%;
