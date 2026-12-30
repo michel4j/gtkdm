@@ -51,6 +51,7 @@ class Root(Adw.Bin):
         # Content Area
         self._content = Adw.Bin()
         self._content.add_css_class("root-window-content")
+        self._content.add_css_class("gtkdm")
         self._content.set_vexpand(True)
         self._content.set_hexpand(True)
 

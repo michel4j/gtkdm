@@ -20,17 +20,9 @@ $colors: (
 	"dark": (rgba(119, 118, 123, 0.25), rgba(94, 92, 100, 0.25), rgba(61, 56, 70, 0.25), rgba(36, 31, 49, 0.25), rgba(0, 0, 0, 0.25)),
 );
 
-.gtkdm, .design-root {
+.gtkdm {
 	font-family: $base-font;
 	font-size: 0.95rem;
-}
-
-.design-root .display-frame {
-	border: 1px solid rgba(0, 0, 0, 0.15);
-	background: rgba(0, 0, 0, 0.15);
-}
-
-.gtkdm, .design-root {
 
 	text-monitor.dark > label {
 		padding-left: 4px;
