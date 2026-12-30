@@ -229,10 +229,10 @@ class TestSinglePVControls(GtkTestCase):
         self.assertEqual(ctrl.props.label, 'Enable Shutter')
 
         pv.emit_change(1)
-        self.assertTrue(ctrl.btn.get_active())
+        self.assertTrue(ctrl.get_active())
         self.assertEqual(pv.puts, [])
 
-        ctrl.btn.set_active(False)
+        ctrl.set_active(False)
         self.assertEqual(pv.puts, [0])
 
         # Destroy closes .DESC channel

@@ -243,8 +243,8 @@ class TestDisplayAssetSearch(GtkTestCase):
             btn = main_win.builder.get_object('btn1')
             menu_item = main_win.builder.get_object('menuitem1')
 
-            btn.on_clicked(btn.button)
-            menu_item.on_clicked(menu_item.entry)
+            btn.on_clicked(btn)
+            menu_item.on_clicked(menu_item)
             self.pump_events()
 
             opened_paths = {os.path.abspath(win.props.path) for win in self._widgets.Manager.registry.values()}
@@ -325,8 +325,8 @@ class TestDisplayAssetSearch(GtkTestCase):
                 [os.path.abspath(sub_dir), os.path.abspath(outer_dir)],
             )
 
-            sub_btn.on_clicked(sub_btn.button)
-            outer_btn.on_clicked(outer_btn.button)
+            sub_btn.on_clicked(sub_btn)
+            outer_btn.on_clicked(outer_btn)
             self.pump_events()
 
             opened_paths = {os.path.abspath(win.props.path) for win in self._widgets.Manager.registry.values()}
@@ -379,7 +379,7 @@ class TestDisplayAssetSearch(GtkTestCase):
 
             frame = main_win.builder.get_object('target_frame')
             btn = main_win.builder.get_object('embed_btn')
-            btn.on_clicked(btn.button)
+            btn.on_clicked(btn)
             self.pump_events()
 
             embedded = frame.get_child()

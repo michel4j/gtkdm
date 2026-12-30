@@ -184,11 +184,11 @@ class TestDisplayRuntimeGtk4(GtkTestCase):
             btn = self._widgets.DisplayButton()
             btn.props.display = target_ui
             self._widgets.Manager.set_edit_mode(True)
-            btn.on_clicked(btn.button)
+            btn.on_clicked(btn)
             self.assertEqual(len(self._widgets.Manager.registry), 0)
 
             self._widgets.Manager.set_edit_mode(False)
-            btn.on_clicked(btn.button)
+            btn.on_clicked(btn)
             self.pump_events()
             self.assertEqual(len(self._widgets.Manager.registry), 1)
 

@@ -765,13 +765,12 @@ class TestPropertyInspectorEditorsAndUndo(GtkTestCase):
             [
                 ('widgets.ArrayMonitor', True),
                 ('widgets.TextMonitor', False),
-                ('Gtk.Box', False),
                 ('Gtk.Widget', False),
             ],
         )
 
         # Collapsed ancestor group can still be expanded on demand
-        widget_tree_row = table.tree_model.get_child_row(3)
+        widget_tree_row = table.tree_model.get_child_row(2)
         assert widget_tree_row is not None
         before_visible = table.tree_model.get_n_items()
         widget_tree_row.set_expanded(True)

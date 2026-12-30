@@ -43,13 +43,14 @@ $colors: (
 	label.selected {
 		font-weight: bold;
 	}
+	button.tiny,
+	.tiny button {
+		min-height: $tiny-btn-size;
+		min-width: $tiny-btn-size;
+		padding: 1px;
+		font-size: 0.9em;
+	}
 	.tiny {
-		button {
-			min-height: $tiny-btn-size;
-			min-width: $tiny-btn-size;
-			padding: 1px;
-			font-size: 0.9em;
-		}
 		entry {
 			min-height: $tiny-btn-size;
 			min-width: $tiny-btn-size;
@@ -245,20 +246,17 @@ $colors: (
 			border: 1px solid rgba(0, 0, 0, 0.5);
 		}
 	}
-	.warning {
-		button {
-			background: rgba(255, 0.0, 0.0, 0.15);
-		}
+	button.warning,
+	.warning button {
+		background: rgba(255, 0.0, 0.0, 0.15);
 	}
-	.red {
-		button {
-			color: #ef4d29;
-		}
+	button.red,
+	.red button {
+		color: #ef4d29;
 	}
-	.green {
-		button {
-			color: green;
-		}
+	button.green,
+	.green button {
+		color: green;
 	}
 	.on-btn {
 		button {
@@ -280,10 +278,9 @@ $colors: (
 		}
 	}
 
-	.command {
-		button {
-			background: rgba(0, 128, 128, 0.25);
-		}
+	button.command,
+	.command button {
+		background: rgba(0, 128, 128, 0.25);
 	}
 	.gtkdm-table {
 		entry {

@@ -123,6 +123,55 @@ class TestLayoutWidgetsGtk4(GtkTestCase):
             finally:
                 widgets.Manager.main_window = orig_main
 
+    def test_widget_inheritance_hierarchy_and_flattened_containers(self) -> None:
+        """Single-child wrappers inherit Adw.Bin, clean buttons/checks inherit directly, multi-child stay Gtk.Box."""
+        from gi.repository import Adw, Gtk
+        from gtkdm import widgets
+
+        for cls in (
+            widgets.DisplayFrame,
+            widgets.TextMonitor,
+            widgets.ArrayMonitor,
+            widgets.TextLabel,
+            widgets.DateLabel,
+            widgets.ScaleControl,
+            widgets.TweakControl,
+            widgets.TextControl,
+            widgets.CommandButton,
+            widgets.MessageButton,
+            widgets.OnOffButton,
+            widgets.OnOffSwitch,
+            widgets.ChoiceMenu,
+            widgets.MenuButton,
+            widgets.MessageLog,
+            widgets.HideSwitch,
+            widgets.Plot,
+        ):
+            self.assertTrue(issubclass(cls, Adw.Bin), msg=cls.__name__)
+            self.assertFalse(issubclass(cls, Gtk.Box), msg=cls.__name__)
+
+        for cls in (
+            widgets.DisplayButton,
+            widgets.ShellButton,
+            widgets.DisplayMenuItem,
+            widgets.ShellMenuItem,
+        ):
+            self.assertTrue(issubclass(cls, Gtk.Button), msg=cls.__name__)
+
+        self.assertTrue(issubclass(widgets.CheckControl, Gtk.CheckButton))
+
+        panel = widgets.TextPanel()
+        self.assertIsInstance(panel, Gtk.Box)
+        self.assertEqual(panel.get_orientation(), Gtk.Orientation.VERTICAL)
+        self.assertIs(panel.desc_label.get_parent(), panel)
+        self.assertIs(panel.value_label.get_parent(), panel)
+
+        choice = widgets.ChoiceButton()
+        self.assertIsInstance(choice, Gtk.Box)
+        self.assertTrue(choice.has_css_class('linked'))
+        for btn in choice.buttons:
+            self.assertIs(btn.get_parent(), choice)
+
 
 if __name__ == '__main__':
     unittest.main()
