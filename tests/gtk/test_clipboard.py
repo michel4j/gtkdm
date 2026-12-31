@@ -417,6 +417,88 @@ class TestMainWindowClipboard(GtkTestCase):
         self.assertIsNotNone(win.design_canvas.get_widget(existing_lbl.uuid))
         self.assertIs(win.inspector._item, existing_lbl)
 
+    def test_paste_unprojectable_multicell_widget_rolls_back_grid_dimensions(self) -> None:
+        """Unprojectable multi-cell widget pasted into ``GtkGrid`` rolls back grid dims and stacks."""
+        from gtkdm.editor.model.commands import AddWidgetCommand
+
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="GtkWindow">
+    <child>
+      <object class="GtkGrid" id="grid">
+        <child>
+          <object class="GtkLabel" id="cell_lbl">
+            <property name="label">Keep</property>
+            <layout>
+              <property name="column">0</property>
+              <property name="row">0</property>
+            </layout>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
+"""
+        _app, win, cb = self._make_app_window(xml)
+        grid = win.document.get_item_by_id('grid')
+        cell_lbl = win.document.get_item_by_id('cell_lbl')
+        assert grid is not None and cell_lbl is not None
+
+        # Seed both undo and redo stacks and verify default grid dimensions are smaller than 4x4.
+        c1 = AddWidgetCommand(
+            win.document,
+            grid.uuid,
+            'GtkLabel',
+            layout={'column': '1', 'row': '0'},
+            obj_id='undo_grid_lbl',
+        )
+        c2 = AddWidgetCommand(
+            win.document,
+            grid.uuid,
+            'GtkButton',
+            layout={'column': '2', 'row': '0'},
+            obj_id='redo_grid_btn',
+        )
+        win.document.commands.push(c1)
+        win.document.commands.push(c2)
+        win.document.commands.undo()
+        win.rebuild_canvas(select_uuid=grid.uuid)
+        self.pump_events(50)
+
+        dims_before = win.document.get_grid_dimensions(grid.uuid)
+        self.assertLess(dims_before[0], 4)
+        self.assertLess(dims_before[1], 4)
+        undo_before = list(win.document.commands._undo)
+        redo_before = list(win.document.commands._redo)
+        xml_before = win.document.to_xml_string()
+
+        toasts: list[str] = []
+        orig_toast = win.show_toast
+        win.show_toast = lambda msg, **kw: (toasts.append(msg), orig_toast(msg, **kw))[1]  # type: ignore[method-assign]
+
+        cb.set_plain_text(
+            '<object class="NonExistentGtkWidgetClass" id="bad_grid_widget">'
+            '<layout>'
+            '<property name="column-span">4</property>'
+            '<property name="row-span">4</property>'
+            '</layout>'
+            '</object>'
+        )
+        results: list[object] = []
+        win.paste(on_complete=lambda item: results.append(item))
+        self.pump_events(50)
+
+        self.assertEqual(results, [None])
+        self.assertTrue(toasts)
+        self.assertIn('Cannot paste widget:', toasts[-1])
+        self.assertEqual(win.document.get_grid_dimensions(grid.uuid), dims_before)
+        self.assertEqual(win.document.to_xml_string(), xml_before)
+        self.assertIsNone(win.document.get_item_by_id('bad_grid_widget'))
+        self.assertEqual(win.document.commands._undo, undo_before)
+        self.assertEqual(win.document.commands._redo, redo_before)
+
 
 if __name__ == '__main__':
     unittest.main()

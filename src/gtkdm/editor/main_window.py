@@ -542,13 +542,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._notify_state_changed()
         return cloned
 
-    def copy_selected(self) -> str | None:
-        """Flush Inspector edits and copy the selected non-root widget or top-level sibling.
-
-        Read-only operation: never pushes to :attr:`Document.commands`.
-
-        :returns: Serialized canonical clipboard XML payload, or ``None`` if ineligible.
-        """
+    def _serialize_selected_for_clipboard(self) -> tuple[Item, str] | None:
+        """Flush Inspector edits, validate selection, serialize XML, and write clipboard."""
         self.inspector.flush()
         if self.document is None:
             return None
@@ -558,6 +553,19 @@ class MainWindow(Adw.ApplicationWindow):
             return None
         payload = serialize_item_to_clipboard_xml(item)
         self.clipboard.write(payload)
+        return (item, payload)
+
+    def copy_selected(self) -> str | None:
+        """Flush Inspector edits and copy the selected non-root widget or top-level sibling.
+
+        Read-only operation: never pushes to :attr:`Document.commands`.
+
+        :returns: Serialized canonical clipboard XML payload, or ``None`` if ineligible.
+        """
+        result = self._serialize_selected_for_clipboard()
+        if result is None:
+            return None
+        _item, payload = result
         self._notify_state_changed()
         return payload
 
@@ -566,15 +574,10 @@ class MainWindow(Adw.ApplicationWindow):
 
         :returns: Serialized canonical clipboard XML payload, or ``None`` if ineligible.
         """
-        self.inspector.flush()
-        if self.document is None:
+        result = self._serialize_selected_for_clipboard()
+        if result is None or self.document is None:
             return None
-        uid = self.design_canvas.selected_uuid
-        item = self.document.get_item(uid) if uid else None
-        if item is None or self.document.is_protected_root(item):
-            return None
-        payload = serialize_item_to_clipboard_xml(item)
-        self.clipboard.write(payload)
+        item, payload = result
         cmd = RemoveWidgetCommand(
             self.document,
             item.uuid,
@@ -595,10 +598,13 @@ class MainWindow(Adw.ApplicationWindow):
 
         :param on_complete: Optional callback receiving the inserted :class:`Item` or ``None``.
         """
+        def _finish(result: Item | None = None) -> None:
+            if on_complete is not None:
+                on_complete(result)
+
         doc = self.document
         if doc is None:
-            if on_complete is not None:
-                on_complete(None)
+            _finish()
             return
 
         selected_uuid = self.design_canvas.selected_uuid
@@ -610,26 +616,24 @@ class MainWindow(Adw.ApplicationWindow):
         if target_item is not None and is_free_positioned(target_item.object_class):
             free_pos = self.design_canvas.consume_context_paste_point(target_item.uuid)
         else:
-            self.design_canvas.consume_context_paste_point('')
+            self.design_canvas.clear_context_paste_point()
             free_pos = None
         cancellable = self._clipboard_cancellable
 
         def _on_clipboard_read(text: str | None, is_custom_mime: bool) -> None:
             if cancellable.is_cancelled() or self.document is not doc or text is None:
-                if on_complete is not None:
-                    on_complete(None)
+                _finish()
                 return
             try:
                 subtree = deserialize_clipboard_xml(text, is_custom_mime=is_custom_mime)
             except ClipboardPayloadError as err:
                 self.show_toast(str(err))
-                if on_complete is not None:
-                    on_complete(None)
+                _finish()
                 return
             if subtree is None:
-                if on_complete is not None:
-                    on_complete(None)
+                _finish()
                 return
+            bounds_snapshot = doc.snapshot_editor_bounds()
             try:
                 cloned, parent_uuid, index = plan_paste(
                     doc,
@@ -639,9 +643,9 @@ class MainWindow(Adw.ApplicationWindow):
                     free_pos=free_pos,
                 )
             except ClipboardPayloadError as err:
+                doc.restore_editor_bounds(bounds_snapshot)
                 self.show_toast(str(err))
-                if on_complete is not None:
-                    on_complete(None)
+                _finish()
                 return
             prev_sel = selected_uuid or (slot_target.parent_uuid if slot_target is not None else None)
             cmd = InsertSubtreeCommand(
@@ -652,15 +656,12 @@ class MainWindow(Adw.ApplicationWindow):
                 description=f'Paste {cloned.object_class}',
                 prev_selection_uuid=prev_sel,
             )
-            saved_slots = dict(doc._editor_slots)
-            saved_grid_dims = dict(doc._editor_grid_dims)
             cmd.execute()
             try:
                 self.rebuild_canvas(select_uuid=cmd.item.uuid)
             except ProjectionError as err:
                 cmd.undo()
-                doc._editor_slots = saved_slots
-                doc._editor_grid_dims = saved_grid_dims
+                doc.restore_editor_bounds(bounds_snapshot)
                 cur_uid = self.design_canvas.selected_uuid
                 cur_item = doc.get_item(cur_uid) if cur_uid else None
                 cur_obj = self.design_canvas.get_widget(cur_uid) if cur_uid else None
@@ -668,13 +669,11 @@ class MainWindow(Adw.ApplicationWindow):
                     self.inspector.inspect(doc, cur_item, cur_obj)
                 self.show_toast(f'Cannot paste widget: {err}')
                 self._notify_state_changed()
-                if on_complete is not None:
-                    on_complete(None)
+                _finish()
                 return
             doc.commands.record_executed(cmd)
             self._notify_state_changed()
-            if on_complete is not None:
-                on_complete(cloned)
+            _finish(cloned)
 
         self.clipboard.read_async(_on_clipboard_read, cancellable=cancellable)
 
@@ -696,6 +695,17 @@ class MainWindow(Adw.ApplicationWindow):
         """Move the selected widget inside its ``Layout``/``GtkFixed`` parent via undoable command."""
         return self.design_canvas.move_selected_layout_child(x, y, snap=snap)
 
+    def _resolve_command_selection(
+        self,
+        hint: str | None,
+        prev_uuid: str | None,
+        prev_parent_uuid: str | None,
+    ) -> str | None:
+        """Select ``hint`` if still registered in :attr:`document`, else fallback."""
+        if self.document is not None and hint and self.document.get_item(hint) is not None:
+            return hint
+        return self._resolve_selection_fallback(prev_uuid, prev_parent_uuid)
+
     def undo(self) -> bool:
         """Flush pending inspector edits, undo the last command, and preserve or hint selection."""
         self.inspector.flush()
@@ -704,11 +714,7 @@ class MainWindow(Adw.ApplicationWindow):
         prev_uuid, prev_parent_uuid = self._capture_selection_fallback()
         cmd = self.document.commands.undo()
         hint = cmd.undo_select_uuid if cmd is not None else None
-        select_uid = (
-            hint
-            if (hint and self.document.get_item(hint) is not None)
-            else self._resolve_selection_fallback(prev_uuid, prev_parent_uuid)
-        )
+        select_uid = self._resolve_command_selection(hint, prev_uuid, prev_parent_uuid)
         self.rebuild_canvas(select_uuid=select_uid)
         self._notify_state_changed()
         return True
@@ -721,11 +727,7 @@ class MainWindow(Adw.ApplicationWindow):
         prev_uuid, prev_parent_uuid = self._capture_selection_fallback()
         cmd = self.document.commands.redo()
         hint = cmd.redo_select_uuid if cmd is not None else None
-        select_uid = (
-            hint
-            if (hint and self.document.get_item(hint) is not None)
-            else self._resolve_selection_fallback(prev_uuid, prev_parent_uuid)
-        )
+        select_uid = self._resolve_command_selection(hint, prev_uuid, prev_parent_uuid)
         self.rebuild_canvas(select_uuid=select_uid)
         self._notify_state_changed()
         return True

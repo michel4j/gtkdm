@@ -917,6 +917,26 @@ class Document:
             if occ_cols > cur_cols or occ_rows > cur_rows:
                 self._editor_grid_dims[parent.uuid] = (max(cur_cols, occ_cols), max(cur_rows, occ_rows))
 
+    def snapshot_editor_bounds(self) -> tuple[dict[str, int], dict[str, tuple[int, int]]]:
+        """Return a snapshot of transient linear-slot and grid-dimension bounds.
+
+        :returns: Pair of ``(linear_slots, grid_dims)`` copies suitable for
+            :meth:`restore_editor_bounds`.
+        """
+        return (dict(self._editor_slots), dict(self._editor_grid_dims))
+
+    def restore_editor_bounds(
+        self,
+        snapshot: tuple[dict[str, int], dict[str, tuple[int, int]]],
+    ) -> None:
+        """Restore transient linear-slot and grid-dimension bounds from ``snapshot``.
+
+        :param snapshot: Snapshot previously returned by :meth:`snapshot_editor_bounds`.
+        """
+        saved_slots, saved_grid_dims = snapshot
+        self._editor_slots = dict(saved_slots)
+        self._editor_grid_dims = dict(saved_grid_dims)
+
     def get_linear_slots(self, item_uuid: str) -> int:
         """Return configured editor slot count for a linear container (e.g. ``GtkBox``).
 

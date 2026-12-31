@@ -437,17 +437,21 @@ class DesignCanvas:
                 cx, cy = out_pt.x, out_pt.y
         return self.open_canvas_context_menu(cx, cy, target_widget=target)
 
+    def clear_context_paste_point(self) -> None:
+        """Clear any pending canvas right-click paste coordinates."""
+        self._pending_context_click = None
+        self._context_click_gen += 1
+
     def consume_context_paste_point(self, target_uuid: str) -> tuple[float, float] | None:
         """Consume any pending canvas right-click coordinates relative to ``target_uuid``.
 
         Always clears the recorded click point so it can be used at most once.
 
-        :param target_uuid: Destination container item UUID, or ``''`` to only clear state.
+        :param target_uuid: Destination container item UUID.
         :returns: Container-relative ``(x, y)`` tuple, or ``None`` if unavailable.
         """
         pending = self._pending_context_click
-        self._pending_context_click = None
-        self._context_click_gen += 1
+        self.clear_context_paste_point()
         if pending is None or not target_uuid:
             return None
         _clicked_widget, cx, cy = pending

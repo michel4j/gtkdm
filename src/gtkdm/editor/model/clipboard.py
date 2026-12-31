@@ -7,7 +7,7 @@ run headlessly in Tier 1 unit tests behind :class:`ClipboardPort`.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any, Protocol
 import xml.etree.ElementTree as ElementTree
 
@@ -41,6 +41,7 @@ from gtkdm.editor.model import (
     resolve_ids_and_remap,
 )
 from gtkdm.editor.model.commands import snap_coord
+from gtkdm.editor.model.refs import _iter_subtree
 
 __all__ = [
     'ClipboardPayloadError',
@@ -198,13 +199,6 @@ class InMemoryClipboard:
         self._custom_xml = None
         self._plain_text = None
         self._emit_changed()
-
-
-def _iter_subtree(item: Item) -> Iterator[Item]:
-    """Yield ``item`` and all descendants in pre-order."""
-    yield item
-    for child in item.children:
-        yield from _iter_subtree(child)
 
 
 def sanitize_layout_for_target(item: Item, target_parent_class: str | None) -> None:

@@ -387,41 +387,30 @@ class Application(Adw.Application):
             self.window.redo()
             self.sync_actions()
 
-    def on_copy_action(self, *_args) -> None:
-        """Copy the selected item unless a text input, non-context popover, or dialog is active."""
+    def _run_guarded_action(self, callback: Callable[[MainWindow], object]) -> None:
+        """Invoke ``callback`` on :attr:`window` unless a text input, popover, or dialog guards it."""
         if self.window is None:
             return
         if not self.window.is_context_menu_open() and self.window.is_text_input_focused():
             return
-        self.window.copy_selected()
+        callback(self.window)
         self.sync_actions()
+
+    def on_copy_action(self, *_args) -> None:
+        """Copy the selected item unless a text input, non-context popover, or dialog is active."""
+        self._run_guarded_action(lambda win: win.copy_selected())
 
     def on_cut_action(self, *_args) -> None:
         """Cut the selected item unless a text input, non-context popover, or dialog is active."""
-        if self.window is None:
-            return
-        if not self.window.is_context_menu_open() and self.window.is_text_input_focused():
-            return
-        self.window.cut_selected()
-        self.sync_actions()
+        self._run_guarded_action(lambda win: win.cut_selected())
 
     def on_paste_action(self, *_args) -> None:
         """Paste clipboard content unless a text input, non-context popover, or dialog is active."""
-        if self.window is None:
-            return
-        if not self.window.is_context_menu_open() and self.window.is_text_input_focused():
-            return
-        self.window.paste()
-        self.sync_actions()
+        self._run_guarded_action(lambda win: win.paste())
 
     def on_duplicate_action(self, *_args) -> None:
         """Duplicate the selected item unless a text input, non-context popover, or dialog is active."""
-        if self.window is None:
-            return
-        if not self.window.is_context_menu_open() and self.window.is_text_input_focused():
-            return
-        self.window.duplicate_selected()
-        self.sync_actions()
+        self._run_guarded_action(lambda win: win.duplicate_selected())
 
     def on_move_up_action(self, *_args) -> None:
         """Move the currently selected widget one position earlier among its siblings."""
