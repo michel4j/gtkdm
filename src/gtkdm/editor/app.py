@@ -209,6 +209,7 @@ class Application(Adw.Application):
             ('save-as', None, self.on_save_as_action),
             ('undo', None, self.on_undo_action),
             ('redo', None, self.on_redo_action),
+            ('duplicate', None, self.on_duplicate_action),
             ('move-up', None, self.on_move_up_action),
             ('move-down', None, self.on_move_down_action),
             ('delete', None, self.on_delete_action),
@@ -225,6 +226,7 @@ class Application(Adw.Application):
         self.set_accels_for_action('app.save-as', ['<Control><Shift>s'])
         self.set_accels_for_action('app.undo', ['<Control>z'])
         self.set_accels_for_action('app.redo', ['<Control><Shift>z', '<Control>y'])
+        self.set_accels_for_action('app.duplicate', ['<Control>d'])
         self.set_accels_for_action('app.move-up', ['<Alt>Up'])
         self.set_accels_for_action('app.move-down', ['<Alt>Down'])
         self.set_accels_for_action('app.delete', ['Delete'])
@@ -238,12 +240,13 @@ class Application(Adw.Application):
             action.set_enabled(enabled)
 
     def sync_actions(self) -> None:
-        """Synchronize ``undo``, ``redo``, ``delete``, ``save``, and ``save-as`` enabled states."""
+        """Synchronize ``undo``, ``redo``, ``duplicate``, ``delete``, ``save``, and ``save-as`` enabled states."""
         doc = self.get_document()
         has_doc = doc is not None
         can_undo = bool(doc is not None and doc.commands.can_undo)
         can_redo = bool(doc is not None and doc.commands.can_redo)
 
+        can_duplicate = False
         can_delete = False
         can_move_up = False
         can_move_down = False
@@ -253,6 +256,11 @@ class Application(Adw.Application):
             if uid:
                 selected_item = doc.get_item(uid)
                 can_delete = selected_item is not None and selected_item.parent is not None
+                if selected_item is not None and not doc.is_protected_root(selected_item):
+                    can_duplicate = (
+                        selected_item.parent is None
+                        or doc.can_accept_child(selected_item.parent.uuid)
+                    )
                 order_info = doc.child_order_info(uid)
                 if isinstance(order_info, tuple) and len(order_info) == 2:
                     pos, count = order_info
@@ -261,6 +269,7 @@ class Application(Adw.Application):
 
         self._set_action_enabled('undo', can_undo)
         self._set_action_enabled('redo', can_redo)
+        self._set_action_enabled('duplicate', can_duplicate)
         self._set_action_enabled('move-up', can_move_up)
         self._set_action_enabled('move-down', can_move_down)
         self._set_action_enabled('delete', can_delete)
@@ -361,6 +370,15 @@ class Application(Adw.Application):
         if self.window is not None:
             self.window.redo()
             self.sync_actions()
+
+    def on_duplicate_action(self, *_args) -> None:
+        """Duplicate the selected item unless a text input, non-context popover, or dialog is active."""
+        if self.window is None:
+            return
+        if not self.window.is_context_menu_open() and self.window.is_text_input_focused():
+            return
+        self.window.duplicate_selected()
+        self.sync_actions()
 
     def on_move_up_action(self, *_args) -> None:
         """Move the currently selected widget one position earlier among its siblings."""

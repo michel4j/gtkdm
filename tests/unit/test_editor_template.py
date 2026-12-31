@@ -18,6 +18,7 @@ EXPECTED_ACTIONS = frozenset({
     'app.save-as',
     'app.undo',
     'app.redo',
+    'app.duplicate',
     'app.move-up',
     'app.move-down',
     'app.delete',
@@ -82,8 +83,8 @@ class TestEditorTemplateContract(unittest.TestCase):
         self.assertEqual(unknown, set(), f'Unregistered actions in app.ui: {unknown}')
         self.assertTrue({'app.new', 'app.open', 'app.save', 'app.save-as', 'app.undo', 'app.redo', 'app.delete'}.issubset(referenced_actions))
 
-    def test_context_menu_contains_reorder_and_delete_actions(self) -> None:
-        """Canvas ``context_menu`` contains ``app.move-up``, ``app.move-down``, and ``app.delete``."""
+    def test_context_menu_contains_duplicate_reorder_and_delete_actions(self) -> None:
+        """Canvas ``context_menu`` contains ``app.duplicate``, ``app.move-up``, ``app.move-down``, and ``app.delete``."""
         root = ElementTree.fromstring(APP_UI_PATH.read_text(encoding='utf-8'))
         ctx = root.find("./menu[@id='context_menu']")
         self.assertIsNotNone(ctx)
@@ -94,7 +95,26 @@ class TestEditorTemplateContract(unittest.TestCase):
             for attr in ctx.iter('attribute')
             if attr.attrib.get('name') == 'action' and attr.text
         ]
-        self.assertEqual(actions, ['app.move-up', 'app.move-down', 'app.delete'])
+        self.assertEqual(actions, ['app.duplicate', 'app.move-up', 'app.move-down', 'app.delete'])
+
+        app_menu = root.find("./menu[@id='app_menu']")
+        self.assertIsNotNone(app_menu)
+        assert app_menu is not None
+        app_menu_actions = {
+            attr.text.strip()
+            for attr in app_menu.iter('attribute')
+            if attr.attrib.get('name') == 'action' and attr.text
+        }
+        self.assertNotIn('app.duplicate', app_menu_actions)
+
+        for header in root.iter('object'):
+            if header.attrib.get('class') == 'AdwHeaderBar':
+                header_actions = {
+                    prop.text.strip()
+                    for prop in header.iter('property')
+                    if prop.attrib.get('name') == 'action-name' and prop.text
+                }
+                self.assertNotIn('app.duplicate', header_actions)
 
 
 if __name__ == '__main__':

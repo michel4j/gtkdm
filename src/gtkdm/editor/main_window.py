@@ -15,6 +15,7 @@ from gtkdm.editor.model import (
 )
 from gtkdm.editor.model.commands import (
     AddWidgetCommand,
+    InsertSubtreeCommand,
     RemoveWidgetCommand,
     ReparentWidgetCommand,
 )
@@ -415,6 +416,80 @@ class MainWindow(Adw.ApplicationWindow):
         pos, _count = info
         return self.reorder_selected(pos + 1)
 
+    def is_context_menu_open(self) -> bool:
+        """Return ``True`` when the canvas or hierarchy-tree context menu popover is visible."""
+        canvas_popover = self.design_canvas.active_popover
+        if isinstance(canvas_popover, Gtk.PopoverMenu) and canvas_popover.get_visible():
+            return True
+        tree_popover = self._active_tree_popover
+        if isinstance(tree_popover, Gtk.PopoverMenu) and tree_popover.get_visible():
+            return True
+        return False
+
+    def is_text_input_focused(self) -> bool:
+        """Return ``True`` when text input, a non-context popover, or a modal dialog should guard shortcuts.
+
+        Always returns ``False`` while a canvas or hierarchy-tree context menu is open so
+        context-menu activations are never blocked by stale Inspector focus.
+        """
+        if self.is_context_menu_open():
+            return False
+        if self.get_visible_dialog() is not None:
+            return True
+        if self.app is not None:
+            active = self.app.get_active_window()
+            if active is not None and active is not self:
+                return True
+        menu_popover = self.menu_button.get_popover()
+        if menu_popover is not None and menu_popover.get_visible():
+            return True
+        canvas_popover = self.design_canvas.active_popover
+        if (
+            canvas_popover is not None
+            and not isinstance(canvas_popover, Gtk.PopoverMenu)
+            and canvas_popover.get_visible()
+        ):
+            return True
+        cur = self.get_focus()
+        while cur is not None:
+            if isinstance(cur, (Gtk.Editable, Gtk.TextView, Gtk.Popover)):
+                return True
+            cur = cur.get_parent()
+        return False
+
+    def duplicate_selected(self) -> Item | None:
+        """Flush Inspector edits and duplicate the selected widget, subtree, or top-level sibling.
+
+        :returns: Newly inserted cloned root :class:`Item`, or ``None`` if ineligible.
+        """
+        self.inspector.flush()
+        if self.document is None:
+            return None
+        uid = self.design_canvas.selected_uuid
+        if not uid:
+            return None
+        item = self.document.get_item(uid)
+        if item is None or self.document.is_protected_root(item):
+            return None
+        if item.parent is not None and not self.document.can_accept_child(item.parent.uuid):
+            return None
+        try:
+            cloned, parent_uuid, index = self.document.prepare_duplicate(uid)
+        except (KeyError, ValueError):
+            return None
+        cmd = InsertSubtreeCommand(
+            self.document,
+            cloned,
+            parent_uuid=parent_uuid,
+            index=index,
+            description=f'Duplicate {cloned.object_class}',
+            prev_selection_uuid=uid,
+        )
+        self.document.commands.push(cmd)
+        self.rebuild_canvas(select_uuid=cloned.uuid)
+        self._notify_state_changed()
+        return cloned
+
     def delete_selected(self) -> bool:
         """Delete the currently selected non-root widget via :class:`RemoveWidgetCommand`."""
         if self.document is None:
@@ -434,24 +509,36 @@ class MainWindow(Adw.ApplicationWindow):
         return self.design_canvas.move_selected_layout_child(x, y, snap=snap)
 
     def undo(self) -> bool:
-        """Flush pending inspector edits, undo the last command, and preserve selection."""
+        """Flush pending inspector edits, undo the last command, and preserve or hint selection."""
         self.inspector.flush()
         if self.document is None or not self.document.commands.can_undo:
             return False
         prev_uuid, prev_parent_uuid = self._capture_selection_fallback()
-        self.document.commands.undo()
-        self.rebuild_canvas(select_uuid=self._resolve_selection_fallback(prev_uuid, prev_parent_uuid))
+        cmd = self.document.commands.undo()
+        hint = cmd.undo_select_uuid if cmd is not None else None
+        select_uid = (
+            hint
+            if (hint and self.document.get_item(hint) is not None)
+            else self._resolve_selection_fallback(prev_uuid, prev_parent_uuid)
+        )
+        self.rebuild_canvas(select_uuid=select_uid)
         self._notify_state_changed()
         return True
 
     def redo(self) -> bool:
-        """Flush pending inspector edits, redo the last undone command, and preserve selection."""
+        """Flush pending inspector edits, redo the last undone command, and preserve or hint selection."""
         self.inspector.flush()
         if self.document is None or not self.document.commands.can_redo:
             return False
         prev_uuid, prev_parent_uuid = self._capture_selection_fallback()
-        self.document.commands.redo()
-        self.rebuild_canvas(select_uuid=self._resolve_selection_fallback(prev_uuid, prev_parent_uuid))
+        cmd = self.document.commands.redo()
+        hint = cmd.redo_select_uuid if cmd is not None else None
+        select_uid = (
+            hint
+            if (hint and self.document.get_item(hint) is not None)
+            else self._resolve_selection_fallback(prev_uuid, prev_parent_uuid)
+        )
+        self.rebuild_canvas(select_uuid=select_uid)
         self._notify_state_changed()
         return True
 

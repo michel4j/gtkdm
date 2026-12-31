@@ -387,6 +387,12 @@
   <menu id="context_menu">
     <section>
       <item>
+        <attribute name="label" translatable="yes">Duplicate</attribute>
+        <attribute name="action">app.duplicate</attribute>
+      </item>
+    </section>
+    <section>
+      <item>
         <attribute name="label" translatable="yes">Move Up</attribute>
         <attribute name="action">app.move-up</attribute>
       </item>
