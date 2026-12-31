@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import gi
 
@@ -105,24 +105,43 @@ def _apply_design_layout_classes(item: Item, builder: Gtk.Builder) -> None:
         _apply_design_layout_classes(child, builder)
 
 
+def _collect_sibling_ids(item: Item, mapping: dict[str, str]) -> None:
+    """Record ``node.uuid -> node.id or node.uuid`` for a ``CANVAS_SIBLING`` subtree."""
+    mapping[item.uuid] = item.id or item.uuid
+    for child in item.children:
+        _collect_sibling_ids(child, mapping)
+
+
 @dataclass
 class CanvasProjection:
     """Side-effect-free GTK 4 widget tree projection built from a :class:`Document`.
 
     :param builder: ``Gtk.Builder`` instance owning the projected widget tree.
     :param root: Root mimic widget corresponding to :attr:`Document.root`.
+    :param sibling_ids: Fallback mapping from internal item UUID to ``Gtk.Builder`` ID
+        for non-root sibling objects and descendants emitted in ``CANVAS_SIBLING`` mode.
     """
 
     builder: Gtk.Builder
     root: Gtk.Widget
+    sibling_ids: dict[str, str] = field(default_factory=dict)
 
-    def get_widget(self, item_uuid: str) -> Gtk.Widget | None:
+    def get_widget(self, item_uuid: str) -> GObject.Object | None:
         """Look up a projected object in :attr:`builder` by its item UUID.
+
+        Falls back to :attr:`sibling_ids` for non-root sibling objects and their
+        descendants emitted with ``id=item.id or item.uuid``.
 
         :param item_uuid: Internal ``__<hex>`` item UUID.
         :returns: Projected widget/object, or ``None`` if not found.
         """
-        return self.builder.get_object(item_uuid)
+        obj = self.builder.get_object(item_uuid)
+        if obj is not None:
+            return obj
+        alias = self.sibling_ids.get(item_uuid)
+        if alias is not None:
+            return self.builder.get_object(alias)
+        return None
 
     @classmethod
     def from_document(cls, document: Document) -> CanvasProjection:
@@ -162,7 +181,11 @@ class CanvasProjection:
 
         _apply_root_scalar_properties(root_widget, root_item.properties)
         _apply_design_layout_classes(root_item, builder)
-        return cls(builder=builder, root=root_widget)
+        sibling_ids: dict[str, str] = {}
+        for obj in document.objects:
+            if obj is not root_item:
+                _collect_sibling_ids(obj, sibling_ids)
+        return cls(builder=builder, root=root_widget, sibling_ids=sibling_ids)
 
 
 class ItemRow(GObject.Object):

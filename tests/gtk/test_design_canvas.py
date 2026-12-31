@@ -645,8 +645,14 @@ class TestDesignCanvas(GtkTestCase):
         design_canvas._on_canvas_primary_release(design_canvas._primary_click, 1, cx, cy)
         self.assertIsNone(design_canvas.selected_widget)
 
-        # Right-click end placeholder opens WidgetSelector targeted at end-child
+        # Right-click end placeholder selects placeholder and opens PopoverMenu context menu
         design_canvas._on_canvas_secondary_click(design_canvas._secondary_click, 1, cx, cy)
+        self.assertIs(design_canvas.selected_placeholder, end_ph)
+        self.assertIsNone(design_canvas.selected_uuid)
+        self.assertIsInstance(design_canvas.active_popover, Gtk.PopoverMenu)
+
+        # Direct open_widget_selector still targets end-child when invoked programmatically
+        design_canvas.open_widget_selector(cx, cy, slot_target=end_ph.to_slot_target())
         self.assertIsInstance(design_canvas.active_popover, WidgetSelector)
         selector = design_canvas.active_popover
         assert isinstance(selector, WidgetSelector)
@@ -802,6 +808,84 @@ class TestDesignCanvas(GtkTestCase):
         self.assertTrue(fixed_w.has_css_class(DESIGN_LAYOUT_CSS_CLASS))
         self.assertFalse(box_w.has_css_class(DESIGN_LAYOUT_CSS_CLASS))
         self.assertNotIn(DESIGN_LAYOUT_CSS_CLASS, doc.to_xml_string())
+
+    def test_empty_canvas_secondary_click_clears_selection_and_opens_context_menu(self) -> None:
+        """Right-clicking empty canvas clears selection and opens ``Gtk.PopoverMenu``."""
+        _surface, _menu, design_canvas = self._make_canvas()
+        window = self._windows[-1]
+
+        doc = Document.new_empty()
+        layout = doc.root.children[0]
+        design_canvas.mount(doc, select_uuid=layout.uuid)
+        window.present()
+        self.pump_events(150)
+
+        self.assertEqual(design_canvas.selected_uuid, layout.uuid)
+        design_canvas._on_canvas_secondary_click(design_canvas._secondary_click, 1, 2.0, 2.0)
+        self.assertIsNone(design_canvas.selected_uuid)
+        self.assertIsNone(design_canvas.selected_widget)
+        self.assertIsInstance(design_canvas.active_popover, Gtk.PopoverMenu)
+
+    def test_select_uuid_supports_non_widget_top_level_gobject(self) -> None:
+        """``select_uuid`` tracks non-widget sibling ``GObject``s and clears them cleanly."""
+        events: list[tuple[str | None, object]] = []
+        _surface, _menu, design_canvas = self._make_canvas(
+            on_selection_changed=lambda item, obj: events.append(
+                (item.uuid if item is not None else None, obj)
+            ),
+        )
+
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="GtkAdjustment" id="adj1">
+    <property name="lower">0</property>
+    <property name="upper">100</property>
+    <property name="value">10</property>
+  </object>
+  <object class="GtkWindow">
+    <child>
+      <object class="GtkBox" id="box1"/>
+    </child>
+  </object>
+</interface>
+"""
+        doc = Document.from_xml_string(xml)
+        adj_item = doc.get_item_by_id('adj1')
+        box_item = doc.get_item_by_id('box1')
+        assert adj_item is not None and box_item is not None
+
+        design_canvas.mount(doc, select_uuid=box_item.uuid)
+        box_w = design_canvas.get_widget(box_item.uuid)
+        assert isinstance(box_w, Gtk.Widget)
+        self.assertTrue(box_w.has_css_class(SELECTED_CSS_CLASS))
+
+        # Selecting non-widget clears widget highlight, sets selected_uuid & emits live Adjustment
+        self.assertTrue(design_canvas.select_uuid(adj_item.uuid))
+        self.assertEqual(design_canvas.selected_uuid, adj_item.uuid)
+        self.assertIs(design_canvas.selected_item, adj_item)
+        self.assertIsNone(design_canvas.selected_widget)
+        self.assertIsNone(design_canvas.selected_placeholder)
+        self.assertFalse(box_w.has_css_class(SELECTED_CSS_CLASS))
+        self.assertEqual(events[-1][0], adj_item.uuid)
+        self.assertIsInstance(events[-1][1], Gtk.Adjustment)
+
+        # Selecting a widget clears non-widget uuid
+        self.assertTrue(design_canvas.select_uuid(box_item.uuid))
+        self.assertEqual(design_canvas.selected_uuid, box_item.uuid)
+        self.assertIs(design_canvas.selected_widget, box_w)
+
+        # Selecting non-widget then clearing resets selected_uuid and emits (None, None)
+        self.assertTrue(design_canvas.select_uuid(adj_item.uuid))
+        design_canvas.clear_selection()
+        self.assertIsNone(design_canvas.selected_uuid)
+        self.assertEqual(events[-1], (None, None))
+
+        # Rebuild without select_uuid clears non-widget selection and emits (None, None)
+        self.assertTrue(design_canvas.select_uuid(adj_item.uuid))
+        design_canvas.rebuild()
+        self.assertIsNone(design_canvas.selected_uuid)
+        self.assertEqual(events[-1], (None, None))
 
 
 if __name__ == '__main__':

@@ -777,6 +777,47 @@ class TestPropertyInspectorEditorsAndUndo(GtkTestCase):
         self.assertTrue(widget_tree_row.get_expanded())
         self.assertGreater(table.tree_model.get_n_items(), before_visible)
 
+    def test_inspect_non_widget_gobjects(self) -> None:
+        """``PropertyInspector`` inspects non-widget ``GObject``s without calling ``Gtk.Widget`` methods."""
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="GtkAdjustment" id="adj1">
+    <property name="lower">0</property>
+    <property name="upper">100</property>
+    <property name="value">25</property>
+  </object>
+  <object class="GtkSizeGroup" id="sg1">
+    <property name="mode">horizontal</property>
+  </object>
+  <object class="GtkTextBuffer" id="buf1">
+    <property name="text">hello</property>
+  </object>
+  <object class="GtkWindow">
+    <child>
+      <object class="GtkBox"/>
+    </child>
+  </object>
+</interface>
+"""
+        doc = Document.from_xml_string(xml)
+        from gtkdm.editor.projection import CanvasProjection
+
+        proj = CanvasProjection.from_document(doc)
+        inspector, _ = self._make_inspector()
+
+        for obj_id, expected_prop in (('adj1', 'upper'), ('sg1', 'mode'), ('buf1', 'text')):
+            item = doc.get_item_by_id(obj_id)
+            assert item is not None
+            live = proj.get_widget(item.uuid)
+            assert live is not None
+            inspector.inspect(doc, item, live)
+            self.assertEqual(inspector.object_id.get_text(), obj_id)
+            self.assertTrue(inspector.object_id.get_sensitive())
+            row = _find_property_row(_iter_table_rows(inspector._property_table), expected_prop)
+            self.assertIsNotNone(row, f'Expected property {expected_prop!r} for {obj_id}')
+            self.assertEqual(_iter_table_rows(inspector._layout_table), [])
+
 
 if __name__ == '__main__':
     unittest.main()
