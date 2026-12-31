@@ -357,7 +357,7 @@ def plan_paste(
     selected_uuid: str | None = None,
     slot_target: SlotTarget | None = None,
     free_pos: tuple[float, float] | None = None,
-    clear_dangling_external: bool = False,
+    clear_dangling_external: bool = True,
 ) -> tuple[Item, str | None, int | None]:
     """Clone ``subtree``, resolve IDs/refs, pick destination, and compute placement.
 

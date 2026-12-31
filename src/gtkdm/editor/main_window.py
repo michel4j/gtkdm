@@ -29,7 +29,7 @@ from gtkdm.editor.model.commands import (
     RemoveWidgetCommand,
     ReparentWidgetCommand,
 )
-from gtkdm.editor.projection import ItemRow
+from gtkdm.editor.projection import ItemRow, ProjectionError
 from gtkdm.editor.widgets.editors import gallery
 from gtkdm.editor.widgets import table
 from gtkdm.theme import ThemeSwitcher
@@ -652,8 +652,26 @@ class MainWindow(Adw.ApplicationWindow):
                 description=f'Paste {cloned.object_class}',
                 prev_selection_uuid=prev_sel,
             )
-            doc.commands.push(cmd)
-            self.rebuild_canvas(select_uuid=cloned.uuid)
+            saved_slots = dict(doc._editor_slots)
+            saved_grid_dims = dict(doc._editor_grid_dims)
+            cmd.execute()
+            try:
+                self.rebuild_canvas(select_uuid=cmd.item.uuid)
+            except ProjectionError as err:
+                cmd.undo()
+                doc._editor_slots = saved_slots
+                doc._editor_grid_dims = saved_grid_dims
+                cur_uid = self.design_canvas.selected_uuid
+                cur_item = doc.get_item(cur_uid) if cur_uid else None
+                cur_obj = self.design_canvas.get_widget(cur_uid) if cur_uid else None
+                if cur_item is not None and cur_obj is not None:
+                    self.inspector.inspect(doc, cur_item, cur_obj)
+                self.show_toast(f'Cannot paste widget: {err}')
+                self._notify_state_changed()
+                if on_complete is not None:
+                    on_complete(None)
+                return
+            doc.commands.record_executed(cmd)
             self._notify_state_changed()
             if on_complete is not None:
                 on_complete(cloned)

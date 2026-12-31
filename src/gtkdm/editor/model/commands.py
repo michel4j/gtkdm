@@ -82,6 +82,19 @@ class CommandStack:
         """Return ``True`` if at least one command can be redone."""
         return bool(self._redo)
 
+    def record_executed(self, command: Command) -> None:
+        """Record an already-executed ``command`` on the undo stack and clear redo history.
+
+        Intended for transactional callers that execute a command, validate a derived
+        projection, and either roll back via ``command.undo()`` or commit history here.
+
+        :param command: Already-executed reversible command to append.
+        """
+        self._undo.append(command)
+        if len(self._undo) > self._max_depth:
+            self._undo.pop(0)
+        self._redo.clear()
+
     def push(self, command: Command) -> None:
         """Execute ``command`` and record it on the undo stack, clearing redo history.
 
@@ -90,10 +103,7 @@ class CommandStack:
         :param command: Reversible command to execute and push.
         """
         command.execute()
-        self._undo.append(command)
-        if len(self._undo) > self._max_depth:
-            self._undo.pop(0)
-        self._redo.clear()
+        self.record_executed(command)
 
     def undo(self) -> Command | None:
         """Undo the most recent command and move it to the redo stack.
