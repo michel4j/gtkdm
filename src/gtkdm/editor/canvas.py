@@ -13,7 +13,7 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Graphene', '1.0')
 gi.require_version('Gsk', '4.0')
 
-from gi.repository import Gdk, Gio, GObject, Graphene, Gsk, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk  # noqa: E402
 
 from gtkdm.editor.model import (  # noqa: E402
     DESIGN_CANVAS_CSS_CLASS,
@@ -94,6 +94,8 @@ class DesignCanvas:
         self._selected_placeholder: DesignPlaceholder | None = None
         self._selected_non_widget_uuid: str | None = None
         self._pending_selector_slot: SlotTarget | None = None
+        self._pending_context_click: tuple[Gtk.Widget, float, float] | None = None
+        self._context_click_gen: int = 0
         self._active_popover: Gtk.Popover | None = None
         self._drag_target: _DragState | None = None
         self._press_pos: tuple[float, float] | None = None
@@ -383,14 +385,31 @@ class DesignCanvas:
         """
         return self.canvas.pick(x, y, Gtk.PickFlags.INSENSITIVE)
 
-    def open_canvas_context_menu(self, x: float, y: float) -> Gtk.PopoverMenu:
+    def open_canvas_context_menu(
+        self,
+        x: float,
+        y: float,
+        *,
+        target_widget: Gtk.Widget | None = None,
+    ) -> Gtk.PopoverMenu:
         """Open the context menu on :attr:`canvas` at canvas coordinates ``(x, y)``.
+
+        Records ``(target_widget or self.canvas, x, y)`` until the popover finishes
+        closing so a subsequent context-menu ``Paste`` can place free-positioned
+        widgets at the right-click coordinates.
 
         :param x: Canvas-relative horizontal coordinate.
         :param y: Canvas-relative vertical coordinate.
+        :param target_widget: Optional widget that received the secondary click.
         :returns: The opened ``Gtk.PopoverMenu``.
         """
         self._dismiss_active_popover()
+        self._context_click_gen += 1
+        self._pending_context_click = (
+            self.canvas if target_widget is None else target_widget,
+            float(x),
+            float(y),
+        )
         popover = Gtk.PopoverMenu.new_from_model(self.context_menu)
         popover.add_css_class('popup-menu')
         self._present_popover(popover, self.canvas, x, y)
@@ -416,7 +435,31 @@ class DesignCanvas:
             ok, out_pt = target.compute_point(self.canvas, pt)
             if ok:
                 cx, cy = out_pt.x, out_pt.y
-        return self.open_canvas_context_menu(cx, cy)
+        return self.open_canvas_context_menu(cx, cy, target_widget=target)
+
+    def consume_context_paste_point(self, target_uuid: str) -> tuple[float, float] | None:
+        """Consume any pending canvas right-click coordinates relative to ``target_uuid``.
+
+        Always clears the recorded click point so it can be used at most once.
+
+        :param target_uuid: Destination container item UUID, or ``''`` to only clear state.
+        :returns: Container-relative ``(x, y)`` tuple, or ``None`` if unavailable.
+        """
+        pending = self._pending_context_click
+        self._pending_context_click = None
+        self._context_click_gen += 1
+        if pending is None or not target_uuid:
+            return None
+        _clicked_widget, cx, cy = pending
+        target_widget = self.get_widget(target_uuid)
+        if not isinstance(target_widget, Gtk.Widget):
+            return None
+        pt = Graphene.Point()
+        pt.init(cx, cy)
+        ok, out_pt = self.canvas.compute_point(target_widget, pt)
+        if not ok:
+            return None
+        return (float(out_pt.x), float(out_pt.y))
 
     # --- Internal Helpers ---
 
@@ -525,23 +568,51 @@ class DesignCanvas:
         self._active_popover = popover
         popover.popup()
 
+    def _clear_context_click_if_stale(self, gen: int) -> bool:
+        """Clear pending context-menu click coords when no newer menu replaced them."""
+        if self._context_click_gen == gen:
+            self._pending_context_click = None
+        return GLib.SOURCE_REMOVE
+
+    @staticmethod
+    def _unparent_closed_popover(popover: Gtk.Popover) -> bool:
+        """Unparent a closed ``Gtk.PopoverMenu`` after its action finishes dispatching."""
+        if popover.get_parent() is not None:
+            popover.unparent()
+        return GLib.SOURCE_REMOVE
+
     def _dismiss_active_popover(self) -> None:
-        """Pop down and unparent any tracked popover."""
+        """Pop down and unparent any tracked popover and clear pending context coords."""
         popover = self._active_popover
         self._active_popover = None
         self._pending_selector_slot = None
+        self._pending_context_click = None
+        self._context_click_gen += 1
         if popover is not None:
             popover.popdown()
             if popover.get_parent() is not None:
                 popover.unparent()
 
     def _on_popover_closed(self, popover: Gtk.Popover) -> None:
-        """Unparent a closed popover so it does not leak as a stray child."""
+        """Clean up a closed popover, deferring ``Gtk.PopoverMenu`` teardown until after action dispatch."""
+        is_menu = isinstance(popover, Gtk.PopoverMenu)
         if self._active_popover is popover:
             self._active_popover = None
             self._pending_selector_slot = None
+            if is_menu:
+                # In GTK 4, GtkModelButton emits Popover::closed before dispatching
+                # GAction activation; defer clearing/unparenting past the current frame
+                # so action handlers still see the parent chain and pending click coords.
+                gen = self._context_click_gen
+                GLib.idle_add(self._clear_context_click_if_stale, gen, priority=GLib.PRIORITY_HIGH)
+            else:
+                self._pending_context_click = None
+                self._context_click_gen += 1
         if popover.get_parent() is not None:
-            popover.unparent()
+            if is_menu:
+                GLib.idle_add(self._unparent_closed_popover, popover, priority=GLib.PRIORITY_HIGH)
+            else:
+                popover.unparent()
 
     def _notify_selection_changed(self, item: Item | None, widget: GObject.Object | None) -> None:
         """Forward selection updates to ``on_selection_changed`` if registered."""
