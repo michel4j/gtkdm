@@ -215,10 +215,13 @@ class DesignCanvas:
         had_selection = (
             self._selected_widget is not None or self._selected_non_widget_uuid is not None
         )
+        # Build the new projection before tearing down the live canvas so a
+        # ProjectionError leaves the existing widget tree and selection intact.
+        new_projection = CanvasProjection.from_document(self._document)
         self._unmount_root()
 
-        self._projection = CanvasProjection.from_document(self._document)
-        self._root = self._projection.root
+        self._projection = new_projection
+        self._root = new_projection.root
         self.canvas.put(self._root, _DEFAULT_ROOT_X, _DEFAULT_ROOT_Y)
         self._root.set_halign(Gtk.Align.CENTER)
         self._root.set_valign(Gtk.Align.CENTER)
