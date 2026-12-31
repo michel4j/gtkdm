@@ -251,30 +251,79 @@ class InsertSubtreeCommand(Command):
 
 
 class RemoveWidgetCommand(Command):
-    """Remove an existing non-top-level widget :class:`Item` from its parent container.
+    """Remove an existing non-root widget or top-level sibling :class:`Item`.
+
+    Supports both child items (removed from ``parent.children``) and non-root top-level
+    siblings in :attr:`Document.objects`. Undo restores the exact removed subtree at its
+    original position and hints re-selecting the restored item; redo hints selecting its
+    parent (for children) or previous top-level sibling / ``Document.root``.
 
     :param document: Target display document.
     :param item_uuid: UUID of the item to remove.
+    :param description: Optional human-readable command description (defaults to
+        ``f'Remove {item.object_class}'``).
     """
 
-    def __init__(self, document: Document, item_uuid: str) -> None:
+    def __init__(
+        self,
+        document: Document,
+        item_uuid: str,
+        *,
+        description: str | None = None,
+    ) -> None:
         self.document = document
         self.item_uuid = item_uuid
         self._removed_item: Item | None = None
         self._parent_uuid: str | None = None
         self._index: int = -1
-        self.description = f'Remove {item_uuid}'
+        self._is_top_level: bool = False
+        self._fallback_select_uuid: str | None = None
+        item = document.get_item(item_uuid)
+        default_desc = f'Remove {item.object_class}' if item is not None else f'Remove {item_uuid}'
+        self.description = description if description is not None else default_desc
+
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Select the restored item after undoing this removal."""
+        return self.item_uuid
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Select the parent container or fallback top-level sibling/root after redo."""
+        if not self._is_top_level:
+            return self._parent_uuid
+        return self._fallback_select_uuid
 
     def execute(self) -> None:
-        """Remove the item and record its parent and index for undo."""
-        removed, parent, index = self.document.remove_item(self.item_uuid)
-        self._removed_item = removed
-        self._parent_uuid = parent.uuid
-        self._index = index
+        """Remove the item and record its parent or top-level index and selection fallback."""
+        item = self.document._require_item(self.item_uuid)
+        if item.parent is None:
+            removed, index = self.document.remove_top_level(self.item_uuid)
+            self._is_top_level = True
+            self._removed_item = removed
+            self._parent_uuid = None
+            self._index = index
+            if index > 0 and index - 1 < len(self.document.objects):
+                self._fallback_select_uuid = self.document.objects[index - 1].uuid
+            elif self.document.objects:
+                self._fallback_select_uuid = self.document.root.uuid
+            else:
+                self._fallback_select_uuid = None
+        else:
+            removed, parent, index = self.document.remove_item(self.item_uuid)
+            self._is_top_level = False
+            self._removed_item = removed
+            self._parent_uuid = parent.uuid
+            self._index = index
+            self._fallback_select_uuid = parent.uuid
 
     def undo(self) -> None:
-        """Re-insert the removed item subtree at its original parent and index."""
-        if self._removed_item is not None and self._parent_uuid is not None:
+        """Re-insert the removed item subtree at its original parent or top-level index."""
+        if self._removed_item is None:
+            return
+        if self._is_top_level:
+            self.document.insert_top_level(self._removed_item, index=self._index)
+        elif self._parent_uuid is not None:
             self.document.insert_existing_child(
                 self._parent_uuid,
                 self._removed_item,

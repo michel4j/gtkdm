@@ -18,6 +18,9 @@ EXPECTED_ACTIONS = frozenset({
     'app.save-as',
     'app.undo',
     'app.redo',
+    'app.cut',
+    'app.copy',
+    'app.paste',
     'app.duplicate',
     'app.move-up',
     'app.move-down',
@@ -83,20 +86,31 @@ class TestEditorTemplateContract(unittest.TestCase):
         self.assertEqual(unknown, set(), f'Unregistered actions in app.ui: {unknown}')
         self.assertTrue({'app.new', 'app.open', 'app.save', 'app.save-as', 'app.undo', 'app.redo', 'app.delete'}.issubset(referenced_actions))
 
-    def test_context_menu_contains_duplicate_reorder_and_delete_actions(self) -> None:
-        """Canvas ``context_menu`` contains ``app.duplicate``, ``app.move-up``, ``app.move-down``, and ``app.delete``."""
+    def test_context_menu_contains_clipboard_duplicate_reorder_and_delete_actions(self) -> None:
+        """Canvas ``context_menu`` contains clipboard, duplicate, reorder, and delete actions only."""
         root = ElementTree.fromstring(APP_UI_PATH.read_text(encoding='utf-8'))
         ctx = root.find("./menu[@id='context_menu']")
         self.assertIsNotNone(ctx)
         assert ctx is not None
 
-        actions = [
-            attr.text.strip()
-            for attr in ctx.iter('attribute')
-            if attr.attrib.get('name') == 'action' and attr.text
+        sections = [
+            [
+                attr.text.strip()
+                for attr in section.iter('attribute')
+                if attr.attrib.get('name') == 'action' and attr.text
+            ]
+            for section in ctx.findall('./section')
         ]
-        self.assertEqual(actions, ['app.duplicate', 'app.move-up', 'app.move-down', 'app.delete'])
+        self.assertEqual(
+            sections,
+            [
+                ['app.cut', 'app.copy', 'app.paste', 'app.duplicate'],
+                ['app.move-up', 'app.move-down'],
+                ['app.delete'],
+            ],
+        )
 
+        ctx_only = {'app.cut', 'app.copy', 'app.paste', 'app.duplicate'}
         app_menu = root.find("./menu[@id='app_menu']")
         self.assertIsNotNone(app_menu)
         assert app_menu is not None
@@ -105,7 +119,7 @@ class TestEditorTemplateContract(unittest.TestCase):
             for attr in app_menu.iter('attribute')
             if attr.attrib.get('name') == 'action' and attr.text
         }
-        self.assertNotIn('app.duplicate', app_menu_actions)
+        self.assertTrue(app_menu_actions.isdisjoint(ctx_only))
 
         for header in root.iter('object'):
             if header.attrib.get('class') == 'AdwHeaderBar':
@@ -114,7 +128,7 @@ class TestEditorTemplateContract(unittest.TestCase):
                     for prop in header.iter('property')
                     if prop.attrib.get('name') == 'action-name' and prop.text
                 }
-                self.assertNotIn('app.duplicate', header_actions)
+                self.assertTrue(header_actions.isdisjoint(ctx_only))
 
 
 if __name__ == '__main__':
