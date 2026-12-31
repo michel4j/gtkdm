@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from gi.repository import Gtk, GObject, Adw, Gio, GLib
+from gi.repository import Gtk, GObject, Adw, Gdk, Gio, GLib
 
 from gtkdm.editor.canvas import DesignCanvas
 from gtkdm.editor.inspector import MutationKind, PropertyInspector
@@ -38,6 +38,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     __gtype_name__ = 'MainWindow'
 
+    toast_overlay: Adw.ToastOverlay = Gtk.Template.Child()
+    utility_stack: Gtk.Stack = Gtk.Template.Child()
     canvas: Gtk.Fixed = Gtk.Template.Child()
     property_view: Gtk.ColumnView = Gtk.Template.Child()
     layout_view: Gtk.ColumnView = Gtk.Template.Child()
@@ -69,6 +71,7 @@ class MainWindow(Adw.ApplicationWindow):
         popover.set_autohide(True)
 
         self.objects_expanded = True
+        self._active_tree_popover: Gtk.Popover | None = None
 
         self.inspector = PropertyInspector(
             self.property_view,
@@ -93,6 +96,11 @@ class MainWindow(Adw.ApplicationWindow):
                 'name': table.Column(title='Widget Hierarchy', kind=table.WidgetTreeColumn, field='object_class', expand=True),
             }
         )
+        self._tree_secondary_click = Gtk.GestureClick()
+        self._tree_secondary_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._tree_secondary_click.set_button(Gdk.BUTTON_SECONDARY)
+        self._tree_secondary_click.connect('pressed', self._on_tree_secondary_click)
+        self.objects_view.add_controller(self._tree_secondary_click)
         self.palette = gallery.WidgetGallery()
         self.palette.connect('notify::selected', self.on_palette_widget_selected)
         self.gallery_view.append(self.palette)
@@ -133,6 +141,70 @@ class MainWindow(Adw.ApplicationWindow):
             return
         self.design_canvas.select_uuid(item.uuid)
 
+    def show_toast(self, message: str, *, timeout: int = 3) -> Adw.Toast:
+        """Display a non-blocking toast notification over the designer window.
+
+        :param message: Text shown in the toast notification.
+        :param timeout: Display duration in seconds.
+        :returns: The presented ``Adw.Toast`` instance.
+        """
+        toast = Adw.Toast.new(message)
+        toast.set_timeout(timeout)
+        self.toast_overlay.add_toast(toast)
+        return toast
+
+    def open_tree_context_menu(self, x: float, y: float) -> Gtk.PopoverMenu:
+        """Select the hierarchy-tree row at ``(x, y)`` (if any) and open ``context_menu``.
+
+        :param x: Horizontal coordinate relative to :attr:`objects_view`.
+        :param y: Vertical coordinate relative to :attr:`objects_view`.
+        :returns: The opened ``Gtk.PopoverMenu``.
+        """
+        row = self.document_tree.pick_row_at(x, y)
+        if row is not None:
+            row_item = row.get_item()
+            if row_item is not None:
+                self.design_canvas.select_uuid(row_item.uuid)
+
+        self._dismiss_active_tree_popover()
+        popover = Gtk.PopoverMenu.new_from_model(self.context_menu)
+        popover.add_css_class('popup-menu')
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(round(x)), int(round(y)), 10, 10
+        popover.set_parent(self.objects_view)
+        popover.set_pointing_to(rect)
+        popover.connect('closed', self._on_tree_popover_closed)
+        self._active_tree_popover = popover
+        popover.popup()
+        return popover
+
+    def _dismiss_active_tree_popover(self) -> None:
+        """Pop down and unparent any open hierarchy-tree context menu popover."""
+        popover = self._active_tree_popover
+        self._active_tree_popover = None
+        if popover is not None:
+            popover.popdown()
+            if popover.get_parent() is not None:
+                popover.unparent()
+
+    def _on_tree_popover_closed(self, popover: Gtk.Popover) -> None:
+        """Unparent a closed hierarchy-tree popover so it does not leak as a stray child."""
+        if self._active_tree_popover is popover:
+            self._active_tree_popover = None
+        if popover.get_parent() is not None:
+            popover.unparent()
+
+    def _on_tree_secondary_click(
+        self,
+        gesture: Gtk.GestureClick,
+        _count: int,
+        x: float,
+        y: float,
+    ) -> None:
+        """Handle secondary clicks on :attr:`objects_view` by selecting the row and opening the menu."""
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self.open_tree_context_menu(x, y)
+
     def _refresh_document_tree(self) -> None:
         """Repopulate :attr:`document_tree` from all top-level ``Document.objects``."""
         self.document_tree.clear_items()
@@ -140,6 +212,7 @@ class MainWindow(Adw.ApplicationWindow):
             return
         for obj in self.document.objects:
             self.document_tree.add_item(ItemRow.from_item(obj))
+        self.document_tree.select_uuid(self.design_canvas.selected_uuid)
 
     def _notify_state_changed(self) -> None:
         """Notify the optional state-change observer (e.g. ``Application.sync_actions``)."""
@@ -162,18 +235,21 @@ class MainWindow(Adw.ApplicationWindow):
         """
         self.recent_manager.add_item(path.resolve().as_uri())
 
-    def _on_canvas_selection_changed(self, item: Item | None, widget: Gtk.Widget | None) -> None:
-        """Synchronize :attr:`inspector` and actions with canvas selection."""
+    def _on_canvas_selection_changed(self, item: Item | None, obj: GObject.Object | None) -> None:
+        """Synchronize :attr:`inspector`, tree selection, gallery switch, and actions."""
+        if self.design_canvas.selected_placeholder is not None:
+            self.utility_stack.set_visible_child(self.gallery_view)
+        self.document_tree.select_uuid(self.design_canvas.selected_uuid)
         self.inspector.flush()
         if item is not None:
-            current_widget = self.design_canvas.get_widget(item.uuid)
-            if current_widget is not None:
-                widget = current_widget
+            current_obj = self.design_canvas.get_widget(item.uuid)
+            if current_obj is not None:
+                obj = current_obj
         self.inspector.clear()
-        if item is None or widget is None or self.document is None:
+        if item is None or obj is None or self.document is None:
             self._notify_state_changed()
             return
-        self.inspector.inspect(self.document, item, widget)
+        self.inspector.inspect(self.document, item, obj)
         self._notify_state_changed()
 
     def _on_canvas_document_mutated(self) -> None:

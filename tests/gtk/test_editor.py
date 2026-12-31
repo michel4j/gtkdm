@@ -72,6 +72,43 @@ class TestCanvasProjection(GtkTestCase):
         self.assertIsInstance(spin, Gtk.SpinButton)
         self.assertEqual(spin.get_adjustment().get_value(), 42.0)
 
+        # Sibling top-level objects are also retrievable by internal UUID
+        adj_item = doc.get_item_by_id('adj1')
+        assert adj_item is not None
+        adj = proj.get_widget(adj_item.uuid)
+        self.assertIsInstance(adj, Gtk.Adjustment)
+        self.assertIs(adj, spin.get_adjustment())
+
+    def test_from_document_maps_sibling_descendant_uuids(self) -> None:
+        """Descendants inside non-root sibling objects are retrievable via ``get_widget(uuid)``."""
+        from gi.repository import Gtk
+        from gtkdm.editor.projection import CanvasProjection
+
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="GtkPopover" id="pop1">
+    <property name="child">
+      <object class="GtkLabel" id="pop_lbl">
+        <property name="label">Inside Popover</property>
+      </object>
+    </property>
+  </object>
+  <object class="GtkWindow">
+    <child>
+      <object class="GtkBox"/>
+    </child>
+  </object>
+</interface>
+"""
+        doc = Document.from_xml_string(xml)
+        proj = CanvasProjection.from_document(doc)
+        pop_item = doc.get_item_by_id('pop1')
+        lbl_item = doc.get_item_by_id('pop_lbl')
+        assert pop_item is not None and lbl_item is not None
+        self.assertIsInstance(proj.get_widget(pop_item.uuid), Gtk.Popover)
+        self.assertIsInstance(proj.get_widget(lbl_item.uuid), Gtk.Label)
+
     def test_from_document_raises_projection_error_on_invalid_widget_class(self) -> None:
         """Unknown GTK widget classes raise ``ProjectionError`` instead of returning None."""
         from gtkdm.editor.projection import CanvasProjection, ProjectionError
@@ -1037,6 +1074,199 @@ class TestApplicationSeam(GtkTestCase):
             self.assertEqual(len(errors), 1)
             self.assertEqual(errors[0][0], 'Failed to Open Display')
             self.assertIn('99', errors[0][1])
+
+
+class TestTicket88MainWindowAndTree(GtkTestCase):
+    """Verify Ticket #88 tree sync, tree context menu, gallery switch, non-widget selection, and toasts."""
+
+    def tearDown(self) -> None:
+        reset_channel_factory()
+        super().tearDown()
+
+    def test_table_single_selection_select_uuid_and_pick_row_at(self) -> None:
+        """``Table`` supports ``autoselect=False``, ``can_unselect=True``, suppressed ``select_uuid``, and hit-testing."""
+        from gi.repository import Gtk
+        from gtkdm.editor.projection import ItemRow
+        from gtkdm.editor.widgets import table
+
+        doc = Document.new_empty()
+        layout = doc.root.children[0]
+        lbl = doc.add_child(layout.uuid, 'GtkLabel', properties={'label': 'Alpha'}, obj_id='lbl1')
+
+        callbacks: list[str] = []
+        view = Gtk.ColumnView()
+        tree = table.Table(
+            view,
+            item_type=ItemRow,
+            selectable=True,
+            headers=False,
+            selection_func=lambda _t, _m, _r, item: callbacks.append(item.uuid),
+            columns={
+                'name': table.Column(
+                    title='Widget Hierarchy',
+                    kind=table.WidgetTreeColumn,
+                    field='object_class',
+                    expand=True,
+                ),
+            },
+        )
+        self.assertIsInstance(tree.model, Gtk.SingleSelection)
+        self.assertFalse(tree.model.get_autoselect())
+        self.assertTrue(tree.model.get_can_unselect())
+
+        for obj in doc.objects:
+            tree.add_item(ItemRow.from_item(obj))
+
+        host = self.mount_widget(view)
+        host.set_default_size(300, 200)
+        host.present()
+        self.pump_events(150)
+
+        # Programmatic select_uuid highlights row without firing selection_func
+        self.assertTrue(tree.select_uuid(lbl.uuid))
+        self.assertEqual(callbacks, [])
+        selected_row = tree.model.get_selected_item()
+        self.assertIsNotNone(selected_row)
+        self.assertEqual(selected_row.get_item().uuid, lbl.uuid)
+
+        # Clearing selection with None unselects cleanly without firing selection_func
+        self.assertFalse(tree.select_uuid(None))
+        self.assertEqual(tree.model.get_selected(), Gtk.INVALID_LIST_POSITION)
+        self.assertEqual(callbacks, [])
+
+        # Hit-testing a visible row (label or trailing blank cell area) returns its Gtk.TreeListRow
+        row_at = tree.pick_row_at(20.0, 10.0)
+        self.assertIsInstance(row_at, Gtk.TreeListRow)
+        self.assertEqual(row_at.get_item().uuid, doc.root.uuid)
+        blank_row_at = tree.pick_row_at(180.0, 10.0)
+        self.assertIsInstance(blank_row_at, Gtk.TreeListRow)
+        self.assertEqual(blank_row_at.get_item().uuid, doc.root.uuid)
+
+    def test_main_window_toast_overlay_and_show_toast(self) -> None:
+        """``MainWindow`` wraps its content in ``Adw.ToastOverlay`` and exposes ``show_toast``."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+        from gtkdm.editor.main_window import MainWindow
+
+        Adw.init()
+        win = MainWindow()
+        self._windows.append(win)
+
+        self.assertIsInstance(win.toast_overlay, Adw.ToastOverlay)
+        self.assertIs(win.get_content(), win.toast_overlay)
+        self.assertIsInstance(win.toast_overlay.get_child(), Adw.NavigationSplitView)
+
+        toast = win.show_toast('Copied GtkLabel', timeout=5)
+        self.assertIsInstance(toast, Adw.Toast)
+        self.assertEqual(toast.get_title(), 'Copied GtkLabel')
+        self.assertEqual(toast.get_timeout(), 5)
+
+    def test_placeholder_selection_switches_utility_stack_to_gallery_and_stays(self) -> None:
+        """Selecting a ``DesignPlaceholder`` switches ``utility_stack`` to Gallery and does not switch back."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw, Gtk
+        from gtkdm.editor.main_window import MainWindow
+        from gtkdm.editor.widgets.placeholder import DesignPlaceholder
+
+        Adw.init()
+        win = MainWindow()
+        self._windows.append(win)
+        win.new_design(child_class='GtkGrid')
+        win.present()
+        self.pump_events(150)
+
+        # Ensure sidebar starts on Widget Hierarchy page (not gallery)
+        self.assertIsNot(win.utility_stack.get_visible_child(), win.gallery_view)
+
+        grid_item = win.document.root.children[0]
+        grid_w = win.design_canvas.get_widget(grid_item.uuid)
+        assert isinstance(grid_w, Gtk.Grid)
+        ph = grid_w.get_child_at(1, 0)
+        assert isinstance(ph, DesignPlaceholder)
+
+        win.design_canvas.select_widget(ph)
+        self.assertIs(win.utility_stack.get_visible_child(), win.gallery_view)
+
+        # Inserting a widget does NOT auto-switch away from Gallery
+        created = win.add_widget('GtkLabel')
+        self.assertIsNotNone(created)
+        self.assertIs(win.utility_stack.get_visible_child(), win.gallery_view)
+
+    def test_non_widget_tree_selection_sync_and_tree_context_menu(self) -> None:
+        """Tree selection supports non-widget ``GObject``s, stays in sync, and opens context menu on right-click."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw, Gtk
+        from gtkdm.editor.main_window import MainWindow
+
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="GtkAdjustment" id="adj1">
+    <property name="lower">0</property>
+    <property name="upper">100</property>
+    <property name="value">25</property>
+  </object>
+  <object class="GtkWindow">
+    <child>
+      <object class="GtkBox" id="box1">
+        <child>
+          <object class="GtkLabel" id="lbl1">
+            <property name="label">Hello</property>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
+"""
+        Adw.init()
+        win = MainWindow()
+        self._windows.append(win)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ui_path = Path(tmpdir) / 'with_adj.ui'
+            ui_path.write_text(xml, encoding='utf-8')
+            win.load_design(ui_path)
+        win.present()
+        self.pump_events(200)
+
+        adj_item = win.document.get_item_by_id('adj1')
+        lbl_item = win.document.get_item_by_id('lbl1')
+        assert adj_item is not None and lbl_item is not None
+
+        # 1. Right-click first visible row (adj1) selects it and opens context menu PopoverMenu
+        popover = win.open_tree_context_menu(20.0, 10.0)
+        self.assertIsInstance(popover, Gtk.PopoverMenu)
+        self.assertIs(win._active_tree_popover, popover)
+        self.assertEqual(win.design_canvas.selected_uuid, adj_item.uuid)
+        self.assertEqual(win.inspector.object_id.get_text(), 'adj1')
+        self.assertTrue(win.inspector.object_id.get_sensitive())
+        selected_tree_row = win.document_tree.model.get_selected_item()
+        self.assertIsNotNone(selected_tree_row)
+        self.assertEqual(selected_tree_row.get_item().uuid, adj_item.uuid)
+
+        # Closing popover clears _active_tree_popover and unparents it
+        popover.popdown()
+        self.pump_events(100)
+        self.assertIsNone(win._active_tree_popover)
+        self.assertIsNone(popover.get_parent())
+
+        # 2. Canvas/programmatic selection syncs tree highlight to lbl1
+        self.assertTrue(win.design_canvas.select_uuid(lbl_item.uuid))
+        selected_tree_row = win.document_tree.model.get_selected_item()
+        self.assertIsNotNone(selected_tree_row)
+        self.assertEqual(selected_tree_row.get_item().uuid, lbl_item.uuid)
+
+        # 3. _refresh_document_tree() preserves selected highlight
+        win._refresh_document_tree()
+        selected_tree_row = win.document_tree.model.get_selected_item()
+        self.assertIsNotNone(selected_tree_row)
+        self.assertEqual(selected_tree_row.get_item().uuid, lbl_item.uuid)
 
 
 if __name__ == '__main__':

@@ -615,7 +615,7 @@ class PropertyInspector:
 
         self._document: Document | None = None
         self._item: Item | None = None
-        self._widget: Gtk.Widget | None = None
+        self._widget: GObject.Object | None = None
         self._layout_child: Gtk.LayoutChild | None = None
         self._sync_depth: int = 0
         self._pending_debounce: tuple[int, tuple[bool, str], Callable[[], None]] | None = None
@@ -706,7 +706,7 @@ class PropertyInspector:
         self,
         document: Document,
         item: Item,
-        widget: Gtk.Widget,
+        widget: GObject.Object,
         *,
         layout_child: Gtk.LayoutChild | None = None,
     ) -> None:
@@ -717,12 +717,16 @@ class PropertyInspector:
 
         :param document: Active display :class:`~gtkdm.editor.model.Document`.
         :param item: Selected :class:`~gtkdm.editor.model.Item`.
-        :param widget: Live GTK canvas widget representing ``item``.
+        :param widget: Live GTK widget or non-widget ``GObject`` representing ``item``.
         :param layout_child: Optional explicit ``Gtk.LayoutChild`` override.
         """
         self.flush()
         resolved_lc = layout_child
-        if resolved_lc is None and not widget.has_css_class(DESIGN_ROOT_CSS_CLASS):
+        if (
+            resolved_lc is None
+            and isinstance(widget, Gtk.Widget)
+            and not widget.has_css_class(DESIGN_ROOT_CSS_CLASS)
+        ):
             parent = widget.get_parent()
             if parent is not None:
                 lm = parent.get_layout_manager()
@@ -941,7 +945,7 @@ class PropertyInspector:
             if normalized == old_styles:
                 return None
             doc.commands.push(SetStylesCommand(doc, item.uuid, normalized))
-            if self._widget is not None:
+            if isinstance(self._widget, Gtk.Widget):
                 for cls_name in old_styles:
                     if cls_name not in EDITOR_CSS_CLASSES and cls_name not in normalized:
                         self._widget.remove_css_class(cls_name)

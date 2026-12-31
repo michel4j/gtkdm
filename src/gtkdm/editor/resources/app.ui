@@ -9,7 +9,9 @@
       <class name="devel"/>
     </style>
     <property name="content">
-      <object class="AdwNavigationSplitView">
+      <object class="AdwToastOverlay" id="toast_overlay">
+        <property name="child">
+          <object class="AdwNavigationSplitView">
         <property name="min-sidebar-width">250</property>
         <property name="sidebar">
           <object class="AdwNavigationPage">
@@ -324,6 +326,8 @@
               </object>
             </property>
           </object>
+        </property>
+      </object>
         </property>
       </object>
     </property>

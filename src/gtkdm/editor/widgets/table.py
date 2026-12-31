@@ -203,8 +203,13 @@ class Table(GObject.Object):
         self.store = Gtk.TreeListModel.new(
             self.raw_store, passthrough=False, autoexpand=True, create_func=self.add_node
         )
+        self._suppress_selection_signal = False
         if selectable:
-            self.model = Gtk.SingleSelection(model=self.store)
+            self.model = Gtk.SingleSelection(
+                model=self.store,
+                autoselect=False,
+                can_unselect=True,
+            )
             self.model.connect('selection-changed', self.on_selection_changed)
         else:
             self.model = Gtk.NoSelection(model=self.store)
@@ -243,10 +248,65 @@ class Table(GObject.Object):
 
     def on_selection_changed(self, selection: Gtk.SingleSelection, *_args: Any) -> None:
         """Forward row selection events to :attr:`selection_func`."""
+        if self._suppress_selection_signal:
+            return
         row = selection.get_selected_item()
         if row and self.selection_func:
             item = row.get_item()
             self.selection_func(self, self.model, row, item)
+
+    def select_uuid(self, uuid: str | None) -> bool:
+        """Select the visible row whose item has ``item.uuid == uuid`` without firing callbacks.
+
+        :param uuid: Target internal ``__<hex>`` UUID, or ``None`` to clear selection.
+        :returns: ``True`` if a matching row was selected, ``False`` if cleared or not found.
+        """
+        if not isinstance(self.model, Gtk.SingleSelection):
+            return False
+        self._suppress_selection_signal = True
+        try:
+            if not uuid:
+                self.model.set_selected(Gtk.INVALID_LIST_POSITION)
+                return False
+            for idx in range(self.store.get_n_items()):
+                row = self.store.get_item(idx)
+                item = row.get_item() if row is not None else None
+                if item is not None and getattr(item, 'uuid', None) == uuid:
+                    self.model.set_selected(idx)
+                    return True
+            self.model.set_selected(Gtk.INVALID_LIST_POSITION)
+            return False
+        finally:
+            self._suppress_selection_signal = False
+
+    def pick_row_at(self, x: float, y: float) -> Gtk.TreeListRow | None:
+        """Hit-test :attr:`view` at ``(x, y)`` and return the enclosing ``Gtk.TreeListRow``.
+
+        Walks up from ``view.pick(x, y, Gtk.PickFlags.DEFAULT)`` to a
+        ``Gtk.TreeExpander`` (falling back to checking the first child of a hit
+        ``cell``/``row`` widget so blank trailing space in a row still matches).
+
+        :param x: View-relative horizontal coordinate.
+        :param y: View-relative vertical coordinate.
+        :returns: Matching ``Gtk.TreeListRow``, or ``None`` if no row lies under ``(x, y)``.
+        """
+        cur = self.view.pick(x, y, Gtk.PickFlags.DEFAULT)
+        while cur is not None and cur is not self.view:
+            if isinstance(cur, Gtk.TreeExpander):
+                return cur.get_list_row()
+            css_name = cur.get_css_name()
+            if css_name == 'cell':
+                child = cur.get_first_child()
+                if isinstance(child, Gtk.TreeExpander):
+                    return child.get_list_row()
+            elif css_name == 'row':
+                cell = cur.get_first_child()
+                if cell is not None:
+                    child = cell.get_first_child()
+                    if isinstance(child, Gtk.TreeExpander):
+                        return child.get_list_row()
+            cur = cur.get_parent()
+        return None
 
     def toggle_all(self, expand: bool = True) -> None:
         """Expand or collapse all tree rows in the table.

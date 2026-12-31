@@ -13,7 +13,7 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Graphene', '1.0')
 gi.require_version('Gsk', '4.0')
 
-from gi.repository import Gdk, Gio, Graphene, Gsk, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GObject, Graphene, Gsk, Gtk  # noqa: E402
 
 from gtkdm.editor.model import (  # noqa: E402
     DESIGN_CANVAS_CSS_CLASS,
@@ -75,7 +75,7 @@ class DesignCanvas:
         canvas: Gtk.Fixed,
         context_menu: Gio.Menu,
         *,
-        on_selection_changed: Callable[[Item | None, Gtk.Widget | None], None] | None = None,
+        on_selection_changed: Callable[[Item | None, GObject.Object | None], None] | None = None,
         on_document_mutated: Callable[[], None] | None = None,
         on_add_widget_requested: Callable[..., Any] | None = None,
         snap: int = 8,
@@ -92,6 +92,7 @@ class DesignCanvas:
         self._root: Gtk.Widget | None = None
         self._selected_widget: Gtk.Widget | None = None
         self._selected_placeholder: DesignPlaceholder | None = None
+        self._selected_non_widget_uuid: str | None = None
         self._pending_selector_slot: SlotTarget | None = None
         self._active_popover: Gtk.Popover | None = None
         self._drag_target: _DragState | None = None
@@ -162,8 +163,12 @@ class DesignCanvas:
 
     @property
     def selected_uuid(self) -> str | None:
-        """Return the internal UUID of the currently selected document widget, or ``None``."""
-        if self._selected_widget is None or self._selected_placeholder is not None:
+        """Return the internal UUID of the currently selected document item, or ``None``."""
+        if self._selected_placeholder is not None:
+            return None
+        if self._selected_non_widget_uuid is not None:
+            return self._selected_non_widget_uuid
+        if self._selected_widget is None:
             return None
         return self._selected_widget.get_buildable_id()
 
@@ -180,8 +185,8 @@ class DesignCanvas:
         """Return the currently active canvas or widget popover, or ``None``."""
         return self._active_popover
 
-    def get_widget(self, item_uuid: str) -> Gtk.Widget | None:
-        """Look up a projected widget in the active projection by ``item_uuid``.
+    def get_widget(self, item_uuid: str) -> GObject.Object | None:
+        """Look up a projected object in the active projection by ``item_uuid``.
 
         :param item_uuid: Internal ``__<hex>`` item UUID.
         :returns: Projected widget/object, or ``None`` if not projected.
@@ -207,7 +212,9 @@ class DesignCanvas:
         if self._document is None:
             return
 
-        had_selection = self._selected_widget is not None
+        had_selection = (
+            self._selected_widget is not None or self._selected_non_widget_uuid is not None
+        )
         self._unmount_root()
 
         self._projection = CanvasProjection.from_document(self._document)
@@ -228,19 +235,24 @@ class DesignCanvas:
         self._apply_clear_selection()
 
     def select_uuid(self, item_uuid: str | None) -> bool:
-        """Select the projected widget corresponding to ``item_uuid``.
+        """Select the projected widget or non-widget ``GObject`` for ``item_uuid``.
 
         :param item_uuid: Internal ``__<hex>`` item UUID, or ``None`` to clear selection.
-        :returns: ``True`` if a projected widget was selected, ``False`` otherwise.
+        :returns: ``True`` if a projected object was selected, ``False`` otherwise.
         """
         if not item_uuid:
             self.clear_selection()
             return False
-        widget = self.get_widget(item_uuid)
-        if not isinstance(widget, Gtk.Widget):
-            return False
-        self.select_widget(widget)
-        return self._selected_widget is widget
+        obj = self.get_widget(item_uuid)
+        if isinstance(obj, Gtk.Widget):
+            self.select_widget(obj)
+            return self._selected_widget is obj
+        if obj is not None and self._document is not None:
+            item = self._document.get_item(item_uuid)
+            if item is not None:
+                self._apply_non_widget_selection(item, obj)
+                return True
+        return False
 
     def select_widget(self, target: Gtk.Widget | None) -> None:
         """Highlight ``target`` (or its nearest document-item ancestor) and notify listeners.
@@ -368,6 +380,19 @@ class DesignCanvas:
         """
         return self.canvas.pick(x, y, Gtk.PickFlags.INSENSITIVE)
 
+    def open_canvas_context_menu(self, x: float, y: float) -> Gtk.PopoverMenu:
+        """Open the context menu on :attr:`canvas` at canvas coordinates ``(x, y)``.
+
+        :param x: Canvas-relative horizontal coordinate.
+        :param y: Canvas-relative vertical coordinate.
+        :returns: The opened ``Gtk.PopoverMenu``.
+        """
+        self._dismiss_active_popover()
+        popover = Gtk.PopoverMenu.new_from_model(self.context_menu)
+        popover.add_css_class('popup-menu')
+        self._present_popover(popover, self.canvas, x, y)
+        return popover
+
     def open_widget_context_menu(self, target: Gtk.Widget, x: float, y: float) -> Gtk.PopoverMenu:
         """Select ``target`` and open the widget context menu at ``(x, y)``.
 
@@ -381,7 +406,6 @@ class DesignCanvas:
         """
         if target is not self._selected_widget:
             self.select_widget(target)
-        self._dismiss_active_popover()
         cx, cy = x, y
         if target is not self.canvas:
             pt = Graphene.Point()
@@ -389,10 +413,7 @@ class DesignCanvas:
             ok, out_pt = target.compute_point(self.canvas, pt)
             if ok:
                 cx, cy = out_pt.x, out_pt.y
-        popover = Gtk.PopoverMenu.new_from_model(self.context_menu)
-        popover.add_css_class('popup-menu')
-        self._present_popover(popover, self.canvas, cx, cy)
-        return popover
+        return self.open_canvas_context_menu(cx, cy)
 
     # --- Internal Helpers ---
 
@@ -409,6 +430,7 @@ class DesignCanvas:
             self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
             self._selected_widget = None
         self._selected_placeholder = None
+        self._selected_non_widget_uuid = None
         if self._root is not None:
             self.canvas.remove(self._root)
             self._root = None
@@ -421,12 +443,17 @@ class DesignCanvas:
 
     def _apply_clear_selection(self) -> None:
         """Clear selection state and notify listeners without altering cycle state."""
-        if self._selected_widget is None and self._selected_placeholder is None:
+        if (
+            self._selected_widget is None
+            and self._selected_placeholder is None
+            and self._selected_non_widget_uuid is None
+        ):
             return
         if self._selected_widget is not None:
             self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
             self._selected_widget = None
         self._selected_placeholder = None
+        self._selected_non_widget_uuid = None
         self._notify_selection_changed(None, None)
 
     def _apply_selection(self, widget: Gtk.Widget, item: Item) -> None:
@@ -435,6 +462,7 @@ class DesignCanvas:
             return
         if self._selected_widget is not None:
             self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
+        self._selected_non_widget_uuid = None
         self._selected_widget = widget
         self._selected_widget.add_css_class(SELECTED_CSS_CLASS)
         if isinstance(widget, DesignPlaceholder):
@@ -444,6 +472,18 @@ class DesignCanvas:
         else:
             self._selected_placeholder = None
             self._notify_selection_changed(item, widget)
+
+    def _apply_non_widget_selection(self, item: Item, obj: GObject.Object) -> None:
+        """Track a selected non-widget sibling ``GObject`` and notify listeners."""
+        self._reset_cycle()
+        if self._selected_non_widget_uuid == item.uuid:
+            return
+        if self._selected_widget is not None:
+            self._selected_widget.remove_css_class(SELECTED_CSS_CLASS)
+            self._selected_widget = None
+        self._selected_placeholder = None
+        self._selected_non_widget_uuid = item.uuid
+        self._notify_selection_changed(item, obj)
 
     def _collect_selectable_ancestors(self, target: Gtk.Widget) -> list[tuple[Gtk.Widget, Item]]:
         """Collect selectable placeholder and document-backed ``Gtk.Widget`` ancestors from ``target``."""
@@ -500,7 +540,7 @@ class DesignCanvas:
         if popover.get_parent() is not None:
             popover.unparent()
 
-    def _notify_selection_changed(self, item: Item | None, widget: Gtk.Widget | None) -> None:
+    def _notify_selection_changed(self, item: Item | None, widget: GObject.Object | None) -> None:
         """Forward selection updates to ``on_selection_changed`` if registered."""
         if self._on_selection_changed is not None:
             self._on_selection_changed(item, widget)
@@ -684,32 +724,35 @@ class DesignCanvas:
         x: float,
         y: float,
     ) -> None:
-        """Open context menu for current selection (if hit) or clicked leaf, else :class:`WidgetSelector`."""
+        """Select target (widget, placeholder, or empty canvas) and open ``context_menu``."""
         picked = self.pick_widget(x, y)
         if picked is not None and self._is_in_popover(picked):
             return
 
         if picked is None or picked is self.canvas or picked.has_css_class(DESIGN_CANVAS_CSS_CLASS):
+            self.clear_selection()
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-            self.open_widget_selector(x, y)
+            self.open_canvas_context_menu(x, y)
             return
 
         chain = self._collect_selectable_ancestors(picked)
         if not chain:
+            self.clear_selection()
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-            self.open_widget_selector(x, y)
+            self.open_canvas_context_menu(x, y)
             return
 
         chain_widgets = [w for w, _item in chain]
         if self._selected_widget is not None and self._selected_widget in chain_widgets:
-            target_widget = self._selected_widget
+            idx = chain_widgets.index(self._selected_widget)
+            target_widget, target_item = chain[idx]
         else:
-            target_widget = chain_widgets[0]
+            target_widget, target_item = chain[0]
 
         if isinstance(target_widget, DesignPlaceholder):
-            self._apply_selection(target_widget, chain[0][1])
+            self._apply_selection(target_widget, target_item)
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-            self.open_widget_selector(x, y, slot_target=target_widget.to_slot_target())
+            self.open_canvas_context_menu(x, y)
             return
 
         wx, wy = 0.0, 0.0
