@@ -13,12 +13,14 @@ from gtkdm.editor.inspector import MutationKind, PropertyInspector
 from gtkdm.editor.model import (
     Document,
     Item,
+    _new_uuid,
     is_free_positioned,
 )
 from gtkdm.editor.model.clipboard import (
     ClipboardPayloadError,
     ClipboardPort,
     InMemoryClipboard,
+    TOP_LEVEL_SIBLING_CLASSES,
     deserialize_clipboard_xml,
     plan_paste,
     serialize_item_to_clipboard_xml,
@@ -381,6 +383,23 @@ class MainWindow(Adw.ApplicationWindow):
         """Insert ``object_class`` via :class:`AddWidgetCommand` and refresh the canvas."""
         if self.document is None:
             self.new_design()
+        if parent_uuid is None and object_class in TOP_LEVEL_SIBLING_CLASSES:
+            item = Item(
+                uuid=_new_uuid(),
+                object_class=object_class,
+                id=obj_id,
+                properties=dict(properties or {}),
+            )
+            cmd = InsertSubtreeCommand(
+                self.document,
+                item,
+                parent_uuid=None,
+                description=f'Add {object_class}',
+            )
+            self.document.commands.push(cmd)
+            self.rebuild_canvas(select_uuid=item.uuid)
+            self._notify_state_changed()
+            return item
         if parent_uuid is None:
             slot = self.design_canvas.selected_slot_target
             if slot is not None:
@@ -760,6 +779,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_inspector_mutation(self, kind: MutationKind) -> None:
         """React to committed inspector mutations via :class:`MutationKind`."""
         if kind == MutationKind.TREE:
+            self.design_canvas.refresh_sibling_headers()
             self._refresh_document_tree()
         elif kind == MutationKind.REBUILD:
             select_uid = self.design_canvas.selected_uuid
@@ -787,6 +807,8 @@ class MainWindow(Adw.ApplicationWindow):
         saved_path = doc.save_to_file(path)
         if self.design_canvas.projection is not None:
             self.design_canvas.projection.root._display_path = str(saved_path)
+            for frame in self.design_canvas.projection.sibling_frames.values():
+                frame._display_path = str(saved_path)
         self._register_recent(saved_path)
         self._update_window_title()
         self._notify_state_changed()

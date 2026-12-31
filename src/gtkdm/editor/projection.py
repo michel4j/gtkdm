@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import gi
 
 gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
 
-from gi.repository import GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, GLib, GObject, Gtk  # noqa: E402
 
 from gtkdm import widgets as _gtkdm_widgets  # noqa: E402, F401
 from gtkdm.editor.model import (  # noqa: E402
@@ -20,7 +22,7 @@ from gtkdm.editor.model import (  # noqa: E402
 )
 from gtkdm.editor.widgets.mimic import MimicType  # noqa: E402
 from gtkdm.editor.widgets.placeholder import DesignPlaceholder  # noqa: E402, F401
-from gtkdm.editor.widgets.window import Root  # noqa: E402
+from gtkdm.editor.widgets.window import Root, SiblingFrame  # noqa: E402
 
 __all__ = [
     'CanvasProjection',
@@ -95,21 +97,97 @@ def _apply_root_scalar_properties(root_widget: Gtk.Widget, properties: dict[str,
     _sync_root_size_request(root_widget, properties)
 
 
-def _apply_design_layout_classes(item: Item, builder: Gtk.Builder) -> None:
+def _apply_design_layout_classes(item: Item, get_obj: Callable[[str], GObject.Object | None]) -> None:
     """Apply :data:`DESIGN_LAYOUT_CSS_CLASS` to projected free-positioned containers."""
     if is_free_positioned(item.object_class):
-        widget = builder.get_object(item.uuid)
+        widget = get_obj(item.uuid)
         if isinstance(widget, Gtk.Widget):
             widget.add_css_class(DESIGN_LAYOUT_CSS_CLASS)
     for child in item.children:
-        _apply_design_layout_classes(child, builder)
+        _apply_design_layout_classes(child, get_obj)
 
 
-def _collect_sibling_ids(item: Item, mapping: dict[str, str]) -> None:
-    """Record ``node.uuid -> node.id or node.uuid`` for a ``CANVAS_SIBLING`` subtree."""
-    mapping[item.uuid] = item.id or item.uuid
+def _collect_sibling_ids(
+    item: Item,
+    mapping: dict[str, str],
+    reverse: dict[str, str],
+) -> None:
+    """Record ``uuid <-> builder_id`` mappings for a ``CANVAS_SIBLING`` subtree."""
+    builder_id = item.id or item.uuid
+    mapping[item.uuid] = builder_id
+    reverse[builder_id] = item.uuid
     for child in item.children:
-        _collect_sibling_ids(child, mapping)
+        _collect_sibling_ids(child, mapping, reverse)
+
+
+def _sync_sibling_content_size(content: Gtk.Widget, properties: dict[str, str]) -> None:
+    """Sync positive ``width-request``/``height-request`` properties onto ``content``."""
+    cur_w, cur_h = content.get_size_request()
+    req_w, req_h = cur_w, cur_h
+
+    raw_w = properties.get('width-request')
+    if raw_w is not None:
+        try:
+            parsed_w = int(raw_w)
+            if parsed_w > 0:
+                req_w = parsed_w
+        except ValueError:
+            pass
+
+    raw_h = properties.get('height-request')
+    if raw_h is not None:
+        try:
+            parsed_h = int(raw_h)
+            if parsed_h > 0:
+                req_h = parsed_h
+        except ValueError:
+            pass
+
+    if (req_w, req_h) != (cur_w, cur_h):
+        content.set_size_request(req_w, req_h)
+
+
+def _wrap_sibling_widget(
+    item: Item,
+    obj: GObject.Object,
+    display_path: Path | None,
+) -> SiblingFrame | None:
+    """Wrap a non-root top-level ``Gtk.Widget`` inside a :class:`SiblingFrame`, if displayable."""
+    if not isinstance(obj, Gtk.Widget):
+        return None
+
+    frame = SiblingFrame(item.uuid, item.object_class, item.id)
+    if display_path is not None:
+        frame._display_path = str(display_path)
+
+    if isinstance(obj, Gtk.Popover):
+        if not isinstance(obj, Gtk.PopoverMenu):
+            child = obj.get_child()
+            if child is not None:
+                obj.set_child(None)
+                frame.set_child(child)
+        _sync_sibling_content_size(frame._content, item.properties)
+        return frame
+
+    if isinstance(obj, Gtk.Window):
+        if isinstance(obj, (Adw.Window, Adw.ApplicationWindow)):
+            child = obj.get_content()
+            if child is not None:
+                obj.set_content(None)
+                frame.set_child(child)
+        else:
+            child = obj.get_child()
+            if child is not None:
+                obj.set_child(None)
+                frame.set_child(child)
+        _sync_sibling_content_size(frame._content, item.properties)
+        return frame
+
+    if obj.get_parent() is None:
+        frame.set_child(obj)
+        return frame
+
+    return None
 
 
 @dataclass
@@ -120,11 +198,17 @@ class CanvasProjection:
     :param root: Root mimic widget corresponding to :attr:`Document.root`.
     :param sibling_ids: Fallback mapping from internal item UUID to ``Gtk.Builder`` ID
         for non-root sibling objects and descendants emitted in ``CANVAS_SIBLING`` mode.
+    :param builder_id_to_uuid: Reverse mapping from ``Gtk.Builder`` ID to internal item UUID
+        for non-root sibling objects and their descendants.
+    :param sibling_frames: Mapping from top-level sibling item UUID to its canvas
+        :class:`SiblingFrame` wrapper.
     """
 
     builder: Gtk.Builder
     root: Gtk.Widget
     sibling_ids: dict[str, str] = field(default_factory=dict)
+    builder_id_to_uuid: dict[str, str] = field(default_factory=dict)
+    sibling_frames: dict[str, SiblingFrame] = field(default_factory=dict)
 
     def get_widget(self, item_uuid: str) -> GObject.Object | None:
         """Look up a projected object in :attr:`builder` by its item UUID.
@@ -142,6 +226,34 @@ class CanvasProjection:
         if alias is not None:
             return self.builder.get_object(alias)
         return None
+
+    def get_canvas_widget(self, item_uuid: str) -> Gtk.Widget | None:
+        """Return the widget mounted on the design canvas for ``item_uuid``, if any.
+
+        Returns the enclosing :class:`SiblingFrame` for wrapped top-level siblings,
+        otherwise the projected ``Gtk.Widget`` (or ``None`` for non-widget objects).
+
+        :param item_uuid: Internal ``__<hex>`` item UUID.
+        :returns: Canvas widget representing ``item_uuid``, or ``None``.
+        """
+        frame = self.sibling_frames.get(item_uuid)
+        if frame is not None:
+            return frame
+        obj = self.get_widget(item_uuid)
+        return obj if isinstance(obj, Gtk.Widget) else None
+
+    def resolve_item_uuid(self, widget: Gtk.Widget) -> str | None:
+        """Resolve a live canvas widget or :class:`SiblingFrame` back to its item UUID.
+
+        :param widget: Projected widget or :class:`SiblingFrame`.
+        :returns: Internal ``__<hex>`` item UUID, or ``None`` if unmapped.
+        """
+        if isinstance(widget, SiblingFrame):
+            return widget.item_uuid
+        bid = widget.get_buildable_id() if hasattr(widget, 'get_buildable_id') else None
+        if not bid:
+            return None
+        return self.builder_id_to_uuid.get(bid, bid)
 
     @classmethod
     def from_document(cls, document: Document) -> CanvasProjection:
@@ -180,12 +292,27 @@ class CanvasProjection:
             root_widget._display_path = str(document.path)
 
         _apply_root_scalar_properties(root_widget, root_item.properties)
-        _apply_design_layout_classes(root_item, builder)
         sibling_ids: dict[str, str] = {}
+        builder_id_to_uuid: dict[str, str] = {}
         for obj in document.objects:
             if obj is not root_item:
-                _collect_sibling_ids(obj, sibling_ids)
-        return cls(builder=builder, root=root_widget, sibling_ids=sibling_ids)
+                _collect_sibling_ids(obj, sibling_ids, builder_id_to_uuid)
+
+        projection = cls(
+            builder=builder,
+            root=root_widget,
+            sibling_ids=sibling_ids,
+            builder_id_to_uuid=builder_id_to_uuid,
+        )
+        for obj in document.objects:
+            _apply_design_layout_classes(obj, projection.get_widget)
+            if obj is not root_item:
+                live_obj = projection.get_widget(obj.uuid)
+                if live_obj is not None:
+                    frame = _wrap_sibling_widget(obj, live_obj, document.path)
+                    if frame is not None:
+                        projection.sibling_frames[obj.uuid] = frame
+        return projection
 
 
 class ItemRow(GObject.Object):

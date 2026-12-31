@@ -992,6 +992,92 @@ class TestDesignCanvas(GtkTestCase):
             win.destroy()
             self.pump_events(50)
 
+    def test_sibling_frames_mount_cycle_drag_context_menu_and_persist_position(self) -> None:
+        """Top-level sibling widgets mount in ``SiblingFrame``s with cycling, drag, menu, and rebuild persistence."""
+        from gtkdm.editor.widgets.window import SiblingFrame
+        from gtkdm.widgets import DisplayMenu, DisplayMenuItem
+
+        _surface, _menu, design_canvas = self._make_canvas()
+        window = self._windows[-1]
+        initial_controllers = _surface.observe_controllers().get_n_items()
+
+        doc = Document.from_file(Path('examples/simple.ui'))
+        menu_item = doc.get_item_by_id('displaymenu1')
+        assert menu_item is not None
+        box_item = menu_item.children[0]
+        entry_item = box_item.children[0]
+
+        design_canvas.mount(doc)
+        window.present()
+        self.pump_events(150)
+
+        # SiblingFrame mounted without overlapping root and without stacking controllers
+        self.assertEqual(_surface.observe_controllers().get_n_items(), initial_controllers)
+        self.assertIn(menu_item.uuid, design_canvas.sibling_frames)
+        frame = design_canvas.sibling_frames[menu_item.uuid]
+        self.assertIsInstance(frame, SiblingFrame)
+        self.assertIs(frame.get_parent(), _surface)
+        self.assertIsInstance(design_canvas.get_widget(menu_item.uuid), DisplayMenu)
+        self.assertIs(design_canvas.projection.get_canvas_widget(menu_item.uuid), frame)
+        self.assertEqual(design_canvas.projection.resolve_item_uuid(frame), menu_item.uuid)
+
+        ok_r, root_bounds = design_canvas.root.compute_bounds(_surface)
+        ok_f, frame_bounds = frame.compute_bounds(_surface)
+        self.assertTrue(ok_r and ok_f)
+        self.assertGreaterEqual(frame_bounds.get_y(), root_bounds.get_y() + root_bounds.get_height())
+
+        # Click-cycling inside DisplayMenu: DisplayMenuItem -> GtkBox -> SiblingFrame -> None
+        entry_w = design_canvas.get_widget(entry_item.uuid)
+        assert isinstance(entry_w, DisplayMenuItem)
+        chain = design_canvas._collect_selectable_ancestors(entry_w)
+        self.assertEqual([item.uuid for _w, item in chain], [entry_item.uuid, box_item.uuid, menu_item.uuid])
+        self.assertIs(chain[2][0], frame)
+
+        # Header press selects SiblingFrame immediately and does NOT claim gesture (allows drag)
+        ok_h, h_bounds = frame._header.compute_bounds(_surface)
+        self.assertTrue(ok_h)
+        hx = h_bounds.get_x() + h_bounds.get_width() / 2.0
+        hy = h_bounds.get_y() + h_bounds.get_height() / 2.0
+        design_canvas._on_canvas_primary_press(design_canvas._primary_click, 1, hx, hy)
+        self.assertIs(design_canvas.selected_widget, frame)
+        self.assertEqual(design_canvas.selected_uuid, menu_item.uuid)
+        self.assertIsNone(design_canvas._press_pos)
+
+        # Child drag ignores SiblingFrame headers
+        design_canvas._on_child_drag_begin(design_canvas._child_drag, hx, hy)
+        self.assertIsNone(design_canvas._drag_target)
+
+        # Dragged user_position survives rebuild() and resets on mount() of a new document
+        frame.on_drag_update(frame.drag_controller_move, 60.0, 25.0)
+        dragged_pos = frame.user_position
+        self.assertIsNotNone(dragged_pos)
+        design_canvas.rebuild(select_uuid=menu_item.uuid)
+        self.pump_events(100)
+        rebuilt_frame = design_canvas.sibling_frames[menu_item.uuid]
+        self.assertEqual(rebuilt_frame.user_position, dragged_pos)
+        self.assertIs(design_canvas.selected_widget, rebuilt_frame)
+        self.assertTrue(rebuilt_frame.has_css_class(SELECTED_CSS_CLASS))
+
+        # Secondary-click on DisplayMenuItem selects it and opens context menu
+        design_canvas.clear_selection()
+        entry_w2 = design_canvas.get_widget(entry_item.uuid)
+        assert isinstance(entry_w2, Gtk.Widget)
+        ok_e, e_bounds = entry_w2.compute_bounds(_surface)
+        self.assertTrue(ok_e)
+        design_canvas._on_canvas_secondary_click(
+            design_canvas._secondary_click,
+            1,
+            e_bounds.get_x() + e_bounds.get_width() / 2.0,
+            e_bounds.get_y() + e_bounds.get_height() / 2.0,
+        )
+        self.assertEqual(design_canvas.selected_uuid, entry_item.uuid)
+        self.assertIsInstance(design_canvas.active_popover, Gtk.PopoverMenu)
+
+        # Mounting a fresh document clears saved sibling positions
+        design_canvas.mount(Document.new_empty())
+        self.assertEqual(design_canvas._sibling_positions, {})
+        self.assertEqual(design_canvas.sibling_frames, {})
+
 
 if __name__ == '__main__':
     unittest.main()

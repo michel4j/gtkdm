@@ -1214,6 +1214,40 @@ class TestContainerPlaceholdersAndSlots(unittest.TestCase):
                 f'Unexpected placeholder for {cls_name}',
             )
 
+    def test_canvas_xml_emits_placeholders_inside_top_level_sibling_containers(self) -> None:
+        """``to_canvas_xml()`` emits placeholders inside sibling containers; canonical XML omits them."""
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="DisplayMenu" id="menu1">
+    <child>
+      <object class="GtkBox" id="menu_box">
+        <property name="orientation">vertical</property>
+      </object>
+    </child>
+  </object>
+  <object class="GtkWindow">
+    <child>
+      <object class="Layout"/>
+    </child>
+  </object>
+</interface>
+"""
+        doc = Document.from_xml_string(xml)
+        canvas_xml = doc.to_canvas_xml('MimicGtkWindow')
+        placeholders = self._find_placeholders(canvas_xml)
+        self.assertEqual(len(placeholders), 3)
+        menu_box = doc.get_item_by_id('menu_box')
+        assert menu_box is not None
+        self.assertTrue(
+            all(
+                ph.find('./property[@name="parent-uuid"]').text == menu_box.uuid
+                for ph in placeholders
+            )
+        )
+        # Canonical XML never leaks editor-only placeholders
+        self.assertEqual(self._find_placeholders(doc.to_xml_string()), [])
+
 
 class TestDocumentSchemaVersioning(unittest.TestCase):
     """Verify editor ``Document`` schema version tracking, auto-migration on load, and forward-version errors."""

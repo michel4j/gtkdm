@@ -24,6 +24,7 @@ from gtkdm.editor.model import (  # noqa: E402
     SlotTarget,
     is_free_positioned,
 )
+from gtkdm.editor.model.clipboard import TOP_LEVEL_SIBLING_CLASSES  # noqa: E402
 from gtkdm.editor.model.commands import (  # noqa: E402
     MoveLayoutChildCommand,
     ResizeRootCommand,
@@ -32,12 +33,13 @@ from gtkdm.editor.model.commands import (  # noqa: E402
 from gtkdm.editor.projection import CanvasProjection  # noqa: E402
 from gtkdm.editor.widgets.editors import gallery  # noqa: E402
 from gtkdm.editor.widgets.placeholder import DesignPlaceholder  # noqa: E402
-from gtkdm.editor.widgets.window import Root, RootManager  # noqa: E402
+from gtkdm.editor.widgets.window import Root, RootManager, SiblingFrame  # noqa: E402
 
 __all__ = ['DesignCanvas']
 
 _DEFAULT_ROOT_X = 20
 _DEFAULT_ROOT_Y = 20
+_SIBLING_GAP = 24
 _DRAG_MOVE_THRESHOLD = 2.0
 
 
@@ -90,6 +92,8 @@ class DesignCanvas:
         self._document: Document | None = None
         self._projection: CanvasProjection | None = None
         self._root: Gtk.Widget | None = None
+        self._sibling_frames: dict[str, SiblingFrame] = {}
+        self._sibling_positions: dict[str, tuple[float, float]] = {}
         self._selected_widget: Gtk.Widget | None = None
         self._selected_placeholder: DesignPlaceholder | None = None
         self._selected_non_widget_uuid: str | None = None
@@ -147,6 +151,28 @@ class DesignCanvas:
         return self._root
 
     @property
+    def sibling_frames(self) -> dict[str, SiblingFrame]:
+        """Return a shallow copy of currently mounted top-level :class:`SiblingFrame`s."""
+        return dict(self._sibling_frames)
+
+    def refresh_sibling_headers(self) -> None:
+        """Update header labels of all mounted :class:`SiblingFrame`s from the active document."""
+        if self._document is None:
+            return
+        for uid, frame in self._sibling_frames.items():
+            item = self._document.get_item(uid)
+            if item is not None:
+                frame.update_header(item.id)
+
+    def _resolve_widget_uuid(self, widget: Gtk.Widget) -> str | None:
+        """Resolve ``widget`` (including :class:`SiblingFrame` and sibling descendants) to its UUID."""
+        if self._projection is not None:
+            return self._projection.resolve_item_uuid(widget)
+        if isinstance(widget, SiblingFrame):
+            return widget.item_uuid
+        return widget.get_buildable_id() if hasattr(widget, 'get_buildable_id') else None
+
+    @property
     def selected_widget(self) -> Gtk.Widget | None:
         """Return the currently selected projected widget or placeholder, or ``None``."""
         return self._selected_widget
@@ -172,7 +198,7 @@ class DesignCanvas:
             return self._selected_non_widget_uuid
         if self._selected_widget is None:
             return None
-        return self._selected_widget.get_buildable_id()
+        return self._resolve_widget_uuid(self._selected_widget)
 
     @property
     def selected_item(self) -> Item | None:
@@ -203,6 +229,7 @@ class DesignCanvas:
         :param document: Display document to project and render.
         :param select_uuid: Optional item UUID to select immediately after mounting.
         """
+        self._sibling_positions.clear()
         self._document = document
         self.rebuild(select_uuid=select_uuid)
 
@@ -220,6 +247,14 @@ class DesignCanvas:
         # Build the new projection before tearing down the live canvas so a
         # ProjectionError leaves the existing widget tree and selection intact.
         new_projection = CanvasProjection.from_document(self._document)
+        for uid, frame in self._sibling_frames.items():
+            if frame.user_position is not None:
+                self._sibling_positions[uid] = frame.user_position
+        self._sibling_positions = {
+            uid: pos
+            for uid, pos in self._sibling_positions.items()
+            if uid in new_projection.sibling_frames
+        }
         self._unmount_root()
 
         self._projection = new_projection
@@ -227,6 +262,24 @@ class DesignCanvas:
         self.canvas.put(self._root, _DEFAULT_ROOT_X, _DEFAULT_ROOT_Y)
         self._root.set_halign(Gtk.Align.CENTER)
         self._root.set_valign(Gtk.Align.CENTER)
+
+        _min_sz, nat_sz = self._root.get_preferred_size()
+        _req_w, req_h = self._root.get_size_request()
+        root_h = max(nat_sz.height, req_h, 200)
+        shelf_y = float(_DEFAULT_ROOT_Y + root_h + _SIBLING_GAP)
+        next_x = float(_DEFAULT_ROOT_X)
+        for uid, frame in new_projection.sibling_frames.items():
+            saved_pos = self._sibling_positions.get(uid)
+            if saved_pos is not None:
+                sx, sy = saved_pos
+                frame._user_position = (sx, sy)
+            else:
+                sx, sy = next_x, shelf_y
+                _f_min, f_nat = frame.get_preferred_size()
+                f_req_w, _f_req_h = frame.get_size_request()
+                next_x += max(f_nat.width, f_req_w, 160) + _SIBLING_GAP
+            self.canvas.put(frame, sx, sy)
+            self._sibling_frames[uid] = frame
 
         selected = False
         if select_uuid:
@@ -239,6 +292,15 @@ class DesignCanvas:
         self._reset_cycle()
         self._apply_clear_selection()
 
+    def _bring_enclosing_sibling_frame_to_front(self, widget: Gtk.Widget) -> None:
+        """Raise the :class:`SiblingFrame` owning ``widget``, if any."""
+        cur: Gtk.Widget | None = widget
+        while cur is not None and cur is not self.canvas:
+            if isinstance(cur, SiblingFrame):
+                cur.bring_to_front()
+                return
+            cur = cur.get_parent()
+
     def select_uuid(self, item_uuid: str | None) -> bool:
         """Select the projected widget or non-widget ``GObject`` for ``item_uuid``.
 
@@ -248,10 +310,18 @@ class DesignCanvas:
         if not item_uuid:
             self.clear_selection()
             return False
+        canvas_widget = (
+            self._projection.get_canvas_widget(item_uuid)
+            if self._projection is not None
+            else None
+        )
+        if canvas_widget is not None:
+            self.select_widget(canvas_widget)
+            if self._selected_widget is canvas_widget:
+                self._bring_enclosing_sibling_frame_to_front(canvas_widget)
+                return True
+            return False
         obj = self.get_widget(item_uuid)
-        if isinstance(obj, Gtk.Widget):
-            self.select_widget(obj)
-            return self._selected_widget is obj
         if obj is not None and self._document is not None:
             item = self._document.get_item(item_uuid)
             if item is not None:
@@ -294,7 +364,7 @@ class DesignCanvas:
         """
         if self._document is None or self._selected_widget is None:
             return False
-        uid = self._selected_widget.get_buildable_id()
+        uid = self.selected_uuid
         item = self._document.get_item(uid) if uid else None
         if item is None or item.parent is None or not is_free_positioned(item.parent.object_class):
             return False
@@ -481,6 +551,10 @@ class DesignCanvas:
             self._selected_widget = None
         self._selected_placeholder = None
         self._selected_non_widget_uuid = None
+        for frame in self._sibling_frames.values():
+            if frame.get_parent() is self.canvas:
+                self.canvas.remove(frame)
+        self._sibling_frames.clear()
         if self._root is not None:
             self.canvas.remove(self._root)
             self._root = None
@@ -521,7 +595,8 @@ class DesignCanvas:
             self._notify_selection_changed(item, parent_widget if isinstance(parent_widget, Gtk.Widget) else None)
         else:
             self._selected_placeholder = None
-            self._notify_selection_changed(item, widget)
+            live_obj = self.get_widget(item.uuid)
+            self._notify_selection_changed(item, live_obj if live_obj is not None else widget)
 
     def _apply_non_widget_selection(self, item: Item, obj: GObject.Object) -> None:
         """Track a selected non-widget sibling ``GObject`` and notify listeners."""
@@ -540,6 +615,7 @@ class DesignCanvas:
         if self._document is None:
             return []
         chain: list[tuple[Gtk.Widget, Item]] = []
+        seen_uuids: set[str] = set()
         cur: Gtk.Widget | None = target
         while cur is not None:
             if cur is self.canvas or cur.has_css_class(DESIGN_CANVAS_CSS_CLASS):
@@ -549,11 +625,13 @@ class DesignCanvas:
                 if parent_item is not None:
                     chain.append((cur, parent_item))
             else:
-                uid = cur.get_buildable_id() if hasattr(cur, 'get_buildable_id') else None
-                if uid:
+                uid = self._resolve_widget_uuid(cur)
+                if uid and uid not in seen_uuids:
                     item = self._document.get_item(uid)
                     if item is not None:
-                        chain.append((cur, item))
+                        seen_uuids.add(uid)
+                        resolved = self._sibling_frames.get(uid, cur)
+                        chain.append((resolved, item))
             cur = cur.get_parent()
         return chain
 
@@ -650,16 +728,23 @@ class DesignCanvas:
                 return True
         return False
 
-    def _is_in_root_header(self, widget: Gtk.Widget) -> bool:
-        """Return ``True`` if ``widget`` is inside the mimic root window title bar."""
+    def _find_header_owner(self, widget: Gtk.Widget) -> Gtk.Widget | None:
+        """Return the ``Root`` or :class:`SiblingFrame` owning the header under ``widget``, if any."""
         cur: Gtk.Widget | None = widget
         while cur is not None and cur is not self.canvas:
             if cur.has_css_class('root-window-header'):
-                return True
-            if cur is self._root:
-                return False
+                return self._root
+            if cur.has_css_class('sibling-frame-header'):
+                parent = cur.get_parent()
+                while parent is not None and parent is not self.canvas:
+                    if isinstance(parent, SiblingFrame):
+                        return parent
+                    parent = parent.get_parent()
+                return None
+            if cur is self._root or isinstance(cur, SiblingFrame):
+                return None
             cur = cur.get_parent()
-        return False
+        return None
 
     @staticmethod
     def _is_in_popover(widget: Gtk.Widget) -> bool:
@@ -761,10 +846,12 @@ class DesignCanvas:
             self._press_pos = None
             return
 
-        if picked is not None and self._is_in_root_header(picked):
-            self._press_pos = None
-            self.select_widget(self._root)
-            return
+        if picked is not None:
+            header_owner = self._find_header_owner(picked)
+            if header_owner is not None:
+                self._press_pos = None
+                self.select_widget(header_owner)
+                return
 
         self._press_pos = (x, y)
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
@@ -856,7 +943,7 @@ class DesignCanvas:
             return
 
         picked = self.pick_widget(start_x, start_y)
-        if picked is None or self._is_in_popover(picked) or self._is_in_root_header(picked):
+        if picked is None or self._is_in_popover(picked) or self._find_header_owner(picked) is not None:
             return
 
         chain = self._collect_selectable_ancestors(picked)
@@ -995,6 +1082,18 @@ class DesignCanvas:
 
         slot_target = self._pending_selector_slot or self.selected_slot_target
         self._pending_selector_slot = None
+
+        if spec.gtype_name in TOP_LEVEL_SIBLING_CLASSES:
+            created = self._on_add_widget_requested(spec.gtype_name, parent_uuid=None, layout=None)
+            if created is not None:
+                drop_x = float(snap_coord(canvas_x, self.snap))
+                drop_y = float(snap_coord(canvas_y, self.snap))
+                frame = self._sibling_frames.get(created.uuid)
+                if frame is not None:
+                    self._sibling_positions[created.uuid] = (drop_x, drop_y)
+                    frame._user_position = (drop_x, drop_y)
+                    self.canvas.move(frame, drop_x, drop_y)
+            return
 
         parent_uuid: str | None = None
         layout: dict[str, str] | None = None

@@ -145,6 +145,128 @@ class Root(Adw.Bin):
         self.set_child(child)
 
 
+class SiblingFrame(Adw.Bin):
+    """Draggable design-canvas container wrapping a top-level sibling ``Gtk.Widget``.
+
+    Hosts non-root top-level widgets such as ``DisplayMenu``, ``GtkPopover``,
+    ``GtkPopoverMenu``, secondary windows, or standalone widgets on the ``Gtk.Fixed``
+    design canvas without altering ``RootManager`` resize targeting.
+
+    :param item_uuid: Internal ``__<hex>`` UUID of the wrapped top-level :class:`Item`.
+    :param object_class: GType class name of the wrapped sibling object.
+    :param item_id: Optional user-facing XML ``id`` displayed in the frame header.
+    """
+
+    __gtype_name__ = 'GtkdmEditorSiblingFrame'
+
+    def __init__(
+        self,
+        item_uuid: str,
+        object_class: str,
+        item_id: str = '',
+        **kwargs,
+    ) -> None:
+        self.item_uuid: str = item_uuid
+        self.object_class: str = object_class
+        self.item_id: str = item_id
+        self._user_position: tuple[float, float] | None = None
+        self._content_ready: bool = False
+        super().__init__(**kwargs)
+        self.add_css_class('sibling-frame')
+
+        self._internal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._internal.add_css_class('internal-container')
+
+        self._header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._header.add_css_class('sibling-frame-header')
+
+        self._id_label = Gtk.Label(halign=Gtk.Align.START, css_classes=['name-label'])
+        self._class_label = Gtk.Label(halign=Gtk.Align.START, css_classes=['type-label'])
+        self._header.append(self._id_label)
+        self._header.append(self._class_label)
+
+        self._content = Adw.Bin(hexpand=True, vexpand=True)
+        self._content.add_css_class('sibling-frame-content')
+        self._content.add_css_class('gtkdm')
+
+        self._empty_hint = Gtk.Label(
+            label=f'Empty {object_class}',
+            css_classes=['dim-label', 'sibling-frame-empty'],
+        )
+
+        self._internal.append(self._header)
+        self._internal.append(self._content)
+
+        super().set_child(self._internal)
+        self._content_ready = True
+        self._content.set_child(self._empty_hint)
+        self.update_header(item_id)
+
+        self.drag_controller_move = Gtk.GestureDrag()
+        self.drag_controller_move.connect('drag-update', self.on_drag_update)
+        self._header.add_controller(self.drag_controller_move)
+
+        self.click_controller = Gtk.GestureClick()
+        self.click_controller.connect('pressed', self.on_header_clicked)
+        self._header.add_controller(self.click_controller)
+
+        self.set_size_request(140, -1)
+
+    @property
+    def user_position(self) -> tuple[float, float] | None:
+        """Return the last user-dragged ``(x, y)`` position on the canvas, if any."""
+        return self._user_position
+
+    def update_header(self, item_id: str) -> None:
+        """Refresh header labels to display ``item_id`` alongside :attr:`object_class`.
+
+        :param item_id: Updated XML ``id`` string (empty hides the ID label).
+        """
+        self.item_id = item_id
+        self._id_label.set_text(item_id)
+        self._id_label.set_visible(bool(item_id))
+        self._class_label.set_text(self.object_class)
+
+    def set_child(self, child: Gtk.Widget | None = None) -> None:
+        """Replace the content widget inside the frame, showing the empty hint for ``None``.
+
+        :param child: Widget to display inside the frame body, or ``None``.
+        """
+        if not self._content_ready:
+            super().set_child(child)
+            self._content_ready = True
+        else:
+            self._content.set_child(child if child is not None else self._empty_hint)
+
+    def get_child(self) -> Gtk.Widget | None:
+        """Return the content widget inside the frame body, or ``None`` if empty."""
+        current = self._content.get_child()
+        return None if current is self._empty_hint else current
+
+    def on_drag_update(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
+        """Drag this sibling frame across its parent ``Gtk.Fixed`` canvas."""
+        parent = self.get_parent()
+        if isinstance(parent, Gtk.Fixed):
+            bounds, alloc = self.compute_bounds(parent)
+            if bounds:
+                new_x = max(0.0, alloc.get_x() + offset_x)
+                new_y = max(0.0, alloc.get_y() + offset_y)
+                parent.move(self, new_x, new_y)
+                self._user_position = (float(new_x), float(new_y))
+
+    def on_header_clicked(self, _gesture: Gtk.GestureClick, _n_press: int, _x: float, _y: float) -> None:
+        """Raise this sibling frame to the front when its header bar is clicked."""
+        self.bring_to_front()
+
+    def bring_to_front(self) -> None:
+        """Move this sibling frame to the top of the parent ``Gtk.Fixed`` Z-order."""
+        parent = self.get_parent()
+        if isinstance(parent, Gtk.Fixed):
+            last_sibling = parent.get_last_child()
+            if last_sibling is not None and last_sibling is not self:
+                self.insert_after(parent, last_sibling)
+
+
 class RootManager:
     """Manages edge-resize gestures for :class:`Root` windows inside a ``Gtk.Fixed`` canvas."""
 

@@ -1546,6 +1546,119 @@ class TestTicket89DuplicateAndGuards(GtkTestCase):
         dup_action.activate(None)
         self.assertEqual(len(box.children), 2)
 
+    def test_top_level_sibling_projection_popover_menu_and_standalone_widget(self) -> None:
+        """``CanvasProjection`` wraps popovers/standalone widgets cleanly and omits non-widget GObjects."""
+        from gi.repository import Gtk
+        from gtkdm.editor.projection import CanvasProjection
+        from gtkdm.editor.widgets.window import SiblingFrame
+        from gtkdm.widgets import DisplayMenu
+
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="GtkAdjustment" id="adj1"/>
+  <object class="DisplayMenu" id="menu1">
+    <child>
+      <object class="GtkBox" id="menu_box"/>
+    </child>
+  </object>
+  <object class="GtkPopoverMenu" id="popmenu1"/>
+  <object class="GtkBox" id="standalone_box">
+    <child>
+      <object class="GtkLabel" id="standalone_lbl">
+        <property name="label">Standalone</property>
+      </object>
+    </child>
+  </object>
+  <object class="GtkWindow">
+    <child>
+      <object class="Layout"/>
+    </child>
+  </object>
+</interface>
+"""
+        doc = Document.from_xml_string(xml)
+        adj = doc.get_item_by_id('adj1')
+        menu = doc.get_item_by_id('menu1')
+        menu_box = doc.get_item_by_id('menu_box')
+        popmenu = doc.get_item_by_id('popmenu1')
+        standalone = doc.get_item_by_id('standalone_box')
+        standalone_lbl = doc.get_item_by_id('standalone_lbl')
+        assert adj and menu and menu_box and popmenu and standalone and standalone_lbl
+
+        proj = CanvasProjection.from_document(doc)
+
+        # Non-widget GObject stays off-canvas
+        self.assertNotIn(adj.uuid, proj.sibling_frames)
+        self.assertIsNone(proj.get_canvas_widget(adj.uuid))
+        self.assertIsInstance(proj.get_widget(adj.uuid), Gtk.Adjustment)
+
+        # DisplayMenu wrapped in SiblingFrame while get_widget() returns live DisplayMenu
+        self.assertIn(menu.uuid, proj.sibling_frames)
+        self.assertIsInstance(proj.sibling_frames[menu.uuid], SiblingFrame)
+        self.assertIsInstance(proj.get_widget(menu.uuid), DisplayMenu)
+        self.assertIs(proj.get_canvas_widget(menu.uuid), proj.sibling_frames[menu.uuid])
+        self.assertEqual(proj.resolve_item_uuid(proj.sibling_frames[menu.uuid]), menu.uuid)
+        self.assertEqual(proj.resolve_item_uuid(proj.get_widget(menu_box.uuid)), menu_box.uuid)
+
+        # GtkPopoverMenu gets a SiblingFrame without detaching its internal ScrolledWindow
+        self.assertIn(popmenu.uuid, proj.sibling_frames)
+        pm_obj = proj.get_widget(popmenu.uuid)
+        assert isinstance(pm_obj, Gtk.PopoverMenu)
+        self.assertIsNotNone(pm_obj.get_child())
+
+        # Standalone GtkBox wrapped cleanly without duplicate selection-chain entries
+        self.assertIn(standalone.uuid, proj.sibling_frames)
+        sb_frame = proj.sibling_frames[standalone.uuid]
+        self.assertIs(sb_frame.get_child(), proj.get_widget(standalone.uuid))
+
+    def test_add_display_menu_rename_header_children_undo_redo_and_duplicate(self) -> None:
+        """Adding ``DisplayMenu`` creates a canvas sibling with live ID rename, children, undo/redo, duplicate, delete."""
+        from gtkdm.editor.widgets.window import SiblingFrame
+        from gtkdm.widgets import DisplayMenu
+
+        _app, win = self._make_app_window()
+        win.new_design()
+        self.pump_events(100)
+
+        # 1. Add DisplayMenu -> routed to top-level sibling and mounted in SiblingFrame
+        menu_item = win.add_widget('DisplayMenu', obj_id='menu_a')
+        assert menu_item is not None
+        self.assertIsNone(menu_item.parent)
+        self.assertIn(menu_item, win.document.objects)
+        self.assertIn(menu_item.uuid, win.design_canvas.sibling_frames)
+        frame = win.design_canvas.sibling_frames[menu_item.uuid]
+        self.assertIsInstance(frame, SiblingFrame)
+        self.assertIs(win.design_canvas.selected_widget, frame)
+        self.assertIsInstance(win.inspector._widget, DisplayMenu)
+
+        # 2. Renaming XML ID updates SiblingFrame header immediately
+        win.object_id.set_text('menu_renamed')
+        win.object_id.emit('apply')
+        self.assertEqual(menu_item.id, 'menu_renamed')
+        self.assertEqual(frame.item_id, 'menu_renamed')
+        self.assertEqual(frame._id_label.get_text(), 'menu_renamed')
+
+        # 3. Adding child GtkBox inside DisplayMenu populates the SiblingFrame
+        box_item = win.add_widget('GtkBox', parent_uuid=menu_item.uuid, obj_id='menu_box')
+        assert box_item is not None
+        self.assertIs(win.design_canvas.sibling_frames[menu_item.uuid].get_child(), win.design_canvas.get_widget(box_item.uuid))
+
+        # 4. Duplicate and delete DisplayMenu with undo/redo
+        win.design_canvas.select_uuid(menu_item.uuid)
+        dup = win.duplicate_selected()
+        assert dup is not None
+        self.assertIsNone(dup.parent)
+        self.assertIn(dup.uuid, win.design_canvas.sibling_frames)
+        self.assertTrue(win.delete_selected())
+        self.assertNotIn(dup.uuid, win.design_canvas.sibling_frames)
+        self.assertTrue(win.undo())
+        self.assertIn(dup.uuid, win.design_canvas.sibling_frames)
+        self.assertTrue(win.undo())
+        self.assertNotIn(dup.uuid, win.design_canvas.sibling_frames)
+        self.assertTrue(win.redo())
+        self.assertIn(dup.uuid, win.design_canvas.sibling_frames)
+
 
 if __name__ == '__main__':
     unittest.main()

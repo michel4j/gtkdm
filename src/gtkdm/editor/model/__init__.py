@@ -191,6 +191,7 @@ CONTAINER_SPECS: dict[str, ContainerSpec] = {
     'GtkNotebook': ContainerSpec(free_positioned=False, max_children=None, ordered=True, placeholder_mode=PlaceholderMode.NONE),
     'GtkOverlay': ContainerSpec(free_positioned=False, max_children=None, ordered=True, placeholder_mode=PlaceholderMode.NONE),
     'DisplayMenu': ContainerSpec(free_positioned=False, max_children=None, ordered=True, placeholder_mode=PlaceholderMode.NONE),
+    'GtkPopover': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.NONE),
     # Two-child containers
     'GtkPaned': ContainerSpec(free_positioned=False, max_children=2, placeholder_mode=PlaceholderMode.PANED),
     # Single-child containers
@@ -604,7 +605,7 @@ def _emit_item_xml(
     _emit_children_xml(obj_el, item.children, mode=mode, doc=doc, canvas_id_map=canvas_id_map)
 
     # 4b. Editor-only placeholders (canvas projection only, never canonical export)
-    if mode is _XmlEmitMode.CANVAS_DESCENDANT:
+    if mode is not _XmlEmitMode.CANONICAL:
         _emit_container_placeholders_xml(obj_el, item, doc)
 
     # 5. <signal> elements (omitted on canvas export)
@@ -1692,7 +1693,7 @@ class Document:
             if obj is primary_root:
                 _emit_canvas_root_xml(interface, obj, root_class, doc=self, canvas_id_map=canvas_id_map)
             else:
-                _emit_item_xml(interface, obj, mode=_XmlEmitMode.CANVAS_SIBLING, canvas_id_map=canvas_id_map)
+                _emit_item_xml(interface, obj, mode=_XmlEmitMode.CANVAS_SIBLING, doc=self, canvas_id_map=canvas_id_map)
 
         tree = ElementTree.ElementTree(interface)
         ElementTree.indent(tree, space='  ')

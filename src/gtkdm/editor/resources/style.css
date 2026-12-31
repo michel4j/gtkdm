@@ -180,3 +180,29 @@ popover.popup-selector .tools {
     border: 1px solid rgb(0 0 0 / 15%);
     background: rgb(0 0 0 / 15%);
 }
+
+.sibling-frame {
+    background-color: var(--popover-bg-color, var(--window-bg-color));
+    border: 1px dashed color-mix(in srgb, var(--view-fg-color) 35%, transparent);
+    border-radius: 6px;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 20%);
+}
+
+.sibling-frame-header {
+    background-color: color-mix(in srgb, var(--view-fg-color) 8%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 50%, transparent);
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+    padding: 4px 8px;
+}
+
+.sibling-frame-content {
+    padding: 6px;
+    border-bottom-left-radius: 5px;
+    border-bottom-right-radius: 5px;
+}
+
+.sibling-frame-empty {
+    padding: 8px 12px;
+    font-style: italic;
+}
