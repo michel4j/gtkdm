@@ -13,6 +13,7 @@ from gtkdm.editor.inspector import MutationKind, PropertyInspector
 from gtkdm.editor.model import (
     Document,
     Item,
+    is_free_positioned,
 )
 from gtkdm.editor.model.clipboard import (
     ClipboardPayloadError,
@@ -210,12 +211,19 @@ class MainWindow(Adw.ApplicationWindow):
             if popover.get_parent() is not None:
                 popover.unparent()
 
+    @staticmethod
+    def _unparent_closed_tree_popover(popover: Gtk.Popover) -> bool:
+        """Unparent a closed hierarchy-tree ``Gtk.PopoverMenu`` after action dispatch."""
+        if popover.get_parent() is not None:
+            popover.unparent()
+        return GLib.SOURCE_REMOVE
+
     def _on_tree_popover_closed(self, popover: Gtk.Popover) -> None:
-        """Unparent a closed hierarchy-tree popover so it does not leak as a stray child."""
+        """Defer unparenting a closed hierarchy-tree menu so GTK 4 actions still dispatch."""
         if self._active_tree_popover is popover:
             self._active_tree_popover = None
         if popover.get_parent() is not None:
-            popover.unparent()
+            GLib.idle_add(self._unparent_closed_tree_popover, popover, priority=GLib.PRIORITY_HIGH)
 
     def _on_tree_secondary_click(
         self,
@@ -491,8 +499,13 @@ class MainWindow(Adw.ApplicationWindow):
             return True
         cur = self.get_focus()
         while cur is not None:
-            if isinstance(cur, (Gtk.Editable, Gtk.TextView, Gtk.Popover)):
+            if isinstance(cur, (Gtk.Editable, Gtk.TextView)):
                 return True
+            if isinstance(cur, Gtk.Popover):
+                # Allow context-menu GtkModelButton focus while its action dispatches
+                # synchronously after Popover::closed.
+                if not (isinstance(cur, Gtk.PopoverMenu) and cur.has_css_class('popup-menu')):
+                    return True
             cur = cur.get_parent()
         return False
 
@@ -590,6 +603,15 @@ class MainWindow(Adw.ApplicationWindow):
 
         selected_uuid = self.design_canvas.selected_uuid
         slot_target = self.design_canvas.selected_slot_target
+        if slot_target is not None:
+            target_item = doc.get_item(slot_target.parent_uuid)
+        else:
+            target_item = doc.resolve_target_container(selected_uuid)
+        if target_item is not None and is_free_positioned(target_item.object_class):
+            free_pos = self.design_canvas.consume_context_paste_point(target_item.uuid)
+        else:
+            self.design_canvas.consume_context_paste_point('')
+            free_pos = None
         cancellable = self._clipboard_cancellable
 
         def _on_clipboard_read(text: str | None, is_custom_mime: bool) -> None:
@@ -614,6 +636,7 @@ class MainWindow(Adw.ApplicationWindow):
                     subtree,
                     selected_uuid=selected_uuid,
                     slot_target=slot_target,
+                    free_pos=free_pos,
                 )
             except ClipboardPayloadError as err:
                 self.show_toast(str(err))

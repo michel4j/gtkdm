@@ -887,6 +887,111 @@ class TestDesignCanvas(GtkTestCase):
         self.assertIsNone(design_canvas.selected_uuid)
         self.assertEqual(events[-1], (None, None))
 
+    def test_canvas_context_menu_paste_uses_snapped_cursor_and_clears_on_close(self) -> None:
+        """Canvas menu Paste places at snapped cursor coords; dismiss/tree/Ctrl+V step by (+16, +16)."""
+        from gi.repository import GLib
+        from gtkdm.editor.app import Application
+        from gtkdm.editor.model.clipboard import InMemoryClipboard
+
+        class _DeferredClipboard(InMemoryClipboard):
+            """In-memory clipboard delivering ``read_async`` on a later idle tick."""
+
+            def read_async(self, callback, cancellable=None) -> None:
+                def _deliver() -> bool:
+                    InMemoryClipboard.read_async(self, callback, cancellable=cancellable)
+                    return False
+
+                GLib.idle_add(_deliver)
+
+        def _find_paste_button(widget: Gtk.Widget) -> Gtk.Widget | None:
+            if widget.get_css_name() == 'modelbutton' and widget.get_property('text') == 'Paste':
+                return widget
+            child = widget.get_first_child()
+            while child is not None:
+                found = _find_paste_button(child)
+                if found is not None:
+                    return found
+                child = child.get_next_sibling()
+            return None
+
+        deferred_cb = _DeferredClipboard()
+        app = Application()
+        app.set_application_id('ca.lightsource.gtkdm.editor.test_context_paste')
+        app.register()
+        app.activate()
+        self.pump_events(150)
+        win = app.window
+        assert win is not None
+        if win._clipboard_changed_id is not None:
+            win.clipboard.disconnect(win._clipboard_changed_id)
+        win.clipboard = deferred_cb
+        win._clipboard_changed_id = deferred_cb.connect_changed(win._notify_state_changed)
+        try:
+            win.new_design(child_class='Layout')
+            self.pump_events(150)
+            doc = win.document
+            assert doc is not None
+            layout = doc.root.children[0]
+            src = doc.add_child(
+                layout.uuid,
+                'GtkLabel',
+                properties={'label': 'Source'},
+                obj_id='src_lbl',
+                layout={'transform': 'translate(16, 16)'},
+            )
+            win.rebuild_canvas(select_uuid=src.uuid)
+            win.copy_selected()
+            app.sync_actions()
+            self.pump_events(150)
+
+            layout_w = win.design_canvas.get_widget(layout.uuid)
+            assert isinstance(layout_w, Gtk.Widget)
+
+            # 1. Right-click Layout at (101, 43) relative to layout -> click real Paste modelbutton
+            popover = win.design_canvas.open_widget_context_menu(layout_w, 101.0, 43.0)
+            self.pump_events(100)
+            paste_btn = _find_paste_button(popover)
+            self.assertIsNotNone(paste_btn)
+            assert paste_btn is not None
+            paste_btn.activate()
+            self.pump_events(150)
+
+            self.assertEqual(len(layout.children), 2)
+            pasted1 = layout.children[-1]
+            self.assertEqual(pasted1.layout.get('transform'), 'translate(104, 40)')
+            # Pending coordinates are consumed after single use
+            self.assertIsNone(win.design_canvas.consume_context_paste_point(layout.uuid))
+
+            # 2. Right-click Layout at (200, 120), then dismiss popover without clicking Paste
+            popover2 = win.design_canvas.open_widget_context_menu(layout_w, 200.0, 120.0)
+            self.pump_events(50)
+            popover2.popdown()
+            self.pump_events(100)
+
+            # Subsequent Ctrl+V / paste() must NOT reuse stale (200, 120); steps (+16, +16) from (16, 16)
+            win.design_canvas.select_uuid(layout.uuid)
+            win.paste()
+            self.pump_events(150)
+            self.assertEqual(len(layout.children), 3)
+            pasted2 = layout.children[-1]
+            self.assertEqual(pasted2.layout.get('transform'), 'translate(32, 32)')
+
+            # 3. Right-clicking the hierarchy tree menu never sets canvas coords -> steps (+16, +16)
+            tree_popover = win.open_tree_context_menu(10.0, 10.0)
+            self.pump_events(100)
+            win.design_canvas.select_uuid(layout.uuid)
+            tree_paste = _find_paste_button(tree_popover)
+            self.assertIsNotNone(tree_paste)
+            assert tree_paste is not None
+            tree_paste.activate()
+            self.pump_events(150)
+            self.assertEqual(len(layout.children), 4)
+            pasted3 = layout.children[-1]
+            self.assertEqual(pasted3.layout.get('transform'), 'translate(48, 48)')
+        finally:
+            win.destroy()
+            self.pump_events(50)
+
 
 if __name__ == '__main__':
     unittest.main()

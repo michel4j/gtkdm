@@ -50,6 +50,7 @@ __all__ = [
     'TOP_LEVEL_SIBLING_CLASSES',
     'deserialize_clipboard_xml',
     'plan_paste',
+    'sanitize_layout_for_target',
     'serialize_item_to_clipboard_xml',
 ]
 
@@ -206,17 +207,34 @@ def _iter_subtree(item: Item) -> Iterator[Item]:
         yield from _iter_subtree(child)
 
 
-def _clean_layout_for_target(layout: dict[str, str], target_class: str) -> None:
-    """Strip layout keys incompatible with ``target_class`` in place."""
-    if is_free_positioned(target_class):
-        for key in _GRID_LAYOUT_KEYS:
-            layout.pop(key, None)
-    elif target_class == 'GtkGrid':
-        layout.pop('transform', None)
-    else:
-        layout.pop('transform', None)
-        for key in _GRID_LAYOUT_KEYS:
-            layout.pop(key, None)
+def sanitize_layout_for_target(item: Item, target_parent_class: str | None) -> None:
+    """Strip ``<layout>`` keys on ``item`` that are incompatible with ``target_parent_class``.
+
+    Free-positioned targets (``Layout``, ``GtkFixed``) keep only ``'transform'``.
+    ``GtkGrid`` keeps only ``'column'``, ``'row'``, ``'column-span'``, and ``'row-span'``.
+    All other containers and top-level objects (``None``) clear ``item.layout``.
+    Only ``item.layout`` is modified; descendant layouts are preserved.
+
+    :param item: Detached or cloned root :class:`Item` whose parent kind changed.
+    :param target_parent_class: Destination container class name, or ``None`` for top-level.
+    """
+    if target_parent_class is None:
+        item.layout.clear()
+        return
+    if is_free_positioned(target_parent_class):
+        if 'transform' in item.layout:
+            transform = item.layout['transform']
+            item.layout.clear()
+            item.layout['transform'] = transform
+        else:
+            item.layout.clear()
+        return
+    if target_parent_class == 'GtkGrid':
+        for key in list(item.layout):
+            if key not in _GRID_LAYOUT_KEYS:
+                item.layout.pop(key, None)
+        return
+    item.layout.clear()
 
 
 def serialize_item_to_clipboard_xml(item: Item) -> str:
@@ -380,6 +398,7 @@ def plan_paste(
             if is_selected_sibling_top_level and selected_item is not None
             else None
         )
+        sanitize_layout_for_target(cloned, None)
         return (cloned, None, top_index)
 
     if slot_target is not None:
@@ -406,18 +425,18 @@ def plan_paste(
 
     spec = CONTAINER_SPECS.get(target.object_class)
     index: int | None = None
-    _clean_layout_for_target(cloned.layout, target.object_class)
+    sanitize_layout_for_target(cloned, target.object_class)
 
     if is_free_positioned(target.object_class):
         if free_pos is not None:
             sx = snap_coord(free_pos[0], 8)
             sy = snap_coord(free_pos[1], 8)
         else:
-            sx, sy = doc.next_free_position(target.uuid, subtree.layout)
+            sx, sy = doc.next_free_position(target.uuid, cloned.layout)
         cloned.layout['transform'] = f'translate({sx}, {sy})'
     elif target.object_class == 'GtkGrid':
-        col_span = max(1, _parse_nonneg_int(subtree.layout.get('column-span'), 1))
-        row_span = max(1, _parse_nonneg_int(subtree.layout.get('row-span'), 1))
+        col_span = max(1, _parse_nonneg_int(cloned.layout.get('column-span'), 1))
+        row_span = max(1, _parse_nonneg_int(cloned.layout.get('row-span'), 1))
         if (
             slot_target is not None
             and slot_target.grid_column is not None
@@ -434,6 +453,15 @@ def plan_paste(
             )
             if overlaps:
                 col_span, row_span = 1, 1
+            cur_cols, cur_rows = doc.get_grid_dimensions(target.uuid)
+            req_cols = col + col_span
+            req_rows = row + row_span
+            if req_cols > cur_cols or req_rows > cur_rows:
+                doc.set_grid_dimensions(
+                    target.uuid,
+                    columns=max(cur_cols, req_cols),
+                    rows=max(cur_rows, req_rows),
+                )
         else:
             col, row = doc.next_unoccupied_grid_footprint(
                 target.uuid,
