@@ -1,9 +1,11 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="UTF-8"?>
 <interface>
   <requires lib="gtk" version="4.0" />
   <requires lib="gtkdm" version="2.0" />
   <object class="GtkWindow">
     <property name="title">Simulated Beamline (SIM1)</property>
+    <property name="default-width">536</property>
+    <property name="default-height">584</property>
     <child>
       <object class="GtkBox">
         <property name="orientation">vertical</property>
@@ -101,7 +103,6 @@
                         <property name="spacing">10</property>
                         <child>
                           <object class="GtkFrame">
-                            <property name="label-xalign">0.05000000074505806</property>
                             <property name="hexpand">True</property>
                             <child>
                               <object class="GtkBox">
@@ -147,13 +148,14 @@
                               <object class="TextLabel">
                                 <property name="bold">True</property>
                                 <property name="text">Optics &amp; Monochromator</property>
+                                <property name="xalign">0</property>
                               </object>
                             </child>
                           </object>
                         </child>
                         <child>
                           <object class="GtkFrame">
-                            <property name="label-xalign">0.05000000074505806</property>
+                            <property name="label-xalign">0.0</property>
                             <property name="hexpand">True</property>
                             <child>
                               <object class="GtkBox">
@@ -186,6 +188,7 @@
                               <object class="TextLabel">
                                 <property name="bold">True</property>
                                 <property name="text">Goniometer</property>
+                                <property name="xalign">0</property>
                               </object>
                             </child>
                           </object>
@@ -194,7 +197,7 @@
                     </child>
                     <child>
                       <object class="GtkFrame">
-                        <property name="label-xalign">0.05000000074505806</property>
+                        <property name="label-xalign">0.0</property>
                         <child>
                           <object class="GtkBox">
                             <property name="spacing">8</property>
@@ -277,13 +280,15 @@
                           <object class="TextLabel">
                             <property name="bold">True</property>
                             <property name="text">Detector &amp; Beamstop</property>
+                            <property name="xalign">0</property>
+                            <property name="halign">start</property>
                           </object>
                         </child>
                       </object>
                     </child>
                     <child>
                       <object class="GtkFrame">
-                        <property name="label-xalign">0.05000000074505806</property>
+                        <property name="label-xalign">0.0</property>
                         <child>
                           <object class="GtkGrid">
                             <property name="row-spacing">4</property>
@@ -447,6 +452,7 @@
                             <property name="bold">True</property>
                             <property name="monospace">True</property>
                             <property name="text">Eiger 4M Detector Status (SIM1:EIG)</property>
+                            <property name="xalign">0</property>
                           </object>
                         </child>
                       </object>
@@ -509,7 +515,7 @@
                     <property name="margin-end">10</property>
                     <child>
                       <object class="GtkFrame">
-                        <property name="label-xalign">0.05000000074505806</property>
+                        <property name="label-xalign">0.0</property>
                         <child>
                           <object class="GtkGrid">
                             <property name="row-spacing">6</property>
@@ -518,6 +524,8 @@
                             <property name="margin-bottom">8</property>
                             <property name="margin-start">8</property>
                             <property name="margin-end">8</property>
+                            <property name="row-homogeneous">true</property>
+                            <property name="valign">start</property>
                             <child>
                               <object class="TextLabel">
                                 <property name="text">Count</property>
@@ -743,7 +751,7 @@
                     </child>
                     <child>
                       <object class="GtkFrame">
-                        <property name="label-xalign">0.05000000074505806</property>
+                        <property name="label-xalign">0.0</property>
                         <child>
                           <object class="GtkGrid">
                             <property name="row-spacing">6</property>
@@ -752,6 +760,8 @@
                             <property name="margin-bottom">8</property>
                             <property name="margin-start">8</property>
                             <property name="margin-end">8</property>
+                            <property name="row-homogeneous">true</property>
+                            <property name="valign">start</property>
                             <child>
                               <object class="TextLabel">
                                 <property name="text">Feedback</property>

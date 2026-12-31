@@ -1,4 +1,4 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="UTF-8"?>
 <interface>
   <requires lib="gtk" version="4.0" />
   <requires lib="gtkdm" version="2.0" />
@@ -17,6 +17,9 @@
         <property name="margin-bottom">12</property>
         <property name="margin-start">12</property>
         <property name="margin-end">12</property>
+        <style>
+          <class name="gtkdm" />
+        </style>
         <child>
           <object class="GtkGrid">
             <property name="hexpand">True</property>
@@ -27,6 +30,7 @@
                 <property name="font_size">3</property>
                 <property name="text">{P}{C}</property>
                 <property name="xalign">0</property>
+                <property name="font-size">2</property>
                 <layout>
                   <property name="column">0</property>
                   <property name="row">1</property>
@@ -58,13 +62,15 @@
           </object>
         </child>
         <child>
-          <object class="GtkSeparator">
-            </object>
+          <object class="GtkSeparator" />
         </child>
         <child>
           <object class="GtkGrid">
             <property name="hexpand">True</property>
             <property name="row_homogeneous">True</property>
+            <style>
+              <class name="gtkdm-table" />
+            </style>
             <child>
               <object class="TextLabel">
                 <property name="hexpand">True</property>
@@ -485,14 +491,10 @@
                 </layout>
               </object>
             </child>
-            <style>
-              <class name="gtkdm-table" />
-            </style>
           </object>
         </child>
         <child>
-          <object class="GtkSeparator">
-            </object>
+          <object class="GtkSeparator" />
         </child>
         <child>
           <object class="GtkBox">
@@ -521,9 +523,6 @@
             </child>
           </object>
         </child>
-        <style>
-          <class name="gtkdm" />
-        </style>
       </object>
     </child>
   </object>

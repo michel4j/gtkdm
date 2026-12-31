@@ -45,6 +45,12 @@ $colors: (
 	frame, notebook {
 		border-radius: $border-radius;
 	}
+	frame {
+		padding: 3px;
+		background-color: var(--card-bg-color);
+	  	color: var(--card-fg-color);
+  		border: 1px solid var(--card-shade-color);
+	}
 	.tiny {
 		entry {
 			min-height: $tiny-btn-size;
