@@ -13,6 +13,7 @@ __all__ = [
     'AddWidgetCommand',
     'Command',
     'CommandStack',
+    'InsertSubtreeCommand',
     'MoveLayoutChildCommand',
     'RemoveWidgetCommand',
     'ReparentWidgetCommand',
@@ -48,6 +49,16 @@ class Command(ABC):
     @abstractmethod
     def undo(self) -> None:
         """Reverse this mutation on the document."""
+
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Optional item UUID to select after undoing this command."""
+        return None
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Optional item UUID to select after redoing this command."""
+        return None
 
 
 class CommandStack:
@@ -167,6 +178,76 @@ class AddWidgetCommand(Command):
         """Remove the previously added child item from the document."""
         if self.created_item is not None:
             self.document.remove_item(self.created_item.uuid)
+
+
+class InsertSubtreeCommand(Command):
+    """Atomically insert a detached :class:`Item` subtree into a container or top-level list.
+
+    Supports both child insertion (``parent_uuid`` set) and non-root top-level sibling
+    insertion into :attr:`Document.objects` (``parent_uuid=None``). Undo removes the
+    inserted subtree root; redo re-inserts the exact same :class:`Item` instance at the
+    recorded position.
+
+    :param document: Target display document.
+    :param item: Detached :class:`Item` subtree to insert.
+    :param parent_uuid: Destination container UUID, or ``None`` for top-level sibling insertion.
+    :param index: Optional insertion index within ``parent.children`` or ``document.objects``.
+    :param description: Optional human-readable command description.
+    :param prev_selection_uuid: Optional UUID to prefer selecting after undo.
+    """
+
+    def __init__(
+        self,
+        document: Document,
+        item: Item,
+        parent_uuid: str | None = None,
+        *,
+        index: int | None = None,
+        description: str = '',
+        prev_selection_uuid: str | None = None,
+    ) -> None:
+        self.document = document
+        self.item = item
+        self.parent_uuid = parent_uuid
+        self.index = index
+        self.prev_selection_uuid = prev_selection_uuid
+        self._actual_index: int | None = index
+        self.description = description or f'Insert {item.object_class}'
+
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Prefer ``prev_selection_uuid`` if present, else ``parent_uuid``, else ``document.root.uuid``."""
+        if self.prev_selection_uuid and self.document.get_item(self.prev_selection_uuid) is not None:
+            return self.prev_selection_uuid
+        if self.parent_uuid and self.document.get_item(self.parent_uuid) is not None:
+            return self.parent_uuid
+        if self.document.objects:
+            return self.document.root.uuid
+        return None
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Select the re-inserted subtree root item after redo."""
+        return self.item.uuid
+
+    def execute(self) -> None:
+        """Insert :attr:`item` at its container or top-level position and record the actual index."""
+        if self.parent_uuid is None:
+            self.document.insert_top_level(self.item, index=self._actual_index)
+            self._actual_index = self.document.objects.index(self.item)
+        else:
+            self.document.insert_existing_child(self.parent_uuid, self.item, index=self._actual_index)
+            parent = self.document._require_item(self.parent_uuid, label='parent')
+            self._actual_index = parent.children.index(self.item)
+
+    def undo(self) -> None:
+        """Remove :attr:`item` from its container or top-level list, saving its index for redo."""
+        if self.parent_uuid is None:
+            _removed, old_index = self.document.remove_top_level(self.item.uuid)
+            self._actual_index = old_index
+        else:
+            _removed, _parent, old_index = self.document.remove_item(self.item.uuid)
+            self._actual_index = old_index
 
 
 class RemoveWidgetCommand(Command):

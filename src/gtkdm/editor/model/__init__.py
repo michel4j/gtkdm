@@ -18,6 +18,13 @@ import uuid
 import xml.etree.ElementTree as ElementTree
 
 from gtkdm.editor.model.commands import CommandStack, snap_coord
+from gtkdm.editor.model.refs import (
+    MULTI_ID_REF_PROPERTIES,
+    SINGLE_ID_REF_PROPERTIES,
+    WIDGET_REF_PROPERTIES,
+    clone_subtree,
+    resolve_ids_and_remap,
+)
 from gtkdm.migrations import (
     CURRENT_SCHEMA_VERSION,
     SCHEMA_LIB,
@@ -45,19 +52,25 @@ __all__ = [
     'DocumentParseError',
     'EDITOR_CSS_CLASSES',
     'Item',
+    'MULTI_ID_REF_PROPERTIES',
     'PANED_SLOT_NAMES',
     'PlaceholderMode',
     'ROOT_WIDGET_CSS_CLASS',
     'ROOT_WINDOW_CSS_CLASS',
     'SCHEMA_LIB',
     'SELECTED_CSS_CLASS',
+    'SINGLE_ID_REF_PROPERTIES',
     'SlotTarget',
     'UnsupportedSchemaVersionError',
+    'WIDGET_REF_PROPERTIES',
+    'WINDOW_CLASSES',
+    'clone_subtree',
     'get_container_spec',
     'is_container',
     'is_free_positioned',
     'is_ordered_container',
     'normalize_styles',
+    'resolve_ids_and_remap',
 ]
 
 SELECTED_CSS_CLASS: str = 'design-selected'
@@ -105,12 +118,13 @@ def normalize_styles(styles: Sequence[str]) -> list[str]:
 
 _BlueprintRunner = Callable[[Sequence[str], bytes | None], bytes]
 
-_WINDOW_CLASSES = frozenset({
+WINDOW_CLASSES: frozenset[str] = frozenset({
     'GtkWindow',
     'GtkApplicationWindow',
     'AdwWindow',
     'AdwApplicationWindow',
 })
+_WINDOW_CLASSES = WINDOW_CLASSES
 
 
 class DocumentParseError(ValueError):
@@ -403,6 +417,7 @@ def _emit_children_xml(
     mode: _XmlEmitMode,
     skip_named: bool = False,
     doc: Document | None = None,
+    canvas_id_map: dict[str, str] | None = None,
 ) -> None:
     """Serialize ``children`` under ``obj_el`` preserving property/child wrapper tags."""
     for child in children:
@@ -414,7 +429,7 @@ def _emit_children_xml(
         else:
             wrapper_attrs = {'type': child.child_name} if child.child_name else {}
             wrapper_el = ElementTree.SubElement(obj_el, 'child', wrapper_attrs)
-        _emit_item_xml(wrapper_el, child, mode=mode, doc=doc)
+        _emit_item_xml(wrapper_el, child, mode=mode, doc=doc, canvas_id_map=canvas_id_map)
 
 
 def _emit_placeholder_xml(
@@ -527,13 +542,21 @@ def _emit_canvas_root_xml(
     root_class: str,
     *,
     doc: Document | None = None,
+    canvas_id_map: dict[str, str] | None = None,
 ) -> None:
     """Serialize :attr:`Document.root` as a mimic canvas root without mutating ``item``."""
     obj_el = ElementTree.SubElement(parent_el, 'object', {'class': root_class, 'id': item.uuid})
     prop_el = ElementTree.SubElement(obj_el, 'property', {'name': 'type_name'})
     prop_el.text = item.object_class
     _emit_style_and_layout_xml(obj_el, item)
-    _emit_children_xml(obj_el, item.children, mode=_XmlEmitMode.CANVAS_DESCENDANT, skip_named=True, doc=doc)
+    _emit_children_xml(
+        obj_el,
+        item.children,
+        mode=_XmlEmitMode.CANVAS_DESCENDANT,
+        skip_named=True,
+        doc=doc,
+        canvas_id_map=canvas_id_map,
+    )
     _emit_container_placeholders_xml(obj_el, item, doc)
 
 
@@ -543,6 +566,7 @@ def _emit_item_xml(
     *,
     mode: _XmlEmitMode = _XmlEmitMode.CANONICAL,
     doc: Document | None = None,
+    canvas_id_map: dict[str, str] | None = None,
 ) -> None:
     """Serialize ``item`` under ``parent_el`` in canonical XML order."""
     if mode is _XmlEmitMode.CANVAS_DESCENDANT:
@@ -563,13 +587,21 @@ def _emit_item_xml(
         if extra:
             prop_attrs.update(extra)
         prop_el = ElementTree.SubElement(obj_el, 'property', prop_attrs)
-        prop_el.text = value
+        if (
+            canvas_id_map
+            and mode is not _XmlEmitMode.CANONICAL
+            and prop_name.replace('_', '-') in SINGLE_ID_REF_PROPERTIES
+        ):
+            ref = value.strip()
+            prop_el.text = canvas_id_map.get(ref, value)
+        else:
+            prop_el.text = value
 
     # 2. <style> and 3. <layout>
     _emit_style_and_layout_xml(obj_el, item)
 
     # 4. Children in item.children order
-    _emit_children_xml(obj_el, item.children, mode=mode, doc=doc)
+    _emit_children_xml(obj_el, item.children, mode=mode, doc=doc, canvas_id_map=canvas_id_map)
 
     # 4b. Editor-only placeholders (canvas projection only, never canonical export)
     if mode is _XmlEmitMode.CANVAS_DESCENDANT:
@@ -983,14 +1015,103 @@ class Document:
         :returns: Unoccupied ``(column, row)`` coordinates.
         :raises KeyError: If ``item_uuid`` is unknown.
         """
-        cols, rows = self.get_grid_dimensions(item_uuid)
-        occupied = self.grid_occupied_cells(item_uuid)
+        return self.next_unoccupied_grid_footprint(item_uuid, col_span=1, row_span=1)
+
+    def next_unoccupied_grid_footprint(
+        self,
+        grid_uuid: str,
+        col_span: int = 1,
+        row_span: int = 1,
+    ) -> tuple[int, int]:
+        """Return the first row-major ``(column, row)`` fitting ``col_span × row_span``.
+
+        Expands ``columns`` if ``col_span`` exceeds the current column count, and expands
+        ``rows`` if the footprint overflows or no current row has room.
+
+        :param grid_uuid: Grid container UUID.
+        :param col_span: Horizontal span in cells (clamped to ``>= 1``).
+        :param row_span: Vertical span in cells (clamped to ``>= 1``).
+        :returns: Unoccupied top-left ``(column, row)`` coordinates.
+        :raises KeyError: If ``grid_uuid`` is unknown.
+        """
+        cs = max(1, int(col_span))
+        rs = max(1, int(row_span))
+        cols, rows = self.get_grid_dimensions(grid_uuid)
+        if cs > cols:
+            cols = cs
+            self.set_grid_dimensions(grid_uuid, columns=cols)
+        occupied = self.grid_occupied_cells(grid_uuid)
         for r in range(rows):
-            for c in range(cols):
-                if (c, r) not in occupied:
+            for c in range(cols - cs + 1):
+                if all(
+                    (cc, rr) not in occupied
+                    for rr in range(r, r + rs)
+                    for cc in range(c, c + cs)
+                ):
+                    if r + rs > rows:
+                        self.set_grid_dimensions(grid_uuid, rows=r + rs)
                     return (c, r)
-        self.set_grid_dimensions(item_uuid, rows=rows + 1)
+        self.set_grid_dimensions(grid_uuid, rows=rows + rs)
         return (0, rows)
+
+    def next_free_position(
+        self,
+        parent_uuid: str,
+        source_layout: dict[str, str],
+        *,
+        snap: int = 8,
+        step: int = 16,
+    ) -> tuple[int, int]:
+        """Compute a snapped, non-colliding ``(x, y)`` position inside a free-positioned parent.
+
+        Starts at snapped ``(x + step, y + step)`` when ``'transform'`` is present in
+        ``source_layout``, otherwise ``(0, 0)``. Steps by ``(+step, +step)`` while any
+        unnamed sibling occupies that exact snapped coordinate.
+
+        :param parent_uuid: Free-positioned container UUID.
+        :param source_layout: Layout dictionary of the source item being duplicated/pasted.
+        :param snap: Grid spacing in pixels.
+        :param step: Collision-stepping offset in pixels per iteration.
+        :returns: Snapped unoccupied ``(x, y)`` coordinate pair.
+        :raises KeyError: If ``parent_uuid`` is unknown.
+        """
+        parent = self._require_item(parent_uuid, label='parent')
+        effective_step = max(1, int(step))
+        if 'transform' in source_layout:
+            raw_x, raw_y = self.parse_translate(source_layout.get('transform'))
+            sx = snap_coord(raw_x + effective_step, snap)
+            sy = snap_coord(raw_y + effective_step, snap)
+        else:
+            sx, sy = (0, 0)
+
+        occupied: set[tuple[int, int]] = set()
+        for sibling in parent.children:
+            if sibling.child_name is not None:
+                continue
+            if 'transform' in sibling.layout:
+                ox, oy = self.parse_translate(sibling.layout.get('transform'))
+            else:
+                ox, oy = (0.0, 0.0)
+            occupied.add((snap_coord(ox, snap), snap_coord(oy, snap)))
+
+        while (sx, sy) in occupied:
+            sx = snap_coord(sx + effective_step, snap)
+            sy = snap_coord(sy + effective_step, snap)
+        return (sx, sy)
+
+    def first_free_paned_slot(self, parent_uuid: str) -> str | None:
+        """Return the first unoccupied ``GtkPaned`` slot name, or ``None`` if full.
+
+        :param parent_uuid: ``GtkPaned`` container UUID.
+        :returns: ``'start-child'``, ``'end-child'``, or ``None``.
+        :raises KeyError: If ``parent_uuid`` is unknown.
+        """
+        parent = self._require_item(parent_uuid, label='parent')
+        occupied = _occupied_paned_slots(parent)
+        for slot in PANED_SLOT_NAMES:
+            if slot not in occupied:
+                return slot
+        return None
 
     def _check_container_accepts_child(
         self,
@@ -1050,6 +1171,36 @@ class Document:
             if item.id == xml_id:
                 return item
         return None
+
+    def existing_ids(self) -> set[str]:
+        """Return the set of all non-empty XML ``id`` attributes registered in this document.
+
+        :returns: Set of occupied XML ``id`` strings.
+        """
+        return {node.id for node in self.registry.values() if node.id}
+
+    def is_protected_root(self, item: Item) -> bool:
+        """Return ``True`` if ``item`` is :attr:`root` or belongs to :data:`WINDOW_CLASSES`.
+
+        :param item: Item node to check.
+        :returns: Whether ``item`` must not be copied, cut, duplicated, or deleted.
+        """
+        if item.object_class in WINDOW_CLASSES:
+            return True
+        if not self.objects:
+            return False
+        return item is self.root
+
+    def can_accept_child(self, parent_uuid: str) -> bool:
+        """Return ``True`` if ``parent_uuid`` is a registered container with remaining capacity.
+
+        :param parent_uuid: Candidate parent container UUID.
+        :returns: ``True`` when the item exists and can accept another child.
+        """
+        item = self.registry.get(parent_uuid)
+        if item is None:
+            return False
+        return _has_container_capacity(item)
 
     def set_id(self, item_uuid: str, new_id: str) -> None:
         """Update the user-facing XML ``id`` of ``item_uuid``, enforcing non-empty uniqueness.
@@ -1211,6 +1362,96 @@ class Document:
         item.parent = None
         self._unregister_subtree(item)
         return (item, old_parent, old_index)
+
+    def insert_top_level(self, item: Item, index: int | None = None) -> None:
+        """Insert a detached non-window :class:`Item` subtree into :attr:`objects`.
+
+        :param item: Detached non-window :class:`Item` subtree to insert.
+        :param index: Target index in :attr:`objects`, or ``None`` to insert before :attr:`root`.
+        :raises ValueError: If ``item`` is parented, is a window class, or has duplicate UUID/ID.
+        """
+        if item.parent is not None:
+            raise ValueError(f'Item {item.uuid!r} is already attached to a parent')
+        if item.object_class in WINDOW_CLASSES:
+            raise ValueError(f'Cannot insert window class {item.object_class!r} as top-level sibling')
+        self._validate_subtree_for_register(item)
+
+        if index is None:
+            pos = self.objects.index(self.root) if self.objects else 0
+        else:
+            pos = max(0, min(int(index), len(self.objects)))
+        self.objects.insert(pos, item)
+        self._register_subtree(item)
+        self._init_editor_slots_for_subtree(item)
+
+    def remove_top_level(self, item_uuid: str) -> tuple[Item, int]:
+        """Remove a non-root, non-window top-level :class:`Item` from :attr:`objects`.
+
+        :param item_uuid: UUID of the top-level sibling object to remove.
+        :returns: Tuple of ``(removed_item, old_index)``.
+        :raises KeyError: If ``item_uuid`` is unknown.
+        :raises ValueError: If ``item_uuid`` is not top-level, is :attr:`root`, or is a window class.
+        """
+        item = self._require_item(item_uuid)
+        if item.parent is not None:
+            raise ValueError(f'Item {item_uuid!r} is not a top-level object')
+        if self.is_protected_root(item):
+            raise ValueError(f'Cannot remove protected root object {item_uuid!r}')
+        old_index = self.objects.index(item)
+        self.objects.pop(old_index)
+        self._unregister_subtree(item)
+        return (item, old_index)
+
+    def prepare_duplicate(self, item_uuid: str) -> tuple[Item, str | None, int | None]:
+        """Clone ``item_uuid``, resolve colliding IDs/refs, and compute sibling placement.
+
+        Strictly targets ``source.parent`` (or :attr:`objects` for non-root top-level
+        siblings) and never walks up to an ancestor container.
+
+        :param item_uuid: UUID of the item to duplicate.
+        :returns: Tuple of ``(cloned_item, parent_uuid_or_none, insertion_index_or_none)``.
+        :raises KeyError: If ``item_uuid`` is unknown.
+        :raises ValueError: If ``item_uuid`` is protected or its parent container is full.
+        """
+        source = self._require_item(item_uuid)
+        if self.is_protected_root(source):
+            raise ValueError(f'Cannot duplicate protected root object {item_uuid!r}')
+
+        cloned = clone_subtree(source, clear_root_slot=True)
+        resolve_ids_and_remap(cloned, self.existing_ids(), clear_dangling_external=False)
+
+        if source.parent is None:
+            return (cloned, None, self.objects.index(source) + 1)
+
+        parent = source.parent
+        if not self.can_accept_child(parent.uuid):
+            raise ValueError(f'Container {parent.object_class!r} is at capacity')
+
+        spec = CONTAINER_SPECS.get(parent.object_class)
+        index: int | None = None
+        if is_free_positioned(parent.object_class):
+            nx, ny = self.next_free_position(parent.uuid, source.layout)
+            cloned.layout['transform'] = f'translate({nx}, {ny})'
+        elif parent.object_class == 'GtkGrid':
+            col_span = max(1, _parse_nonneg_int(source.layout.get('column-span'), 1))
+            row_span = max(1, _parse_nonneg_int(source.layout.get('row-span'), 1))
+            col, row = self.next_unoccupied_grid_footprint(
+                parent.uuid,
+                col_span=col_span,
+                row_span=row_span,
+            )
+            cloned.layout['column'] = str(col)
+            cloned.layout['row'] = str(row)
+        elif spec is not None and spec.placeholder_mode is PlaceholderMode.PANED:
+            slot = self.first_free_paned_slot(parent.uuid)
+            if slot is None:
+                raise ValueError(f'Container {parent.object_class!r} is at capacity')
+            cloned.child_name = slot
+            cloned.is_property_child = True
+        elif is_ordered_container(parent.object_class):
+            index = parent.children.index(source) + 1
+
+        return (cloned, parent.uuid, index)
 
     def reparent_item(
         self,
@@ -1422,11 +1663,16 @@ class Document:
         """
         interface = _build_interface_element(self.requires)
         primary_root = self.root
+        canvas_id_map = {
+            node.id: node.uuid
+            for node in self._iter_subtree(primary_root)
+            if node.id
+        }
         for obj in self.objects:
             if obj is primary_root:
-                _emit_canvas_root_xml(interface, obj, root_class, doc=self)
+                _emit_canvas_root_xml(interface, obj, root_class, doc=self, canvas_id_map=canvas_id_map)
             else:
-                _emit_item_xml(interface, obj, mode=_XmlEmitMode.CANVAS_SIBLING)
+                _emit_item_xml(interface, obj, mode=_XmlEmitMode.CANVAS_SIBLING, canvas_id_map=canvas_id_map)
 
         tree = ElementTree.ElementTree(interface)
         ElementTree.indent(tree, space='  ')

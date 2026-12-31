@@ -15,6 +15,8 @@ import math
 import re
 from typing import Any
 
+from gtkdm.editor.model.refs import WIDGET_REF_PROPERTIES
+
 __all__ = [
     'ADJUSTMENT_LOWER_LIMIT',
     'ADJUSTMENT_UPPER_LIMIT',
@@ -75,14 +77,6 @@ PV_PROPERTIES: frozenset[str] = frozenset({
 
 MACRO_PROPERTIES: frozenset[str] = frozenset({'macros'})
 COLOR_SEQ_PROPERTIES: frozenset[str] = frozenset({'colors'})
-WIDGET_REF_PROPERTIES: frozenset[str] = frozenset({
-    'widgets',
-    'menu',
-    'frame',
-    'mnemonic-widget',
-    'hadjustment',
-    'vadjustment',
-})
 
 EXCLUDED_EDITOR_PROPERTIES: frozenset[str] = frozenset({
     'template',

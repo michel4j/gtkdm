@@ -1269,5 +1269,283 @@ class TestTicket88MainWindowAndTree(GtkTestCase):
         self.assertEqual(selected_tree_row.get_item().uuid, lbl_item.uuid)
 
 
+class TestTicket89DuplicateAndGuards(GtkTestCase):
+    """Verify Ticket #89 Duplicate end-to-end, action enablement, undo/redo hints, and focus guards."""
+
+    def tearDown(self) -> None:
+        reset_channel_factory()
+        super().tearDown()
+
+    def _make_app_window(self, xml: str | None = None):
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+        from gtkdm.editor.app import Application
+        from gtkdm.editor.main_window import MainWindow
+
+        Adw.init()
+        app = Application()
+        win = MainWindow(application=app, on_state_changed=app.sync_actions)
+        app.window = win
+        self._windows.append(win)
+        if xml is not None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                ui_path = Path(tmpdir) / 'design.ui'
+                ui_path.write_text(xml, encoding='utf-8')
+                win.load_design(ui_path)
+        else:
+            win.new_design(child_class='GtkBox')
+        win.present()
+        app.sync_actions()
+        self.pump_events(150)
+        return app, win
+
+    def test_duplicate_subtree_flushes_inspector_and_honors_undo_redo_hints(self) -> None:
+        """``duplicate_selected`` flushes pending ID edit, clones with remapped refs, and hints undo/redo."""
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="GtkWindow">
+    <child>
+      <object class="GtkBox" id="root_box">
+        <child>
+          <object class="GtkBox" id="card">
+            <child>
+              <object class="GtkEntry" id="entry_1"/>
+            </child>
+            <child>
+              <object class="GtkLabel" id="lbl">
+                <property name="mnemonic-widget">entry_1</property>
+                <property name="label">Name</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="after"/>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
+"""
+        app, win = self._make_app_window(xml)
+        card = win.document.get_item_by_id('card')
+        root_box = win.document.get_item_by_id('root_box')
+        assert card is not None and root_box is not None
+
+        win.design_canvas.select_uuid(card.uuid)
+        self.pump_events(100)
+
+        # Pending Inspector flush must run before cloning; test both flush() call and committed ID
+        flushed: list[bool] = []
+        orig_flush = win.inspector.flush
+
+        def _spy_flush() -> None:
+            flushed.append(True)
+            orig_flush()
+
+        win.inspector.flush = _spy_flush  # type: ignore[method-assign]
+        win.inspector.object_id.set_text('panel')
+        win.inspector.object_id.emit('apply')
+        flushed.clear()
+
+        dup = win.duplicate_selected()
+        self.assertTrue(flushed, 'duplicate_selected must call inspector.flush()')
+        self.assertIsNotNone(dup)
+        assert dup is not None
+
+        # Source got rename; clone suffixed and inserted at index 1
+        self.assertEqual(card.id, 'panel')
+        self.assertEqual(dup.id, 'panel_1')
+        self.assertEqual(root_box.children[1].uuid, dup.uuid)
+        self.assertEqual(win.design_canvas.selected_uuid, dup.uuid)
+
+        # Internal mnemonic-widget remapped to cloned entry_2
+        dup_entry, dup_lbl = dup.children
+        self.assertEqual(dup_entry.id, 'entry_2')
+        self.assertEqual(dup_lbl.properties['mnemonic-widget'], 'entry_2')
+
+        # Undo removes duplicate and restores selection to original card
+        self.assertTrue(win.undo())
+        self.assertIsNone(win.document.get_item(dup.uuid))
+        self.assertEqual(win.design_canvas.selected_uuid, card.uuid)
+
+        # Redo re-inserts exact instance and re-selects duplicate
+        self.assertTrue(win.redo())
+        self.assertIs(root_box.children[1], dup)
+        self.assertEqual(win.design_canvas.selected_uuid, dup.uuid)
+
+        # Duplicate accelerator registered
+        self.assertEqual(app.get_accels_for_action('app.duplicate'), ['<Control>d'])
+
+    def test_duplicate_top_level_sibling_and_enablement_matrix(self) -> None:
+        """``app.duplicate`` enables for non-root top-level siblings and disables for protected/full targets."""
+        from gi.repository import Gtk
+        from gtkdm.editor.widgets.placeholder import DesignPlaceholder
+
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="GtkAdjustment" id="adj1">
+    <property name="lower">0</property>
+    <property name="upper">10</property>
+  </object>
+  <object class="GtkWindow">
+    <child>
+      <object class="GtkBox" id="box1">
+        <child>
+          <object class="GtkFrame" id="frm">
+            <child>
+              <object class="GtkLabel" id="only_child">
+                <property name="label">Full</property>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
+"""
+        app, win = self._make_app_window(xml)
+        dup_action = app.lookup_action('duplicate')
+        self.assertIsNotNone(dup_action)
+        assert dup_action is not None
+
+        adj = win.document.get_item_by_id('adj1')
+        only_child = win.document.get_item_by_id('only_child')
+        box = win.document.get_item_by_id('box1')
+        assert adj is not None and only_child is not None and box is not None
+
+        # Empty selection -> disabled
+        win.design_canvas.clear_selection()
+        self.assertFalse(dup_action.get_enabled())
+
+        # Document.root -> disabled
+        win.design_canvas.select_uuid(win.document.root.uuid)
+        self.assertFalse(dup_action.get_enabled())
+
+        # Child of full GtkFrame -> disabled
+        win.design_canvas.select_uuid(only_child.uuid)
+        self.assertFalse(dup_action.get_enabled())
+
+        # DesignPlaceholder -> disabled (empty_box emits DEFAULT_LINEAR_SLOTS placeholders)
+        empty_box = win.add_widget('GtkBox', parent_uuid=box.uuid, obj_id='empty_box')
+        assert empty_box is not None
+        box_w = win.design_canvas.get_widget(empty_box.uuid)
+        assert isinstance(box_w, Gtk.Box)
+        child_w = box_w.get_first_child()
+        placeholder = None
+        while child_w is not None:
+            if isinstance(child_w, DesignPlaceholder):
+                placeholder = child_w
+                break
+            child_w = child_w.get_next_sibling()
+        self.assertIsNotNone(placeholder)
+        win.design_canvas.select_widget(placeholder)
+        self.assertFalse(dup_action.get_enabled())
+
+        # Non-root top-level sibling GtkAdjustment -> enabled & duplicates in place
+        win.design_canvas.select_uuid(adj.uuid)
+        # Programmatic select_uuid does not steal GTK focus from Gallery's SearchEntry
+        win.set_focus(None)
+        self.pump_events(50)
+        self.assertTrue(dup_action.get_enabled())
+        self.assertFalse(win.is_text_input_focused())
+
+        dup_action.activate(None)
+        self.assertEqual(len(win.document.objects), 3)
+        dup_adj = win.document.objects[1]
+        self.assertEqual(dup_adj.object_class, 'GtkAdjustment')
+        self.assertEqual(dup_adj.id, 'adj1_1')
+        self.assertEqual(win.design_canvas.selected_uuid, dup_adj.uuid)
+
+        self.assertTrue(win.undo())
+        self.assertEqual([o.uuid for o in win.document.objects], [adj.uuid, win.document.root.uuid])
+        self.assertEqual(win.design_canvas.selected_uuid, adj.uuid)
+
+        self.assertTrue(win.redo())
+        self.assertEqual(win.design_canvas.selected_uuid, dup_adj.uuid)
+
+    def test_focus_guard_blocks_ctrl_d_in_inputs_popovers_and_dialogs(self) -> None:
+        """``app.duplicate`` is ignored when focus is in an entry, text view, popover, or modal dialog."""
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw, Gtk
+
+        app, win = self._make_app_window()
+        box = win.document.root.children[0]
+        lbl = win.add_widget('GtkLabel', parent_uuid=box.uuid, properties={'label': 'Item'}, obj_id='item1')
+        assert lbl is not None
+        win.design_canvas.select_uuid(lbl.uuid)
+        self.pump_events(100)
+
+        dup_action = app.lookup_action('duplicate')
+        assert dup_action is not None
+
+        # 1. Focus inside Inspector Adw.EntryRow (object_id) blocks duplicate
+        win.inspector.object_id.grab_focus()
+        self.pump_events(50)
+        self.assertTrue(win.is_text_input_focused())
+        dup_action.activate(None)
+        self.assertEqual(len(box.children), 1)
+
+        # 2. Context menu open allows duplicate even while focus was in EntryRow
+        popover = win.open_tree_context_menu(20.0, 10.0)
+        self.pump_events(50)
+        self.assertTrue(win.is_context_menu_open())
+        self.assertFalse(win.is_text_input_focused())
+        popover.popdown()
+        self.pump_events(100)
+
+        # Re-select lbl cleanly
+        win.design_canvas.select_uuid(lbl.uuid)
+        self.pump_events(50)
+
+        # 3. Focus inside Gtk.TextView blocks duplicate
+        tv = Gtk.TextView()
+        tv_win = Gtk.Box()
+        win.utility_stack.add_named(tv_win, 'tv_test')
+        tv_win.append(tv)
+        win.utility_stack.set_visible_child(tv_win)
+        tv.grab_focus()
+        self.pump_events(50)
+        self.assertTrue(win.is_text_input_focused())
+        dup_action.activate(None)
+        self.assertEqual(len(box.children), 1)
+        win.utility_stack.set_visible_child(win.gallery_view)
+
+        # 4. Open menu_button popover blocks duplicate
+        win.design_canvas.select_uuid(lbl.uuid)
+        win.menu_button.popup()
+        self.pump_events(50)
+        self.assertTrue(win.is_text_input_focused())
+        dup_action.activate(None)
+        self.assertEqual(len(box.children), 1)
+        win.menu_button.popdown()
+        self.pump_events(100)
+
+        # 5. Open modal Adw.AlertDialog blocks duplicate
+        dialog = Adw.AlertDialog.new('Confirm', 'Test')
+        dialog.add_response('ok', 'OK')
+        dialog.present(win)
+        self.pump_events(100)
+        self.assertTrue(win.is_text_input_focused())
+        dup_action.activate(None)
+        self.assertEqual(len(box.children), 1)
+        dialog.force_close()
+        self.pump_events(100)
+
+        # 6. Once focus leaves text inputs and overlays are closed, app.duplicate works
+        win.design_canvas.select_uuid(lbl.uuid)
+        self.pump_events(50)
+        self.assertFalse(win.is_text_input_focused())
+        dup_action.activate(None)
+        self.assertEqual(len(box.children), 2)
+
+
 if __name__ == '__main__':
     unittest.main()
