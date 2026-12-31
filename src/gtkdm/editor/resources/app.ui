@@ -387,6 +387,18 @@
   <menu id="context_menu">
     <section>
       <item>
+        <attribute name="label" translatable="yes">Cut</attribute>
+        <attribute name="action">app.cut</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">Copy</attribute>
+        <attribute name="action">app.copy</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">Paste</attribute>
+        <attribute name="action">app.paste</attribute>
+      </item>
+      <item>
         <attribute name="label" translatable="yes">Duplicate</attribute>
         <attribute name="action">app.duplicate</attribute>
       </item>

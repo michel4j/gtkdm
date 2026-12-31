@@ -8,10 +8,19 @@ from pathlib import Path
 from gi.repository import Gtk, GObject, Adw, Gdk, Gio, GLib
 
 from gtkdm.editor.canvas import DesignCanvas
+from gtkdm.editor.clipboard import GdkClipboardAdapter
 from gtkdm.editor.inspector import MutationKind, PropertyInspector
 from gtkdm.editor.model import (
     Document,
     Item,
+)
+from gtkdm.editor.model.clipboard import (
+    ClipboardPayloadError,
+    ClipboardPort,
+    InMemoryClipboard,
+    deserialize_clipboard_xml,
+    plan_paste,
+    serialize_item_to_clipboard_xml,
 )
 from gtkdm.editor.model.commands import (
     AddWidgetCommand,
@@ -57,6 +66,7 @@ class MainWindow(Adw.ApplicationWindow):
         self,
         *args,
         on_state_changed: Callable[[], None] | None = None,
+        clipboard: ClipboardPort | None = None,
         **kwargs,
     ):
         kwargs.setdefault('title', WINDOW_TITLE)
@@ -73,6 +83,18 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.objects_expanded = True
         self._active_tree_popover: Gtk.Popover | None = None
+
+        if clipboard is not None:
+            self.clipboard: ClipboardPort = clipboard
+        elif Gdk.Display.get_default() is not None:
+            self.clipboard = GdkClipboardAdapter(self.get_clipboard())
+        else:
+            self.clipboard = InMemoryClipboard()
+        self._clipboard_cancellable: Gio.Cancellable = Gio.Cancellable.new()
+        self._clipboard_changed_id = self.clipboard.connect_changed(self._notify_state_changed)
+        self.connect('notify::is-active', self._on_is_active_changed)
+        self.connect('close-request', self._on_window_close_request)
+        self.connect('destroy', self._on_window_teardown)
 
         self.inspector = PropertyInspector(
             self.property_view,
@@ -219,6 +241,23 @@ class MainWindow(Adw.ApplicationWindow):
         """Notify the optional state-change observer (e.g. ``Application.sync_actions``)."""
         if self._on_state_changed is not None:
             self._on_state_changed()
+
+    def _on_is_active_changed(self, *_args) -> None:
+        """Refresh action sensitivity on window focus-in (for Wayland clipboard offers)."""
+        self._notify_state_changed()
+
+    def _on_window_close_request(self, *_args) -> bool:
+        """Cancel pending clipboard reads when the window is asked to close."""
+        self._clipboard_cancellable.cancel()
+        return False
+
+    def _on_window_teardown(self, *_args) -> None:
+        """Cancel pending clipboard reads and disconnect clipboard listeners on destroy."""
+        self._clipboard_cancellable.cancel()
+        handler_id = self._clipboard_changed_id
+        self._clipboard_changed_id = None
+        if handler_id is not None and hasattr(self.clipboard, 'disconnect'):
+            self.clipboard.disconnect(handler_id)
 
     def _update_window_title(self) -> None:
         """Update the window title to reflect the active Display filename."""
@@ -490,17 +529,125 @@ class MainWindow(Adw.ApplicationWindow):
         self._notify_state_changed()
         return cloned
 
+    def copy_selected(self) -> str | None:
+        """Flush Inspector edits and copy the selected non-root widget or top-level sibling.
+
+        Read-only operation: never pushes to :attr:`Document.commands`.
+
+        :returns: Serialized canonical clipboard XML payload, or ``None`` if ineligible.
+        """
+        self.inspector.flush()
+        if self.document is None:
+            return None
+        uid = self.design_canvas.selected_uuid
+        item = self.document.get_item(uid) if uid else None
+        if item is None or self.document.is_protected_root(item):
+            return None
+        payload = serialize_item_to_clipboard_xml(item)
+        self.clipboard.write(payload)
+        self._notify_state_changed()
+        return payload
+
+    def cut_selected(self) -> str | None:
+        """Flush Inspector edits, copy the selected item, and remove it via ``RemoveWidgetCommand``.
+
+        :returns: Serialized canonical clipboard XML payload, or ``None`` if ineligible.
+        """
+        self.inspector.flush()
+        if self.document is None:
+            return None
+        uid = self.design_canvas.selected_uuid
+        item = self.document.get_item(uid) if uid else None
+        if item is None or self.document.is_protected_root(item):
+            return None
+        payload = serialize_item_to_clipboard_xml(item)
+        self.clipboard.write(payload)
+        cmd = RemoveWidgetCommand(
+            self.document,
+            item.uuid,
+            description=f'Cut {item.object_class}',
+        )
+        self.document.commands.push(cmd)
+        self.rebuild_canvas(select_uuid=cmd.redo_select_uuid)
+        self._notify_state_changed()
+        return payload
+
+    def paste(self, *, on_complete: Callable[[Item | None], None] | None = None) -> None:
+        """Asynchronously read the clipboard and paste its widget subtree into the document.
+
+        Targets a selected ``DesignPlaceholder`` (:class:`SlotTarget`) first, otherwise
+        resolves a target container via :meth:`Document.resolve_target_container` or inserts
+        top-level sibling classes directly into :attr:`Document.objects`. Displays a
+        non-blocking ``Adw.Toast`` with no mutation on :class:`ClipboardPayloadError`.
+
+        :param on_complete: Optional callback receiving the inserted :class:`Item` or ``None``.
+        """
+        doc = self.document
+        if doc is None:
+            if on_complete is not None:
+                on_complete(None)
+            return
+
+        selected_uuid = self.design_canvas.selected_uuid
+        slot_target = self.design_canvas.selected_slot_target
+        cancellable = self._clipboard_cancellable
+
+        def _on_clipboard_read(text: str | None, is_custom_mime: bool) -> None:
+            if cancellable.is_cancelled() or self.document is not doc or text is None:
+                if on_complete is not None:
+                    on_complete(None)
+                return
+            try:
+                subtree = deserialize_clipboard_xml(text, is_custom_mime=is_custom_mime)
+            except ClipboardPayloadError as err:
+                self.show_toast(str(err))
+                if on_complete is not None:
+                    on_complete(None)
+                return
+            if subtree is None:
+                if on_complete is not None:
+                    on_complete(None)
+                return
+            try:
+                cloned, parent_uuid, index = plan_paste(
+                    doc,
+                    subtree,
+                    selected_uuid=selected_uuid,
+                    slot_target=slot_target,
+                )
+            except ClipboardPayloadError as err:
+                self.show_toast(str(err))
+                if on_complete is not None:
+                    on_complete(None)
+                return
+            prev_sel = selected_uuid or (slot_target.parent_uuid if slot_target is not None else None)
+            cmd = InsertSubtreeCommand(
+                doc,
+                cloned,
+                parent_uuid=parent_uuid,
+                index=index,
+                description=f'Paste {cloned.object_class}',
+                prev_selection_uuid=prev_sel,
+            )
+            doc.commands.push(cmd)
+            self.rebuild_canvas(select_uuid=cloned.uuid)
+            self._notify_state_changed()
+            if on_complete is not None:
+                on_complete(cloned)
+
+        self.clipboard.read_async(_on_clipboard_read, cancellable=cancellable)
+
     def delete_selected(self) -> bool:
-        """Delete the currently selected non-root widget via :class:`RemoveWidgetCommand`."""
+        """Delete the selected non-root widget or top-level sibling via :class:`RemoveWidgetCommand`."""
         if self.document is None:
             return False
         uid = self.design_canvas.selected_uuid
         item = self.document.get_item(uid) if uid else None
-        if item is None or item.parent is None:
+        if item is None or self.document.is_protected_root(item):
             return False
-        parent_uuid = item.parent.uuid
-        self.document.commands.push(RemoveWidgetCommand(self.document, uid))
-        self.rebuild_canvas(select_uuid=parent_uuid)
+        cmd = RemoveWidgetCommand(self.document, uid)
+        self.document.commands.push(cmd)
+        self.rebuild_canvas(select_uuid=cmd.redo_select_uuid)
         self._notify_state_changed()
         return True
 

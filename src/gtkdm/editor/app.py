@@ -209,6 +209,9 @@ class Application(Adw.Application):
             ('save-as', None, self.on_save_as_action),
             ('undo', None, self.on_undo_action),
             ('redo', None, self.on_redo_action),
+            ('copy', None, self.on_copy_action),
+            ('cut', None, self.on_cut_action),
+            ('paste', None, self.on_paste_action),
             ('duplicate', None, self.on_duplicate_action),
             ('move-up', None, self.on_move_up_action),
             ('move-down', None, self.on_move_down_action),
@@ -226,6 +229,9 @@ class Application(Adw.Application):
         self.set_accels_for_action('app.save-as', ['<Control><Shift>s'])
         self.set_accels_for_action('app.undo', ['<Control>z'])
         self.set_accels_for_action('app.redo', ['<Control><Shift>z', '<Control>y'])
+        self.set_accels_for_action('app.copy', ['<Control>c'])
+        self.set_accels_for_action('app.cut', ['<Control>x'])
+        self.set_accels_for_action('app.paste', ['<Control>v'])
         self.set_accels_for_action('app.duplicate', ['<Control>d'])
         self.set_accels_for_action('app.move-up', ['<Alt>Up'])
         self.set_accels_for_action('app.move-down', ['<Alt>Down'])
@@ -240,23 +246,30 @@ class Application(Adw.Application):
             action.set_enabled(enabled)
 
     def sync_actions(self) -> None:
-        """Synchronize ``undo``, ``redo``, ``duplicate``, ``delete``, ``save``, and ``save-as`` enabled states."""
+        """Synchronize clipboard, edit, history, and file action enabled states."""
         doc = self.get_document()
         has_doc = doc is not None
         can_undo = bool(doc is not None and doc.commands.can_undo)
         can_redo = bool(doc is not None and doc.commands.can_redo)
 
+        can_copy = False
+        can_cut = False
+        can_paste = False
         can_duplicate = False
         can_delete = False
         can_move_up = False
         can_move_down = False
         if doc is not None and self.window is not None:
+            can_paste = bool(self.window.clipboard.has_pasteable_format())
             canvas = getattr(self.window, 'design_canvas', None)
             uid = canvas.selected_uuid if canvas is not None else None
             if uid:
                 selected_item = doc.get_item(uid)
-                can_delete = selected_item is not None and selected_item.parent is not None
-                if selected_item is not None and not doc.is_protected_root(selected_item):
+                is_editable = selected_item is not None and not doc.is_protected_root(selected_item)
+                can_copy = is_editable
+                can_cut = is_editable
+                can_delete = is_editable
+                if is_editable and selected_item is not None:
                     can_duplicate = (
                         selected_item.parent is None
                         or doc.can_accept_child(selected_item.parent.uuid)
@@ -269,6 +282,9 @@ class Application(Adw.Application):
 
         self._set_action_enabled('undo', can_undo)
         self._set_action_enabled('redo', can_redo)
+        self._set_action_enabled('copy', can_copy)
+        self._set_action_enabled('cut', can_cut)
+        self._set_action_enabled('paste', can_paste)
         self._set_action_enabled('duplicate', can_duplicate)
         self._set_action_enabled('move-up', can_move_up)
         self._set_action_enabled('move-down', can_move_down)
@@ -370,6 +386,33 @@ class Application(Adw.Application):
         if self.window is not None:
             self.window.redo()
             self.sync_actions()
+
+    def on_copy_action(self, *_args) -> None:
+        """Copy the selected item unless a text input, non-context popover, or dialog is active."""
+        if self.window is None:
+            return
+        if not self.window.is_context_menu_open() and self.window.is_text_input_focused():
+            return
+        self.window.copy_selected()
+        self.sync_actions()
+
+    def on_cut_action(self, *_args) -> None:
+        """Cut the selected item unless a text input, non-context popover, or dialog is active."""
+        if self.window is None:
+            return
+        if not self.window.is_context_menu_open() and self.window.is_text_input_focused():
+            return
+        self.window.cut_selected()
+        self.sync_actions()
+
+    def on_paste_action(self, *_args) -> None:
+        """Paste clipboard content unless a text input, non-context popover, or dialog is active."""
+        if self.window is None:
+            return
+        if not self.window.is_context_menu_open() and self.window.is_text_input_focused():
+            return
+        self.window.paste()
+        self.sync_actions()
 
     def on_duplicate_action(self, *_args) -> None:
         """Duplicate the selected item unless a text input, non-context popover, or dialog is active."""
