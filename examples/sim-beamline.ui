@@ -50,11 +50,6 @@
                 <property name="display">eiger.ui</property>
                 <property name="label">Eiger 4M...</property>
                 <property name="macros">detector=SIM1:EIG</property>
-                <style>
-                  <class name="horizontal" />
-                  <class name="gtkdm-button" />
-                  <class name="tiny" />
-                </style>
               </object>
             </child>
             <child>
@@ -588,6 +583,7 @@
                             </child>
                             <child>
                               <object class="GtkSeparator">
+                                <property name="valign">center</property>
                                 <layout>
                                   <property name="column">0</property>
                                   <property name="row">3</property>

@@ -24,9 +24,9 @@ $colors: (
 	font-family: $base-font;
 	font-size: 0.95rem;
 
-	text-monitor.dark > label {
-		padding-left: 4px;
-		padding-right: 4px;
+	.text-monitor.dark > label {
+		padding: 4px;
+		border-radius: $border-radius;
 	}
 
 	scale > marks > mark > label {
@@ -248,6 +248,7 @@ $colors: (
 		&.dark-panel {
 			background: rgb(85,87,83);
 			border: 1px solid rgba(0, 0, 0, 0.5);
+			border-radius: $border-radius;
 		}
 	}
 	button.warning,
