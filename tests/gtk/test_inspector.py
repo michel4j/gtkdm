@@ -23,7 +23,7 @@ from gtkdm.editor.inspector.editors import (  # noqa: E402
     ListEntry,
     MacroEntry,
     PVEntry,
-    WidgetRefEntry,
+    WidgetRefPicker,
     create_editor,
 )
 from gtkdm.editor.inspector.icons import IconSelector, get_icon_store  # noqa: E402
@@ -441,15 +441,19 @@ class TestPropertyInspectorEditorsAndUndo(GtkTestCase):
         self.assertEqual(db_item.properties.get('display'), 'examples/simple.ui')
         ae_clean()
 
+        frame_item = doc.add_child(layout_item.uuid, 'DisplayFrame', obj_id='target_frame')
         frame_row = _find_property_row(db_rows, 'frame')
         assert frame_row is not None
         self.assertEqual(frame_row.descriptor.kind, PropertyKind.WIDGET_REF)
         fe, fe_clean = create_editor(frame_row, inspector._make_row_callbacks(frame_row))
-        self.assertIsInstance(fe, WidgetRefEntry)
-        fe.set_text('target_frame')
-        fe.emit('activate')
+        self.assertIsInstance(fe, WidgetRefPicker)
+        assert fe.ref_context is not None
+        fe.ref_context.on_commit_single(frame_item.uuid)
         self.assertEqual(db_item.properties.get('frame'), 'target_frame')
         self.assertEqual(mutations[-1], MutationKind.REBUILD)
+        fe.refresh_summary()
+        self.assertEqual(fe.summary_label.get_text(), 'target_frame')
+        self.assertTrue(fe.clear_btn.get_sensitive())
         fe_clean()
 
         # 5. PVEntry + ColorSequenceEntry + Diagram::pixbuf -> IN_PLACE
