@@ -1354,10 +1354,6 @@ class TextControl(Adw.Bin):
             'editable', self.entry, 'editable',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
             )
-        # self.bind_property(
-        #     'editable', self.entry, 'sensitive',
-        #     GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
-        #     )
         self.bind_property(
             'editable', self.entry, 'can-focus',
             GObject.BindingFlags.DEFAULT | GObject.BindingFlags.SYNC_CREATE
