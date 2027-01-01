@@ -1632,10 +1632,11 @@ class TestTicket89DuplicateAndGuards(GtkTestCase):
         self.assertIs(win.design_canvas.selected_widget, frame)
         self.assertIsInstance(win.inspector._widget, DisplayMenu)
 
-        # 2. Renaming XML ID updates SiblingFrame header immediately
+        # 2. Renaming XML ID rebuilds top-level sibling and updates SiblingFrame header
         win.object_id.set_text('menu_renamed')
         win.object_id.emit('apply')
         self.assertEqual(menu_item.id, 'menu_renamed')
+        frame = win.design_canvas.sibling_frames[menu_item.uuid]
         self.assertEqual(frame.item_id, 'menu_renamed')
         self.assertEqual(frame._id_label.get_text(), 'menu_renamed')
 
