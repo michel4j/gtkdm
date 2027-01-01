@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,10 +22,13 @@ from gtkdm.editor.inspector.core import (  # noqa: E402
     clamp_adjustment_bounds,
     flag_member_nick,
     format_css_classes,
+    format_ref_summary,
+    filter_reference_candidates,
     get_asset_filter,
     parse_css_classes,
 )
 from gtkdm.editor.inspector.icons import IconSelector  # noqa: E402
+from gtkdm.editor.model.refs import CurrentRefStatus, ReferenceCandidate  # noqa: E402
 from gtkdm.loader import default_search_paths, parse_macro_spec  # noqa: E402
 
 __all__ = [
@@ -40,7 +43,8 @@ __all__ = [
     'ListEntry',
     'MacroEntry',
     'PVEntry',
-    'WidgetRefEntry',
+    'ReferencePickerContext',
+    'WidgetRefPicker',
     'create_editor',
     'find_display_search_dirs',
 ]
@@ -49,6 +53,37 @@ CODE_ENTRY_CSS_CLASS: str = 'code-entry'
 
 CleanupFn = Callable[[], None]
 EditorFactory = Callable[[Any, 'EditorCallbacks'], tuple[Gtk.Widget, CleanupFn]]
+
+
+@dataclass(frozen=True)
+class ReferencePickerContext:
+    """Context callbacks injected into :class:`WidgetRefPicker` by :class:`PropertyInspector`.
+
+    :param is_multi: ``True`` for multi-target lists (``HideSwitch``/``GtkSizeGroup``).
+    :param target_type: Target GType name (e.g. ``'GtkWidget'``, ``'DisplayFrame'``).
+    :param get_candidates: Callable returning eligible
+        :class:`~gtkdm.editor.model.refs.ReferenceCandidate` entries in tree order.
+    :param classify_current: Callable returning
+        :class:`~gtkdm.editor.model.refs.CurrentRefStatus` entries for current refs.
+    :param on_commit_single: Commit single-target pick (target UUID or ``None`` to clear).
+        Returns an error message string if rejected, or ``None`` on success.
+    :param on_commit_multi: Commit multi-target selection
+        ``(target_uuids, preserved_dangling_ids)``. Returns an error message string
+        if rejected, or ``None`` on success.
+    :param on_popover_opened: Optional callback registering the active ``Gtk.Popover``.
+    :param on_popover_closed: Optional callback unregistering the active ``Gtk.Popover``.
+    :param on_hover_candidate: Optional callback highlighting a candidate UUID on canvas.
+    """
+
+    is_multi: bool
+    target_type: str
+    get_candidates: Callable[[], list[ReferenceCandidate]]
+    classify_current: Callable[[], list[CurrentRefStatus]]
+    on_commit_single: Callable[[str | None], str | None]
+    on_commit_multi: Callable[[Sequence[str], Sequence[str]], str | None]
+    on_popover_opened: Callable[[Gtk.Popover], None] | None = None
+    on_popover_closed: Callable[[Gtk.Popover], None] | None = None
+    on_hover_candidate: Callable[[str | None], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -61,12 +96,15 @@ class EditorCallbacks:
         canvas and schedule a debounced commit.
     :param on_revert: Return the current authoritative model value for Escape revert.
     :param on_flush: Immediately flush any pending debounced edit.
+    :param ref_context: Optional :class:`ReferencePickerContext` for
+        ``PropertyKind.WIDGET_REF`` editors.
     """
 
     on_commit: Callable[[Any], str | None]
     on_preview: Callable[[Any], None]
     on_revert: Callable[[], Any]
     on_flush: Callable[[], None]
+    ref_context: ReferencePickerContext | None = None
 
 
 def find_display_search_dirs() -> list[Path]:
@@ -374,20 +412,676 @@ class AssetPathEntry(Gtk.Box):
             self.browse_btn.disconnect(self._browse_hid)
 
 
-class WidgetRefEntry(Gtk.Entry):
-    """Entry for referencing sibling widget IDs (``widgets``, ``menu``, ``frame``, etc.)."""
+class WidgetRefPicker(Gtk.Box):
+    """Inline object/widget reference picker with a lazy non-modal searchable tree popover.
 
-    def __init__(self, prop_name: str, text: str = '', **kwargs: Any) -> None:
-        hint = 'id1, id2' if prop_name == 'widgets' else f'target {prop_name} widget id'
+    Renders a ``.linked`` row containing ``[summary button | clear button]``. When
+    ``ref_context`` is ``None`` (standalone usage), gracefully displays the provided
+    value and supports clearing via ``on_clear`` without crashing.
+
+    :param prop_name: Reference property name (e.g. ``'frame'``, ``'widgets'``).
+    :param value: Initial raw reference value (string or sequence of XML IDs).
+    :param ref_context: Optional :class:`ReferencePickerContext` supplied by
+        :class:`PropertyInspector`.
+    :param on_clear: Optional fallback callback invoked when clearing without ``ref_context``.
+    """
+
+    def __init__(
+        self,
+        prop_name: str,
+        value: str | Sequence[str] = '',
+        *,
+        ref_context: ReferencePickerContext | None = None,
+        on_clear: Callable[[], str | None] | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(
-            text=text,
-            placeholder_text=hint,
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=0,
             hexpand=True,
             halign=Gtk.Align.FILL,
             **kwargs,
         )
-        self.add_css_class(CODE_ENTRY_CSS_CLASS)
-        self.set_tooltip_text(f'Widget ID reference ({hint})')
+        self.add_css_class('linked')
+        self.prop_name = prop_name
+        self.ref_context = ref_context
+        self._on_clear = on_clear
+        self._fallback_value: str | Sequence[str] = value
+        self._destroyed: bool = False
+        self.active_popover: Gtk.Popover | None = None
+        self._popover_cleanup: Callable[[], None] | None = None
+        self._closing_popover: bool = False
+        self._hovered_uuid: str | None = None
+
+        self.summary_btn = Gtk.Button(hexpand=True, halign=Gtk.Align.FILL)
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.warning_icon = Gtk.Image.new_from_icon_name('dialog-warning-symbolic')
+        self.warning_icon.set_visible(False)
+        self.summary_label = Gtk.Label(
+            hexpand=True,
+            halign=Gtk.Align.START,
+            ellipsize=Pango.EllipsizeMode.END,
+        )
+        self.arrow_icon = Gtk.Image.new_from_icon_name('pan-down-symbolic')
+        btn_box.append(self.warning_icon)
+        btn_box.append(self.summary_label)
+        btn_box.append(self.arrow_icon)
+        self.summary_btn.set_child(btn_box)
+
+        self.clear_btn = Gtk.Button(
+            icon_name='edit-clear-symbolic',
+            tooltip_text='Clear reference',
+            sensitive=False,
+        )
+        self.append(self.summary_btn)
+        self.append(self.clear_btn)
+
+        self._summary_hid = self.summary_btn.connect('clicked', self._on_summary_clicked)
+        self._clear_hid = self.clear_btn.connect('clicked', self._on_clear_clicked)
+        self._unmap_hid = self.connect('unmap', self._on_detached)
+        self._root_hid = self.connect('notify::root', self._on_root_changed)
+        self.refresh_summary()
+
+    def _on_detached(self, *_args: Any) -> None:
+        """Close any open popover immediately when the picker is unmapped."""
+        self.close_popover()
+
+    def _on_root_changed(self, *_args: Any) -> None:
+        """Close any open popover when detached from its host window."""
+        if self.get_root() is None:
+            self.close_popover()
+
+    def _is_multi(self) -> bool:
+        """Return ``True`` when editing a multi-target reference list."""
+        if self.ref_context is not None:
+            return self.ref_context.is_multi
+        return self.prop_name.replace('_', '-') == 'widgets'
+
+    def _target_type(self) -> str:
+        """Return target GType label for empty-state messaging."""
+        if self.ref_context is not None:
+            return self.ref_context.target_type
+        return 'GtkWidget'
+
+    def _current_statuses(self) -> list[CurrentRefStatus]:
+        """Return current reference statuses from ``ref_context`` or fallback value."""
+        if self.ref_context is not None:
+            return self.ref_context.classify_current()
+        raw = self._fallback_value
+        if isinstance(raw, str):
+            tokens = [tok.strip() for tok in raw.split(',') if tok.strip()] if self._is_multi() else ([raw.strip()] if raw.strip() else [])
+        else:
+            tokens = [str(tok).strip() for tok in raw if str(tok).strip()]
+        return [CurrentRefStatus(xml_id=tok, status='valid') for tok in tokens]
+
+    def _emit_hover(self, item_uuid: str | None) -> None:
+        """Update tracked hover UUID and notify ``ref_context.on_hover_candidate``."""
+        self._hovered_uuid = item_uuid
+        if self.ref_context is not None and self.ref_context.on_hover_candidate is not None:
+            self.ref_context.on_hover_candidate(item_uuid)
+
+    def refresh_summary(self) -> None:
+        """Synchronize summary label, warning badge, tooltip, and clear button state."""
+        if self._destroyed:
+            return
+        statuses = self._current_statuses()
+        label, tooltip, has_warning = format_ref_summary(statuses, is_multi=self._is_multi())
+        self.summary_label.set_text(label)
+        if not statuses:
+            self.summary_label.add_css_class('dim-label')
+            self.summary_label.remove_css_class(CODE_ENTRY_CSS_CLASS)
+        else:
+            self.summary_label.remove_css_class('dim-label')
+            self.summary_label.add_css_class(CODE_ENTRY_CSS_CLASS)
+        self.warning_icon.set_visible(has_warning)
+        if has_warning:
+            self.summary_btn.add_css_class('warning')
+        else:
+            self.summary_btn.remove_css_class('warning')
+        self.summary_btn.set_tooltip_text(tooltip or None)
+        self.clear_btn.set_sensitive(bool(statuses))
+
+    def _on_summary_clicked(self, _btn: Gtk.Button) -> None:
+        """Toggle the lazy non-modal searchable picker popover."""
+        if self.active_popover is not None and self.active_popover.get_visible():
+            self.close_popover()
+            return
+        self.open_popover()
+
+    def _on_clear_clicked(self, _btn: Gtk.Button) -> None:
+        """Clear the current reference(s) immediately and refresh the inline summary."""
+        self.close_popover()
+        if self.ref_context is not None:
+            if self.ref_context.is_multi:
+                self.ref_context.on_commit_multi((), ())
+            else:
+                self.ref_context.on_commit_single(None)
+        else:
+            self._fallback_value = [] if self._is_multi() else ''
+            if self._on_clear is not None:
+                self._on_clear()
+        self.refresh_summary()
+
+    def open_popover(self) -> Gtk.Popover:
+        """Lazily build, attach, register, and show the searchable tree picker popover."""
+        self.close_popover()
+
+        ctx = self.ref_context
+        is_multi = self._is_multi()
+        target_type = self._target_type()
+        candidates = ctx.get_candidates() if ctx is not None else []
+        statuses = self._current_statuses()
+
+        current_bound_uuid: str | None = None
+        if not is_multi and statuses and statuses[0].status == 'valid':
+            current_bound_uuid = statuses[0].target_uuid
+
+        warning_statuses = [s for s in statuses if s.status != 'valid'] if is_multi else []
+        initial_uuids = {
+            s.target_uuid
+            for s in statuses
+            if s.status == 'valid' and s.target_uuid is not None
+        }
+        initial_warning_ids = {s.xml_id for s in warning_statuses}
+        staged_uuids: set[str] = set(initial_uuids)
+        staged_warning_ids: set[str] = set(initial_warning_ids)
+
+        popover = Gtk.Popover()
+        popover.set_autohide(True)
+        popover.add_css_class('popup-selector')
+        popover.set_position(Gtk.PositionType.LEFT)
+        popover.set_size_request(280, -1)
+        popover.set_parent(self.summary_btn)
+
+        root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        search_entry = Gtk.SearchEntry(hexpand=True, placeholder_text='Search widgets…')
+        search_entry.add_css_class('searchbar')
+        root_box.append(search_entry)
+        root_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+
+        scrolled = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER,
+            vscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+            max_content_height=300,
+            propagate_natural_height=True,
+            vexpand=True,
+        )
+        list_box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        list_box.set_activate_on_single_click(not is_multi)
+        scrolled.set_child(list_box)
+        root_box.append(scrolled)
+
+        apply_btn: Gtk.Button | None = None
+        cancel_btn: Gtk.Button | None = None
+        if is_multi:
+            root_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            footer = Gtk.Box(
+                orientation=Gtk.Orientation.HORIZONTAL,
+                spacing=6,
+                halign=Gtk.Align.END,
+            )
+            footer.add_css_class('tools')
+            cancel_btn = Gtk.Button(label='Cancel')
+            apply_btn = Gtk.Button(label='Apply', sensitive=False)
+            apply_btn.add_css_class('suggested-action')
+            footer.append(cancel_btn)
+            footer.append(apply_btn)
+            root_box.append(footer)
+
+        popover.set_child(root_box)
+
+        row_meta: dict[Gtk.ListBoxRow, tuple[str | None, Gtk.CheckButton | None]] = {}
+        row_cleanups: list[Callable[[], None]] = []
+        popover_cleanups: list[Callable[[], None]] = []
+
+        def _disconnect_rows() -> None:
+            for fn in row_cleanups:
+                fn()
+            row_cleanups.clear()
+            row_meta.clear()
+
+        def _update_apply_sensitivity() -> None:
+            if apply_btn is not None:
+                dirty = (staged_uuids != initial_uuids) or (staged_warning_ids != initial_warning_ids)
+                apply_btn.set_sensitive(dirty)
+
+        def _selectable_rows() -> list[Gtk.ListBoxRow]:
+            rows: list[Gtk.ListBoxRow] = []
+            child = list_box.get_first_child()
+            while child is not None:
+                if isinstance(child, Gtk.ListBoxRow) and child.get_selectable():
+                    rows.append(child)
+                child = child.get_next_sibling()
+            return rows
+
+        def _attach_row_hover(row: Gtk.ListBoxRow, hover_uuid: str | None) -> None:
+            motion = Gtk.EventControllerMotion()
+
+            def _on_enter(_ctrl: Any, _x: float, _y: float, u: str | None = hover_uuid) -> None:
+                self._emit_hover(u)
+
+            def _on_leave(_ctrl: Any, u: str | None = hover_uuid) -> None:
+                if u is None or self._hovered_uuid == u:
+                    self._emit_hover(None)
+
+            m_enter_hid = motion.connect('enter', _on_enter)
+            m_leave_hid = motion.connect('leave', _on_leave)
+            row.add_controller(motion)
+
+            focus_ctrl = Gtk.EventControllerFocus()
+
+            def _on_focus_enter(_ctrl: Any, u: str | None = hover_uuid) -> None:
+                self._emit_hover(u)
+
+            def _on_focus_leave(_ctrl: Any, u: str | None = hover_uuid) -> None:
+                if u is None or self._hovered_uuid == u:
+                    self._emit_hover(None)
+
+            f_enter_hid = focus_ctrl.connect('enter', _on_focus_enter)
+            f_leave_hid = focus_ctrl.connect('leave', _on_focus_leave)
+            row.add_controller(focus_ctrl)
+
+            def _cleanup() -> None:
+                for obj, hid in (
+                    (motion, m_enter_hid),
+                    (motion, m_leave_hid),
+                    (focus_ctrl, f_enter_hid),
+                    (focus_ctrl, f_leave_hid),
+                ):
+                    if GObject.signal_handler_is_connected(obj, hid):
+                        obj.disconnect(hid)
+                row.remove_controller(motion)
+                row.remove_controller(focus_ctrl)
+
+            row_cleanups.append(_cleanup)
+
+        def _commit_single_uuid(target_uuid: str | None) -> None:
+            self.close_popover()
+            if ctx is not None:
+                if target_uuid == current_bound_uuid:
+                    return
+                ctx.on_commit_single(target_uuid)
+            self.refresh_summary()
+
+        def _commit_multi_selection() -> None:
+            dirty = (staged_uuids != initial_uuids) or (staged_warning_ids != initial_warning_ids)
+            if not dirty:
+                self.close_popover()
+                return
+            chosen_uuids = [c.uuid for c in candidates if c.uuid in staged_uuids]
+            preserved_ids = [s.xml_id for s in warning_statuses if s.xml_id in staged_warning_ids]
+            self.close_popover()
+            if ctx is not None:
+                ctx.on_commit_multi(chosen_uuids, preserved_ids)
+            self.refresh_summary()
+
+        def _make_empty_row(message: str) -> Gtk.ListBoxRow:
+            row = Gtk.ListBoxRow(selectable=False, activatable=False)
+            lbl = Gtk.Label(
+                label=message,
+                halign=Gtk.Align.CENTER,
+                margin_top=12,
+                margin_bottom=12,
+                margin_start=12,
+                margin_end=12,
+            )
+            lbl.add_css_class('dim-label')
+            row.set_child(lbl)
+            return row
+
+        def _populate_list(query: str) -> None:
+            _disconnect_rows()
+            while (child := list_box.get_first_child()) is not None:
+                list_box.remove(child)
+
+            needle = query.strip().lower()
+            is_searching = bool(needle)
+
+            filtered_warnings = [
+                s for s in warning_statuses
+                if not needle or needle in s.xml_id.lower()
+            ]
+            if is_multi and filtered_warnings:
+                header_row = Gtk.ListBoxRow(selectable=False, activatable=False)
+                header_lbl = Gtk.Label(
+                    label='Missing targets',
+                    xalign=0.0,
+                    margin_top=6,
+                    margin_bottom=2,
+                    margin_start=8,
+                    margin_end=8,
+                )
+                header_lbl.add_css_class('dim-label')
+                header_lbl.add_css_class('caption')
+                header_row.set_child(header_lbl)
+                list_box.append(header_row)
+
+                for status in filtered_warnings:
+                    w_row = Gtk.ListBoxRow(selectable=True, activatable=True)
+                    w_row.add_css_class('warning')
+                    box = Gtk.Box(
+                        orientation=Gtk.Orientation.HORIZONTAL,
+                        spacing=6,
+                        margin_top=3,
+                        margin_bottom=3,
+                        margin_start=8,
+                        margin_end=8,
+                    )
+                    chk = Gtk.CheckButton(active=(status.xml_id in staged_warning_ids))
+
+                    def _on_warn_toggled(cb: Gtk.CheckButton, wid: str = status.xml_id) -> None:
+                        if cb.get_active():
+                            staged_warning_ids.add(wid)
+                        else:
+                            staged_warning_ids.discard(wid)
+                        _update_apply_sensitivity()
+
+                    chk_hid = chk.connect('toggled', _on_warn_toggled)
+
+                    def _cleanup_warn_chk(c: Gtk.CheckButton = chk, h: int = chk_hid) -> None:
+                        if GObject.signal_handler_is_connected(c, h):
+                            c.disconnect(h)
+
+                    row_cleanups.append(_cleanup_warn_chk)
+
+                    warn_img = Gtk.Image.new_from_icon_name('dialog-warning-symbolic')
+                    id_lbl = Gtk.Label(label=status.xml_id, xalign=0.0)
+                    id_lbl.add_css_class(CODE_ENTRY_CSS_CLASS)
+                    suffix_text = (
+                        '(missing)'
+                        if status.status == 'dangling'
+                        else f'({status.target_class} incompatible)' if status.target_class else '(incompatible)'
+                    )
+                    suffix_lbl = Gtk.Label(label=suffix_text, xalign=0.0, hexpand=True)
+                    suffix_lbl.add_css_class('dim-label')
+                    box.append(chk)
+                    box.append(warn_img)
+                    box.append(id_lbl)
+                    box.append(suffix_lbl)
+                    w_row.set_child(box)
+                    _attach_row_hover(w_row, None)
+                    row_meta[w_row] = (None, chk)
+                    list_box.append(w_row)
+
+            filtered = filter_reference_candidates(candidates, query)
+            for cand in filtered:
+                row = Gtk.ListBoxRow(selectable=True, activatable=True)
+                indent = 8 if is_searching else (8 + cand.depth * 14)
+                box = Gtk.Box(
+                    orientation=Gtk.Orientation.HORIZONTAL,
+                    spacing=6,
+                    margin_top=3,
+                    margin_bottom=3,
+                    margin_start=indent,
+                    margin_end=8,
+                )
+                chk_widget: Gtk.CheckButton | None = None
+                if is_multi:
+                    chk_widget = Gtk.CheckButton(active=(cand.uuid in staged_uuids))
+
+                    def _on_cand_toggled(cb: Gtk.CheckButton, u: str = cand.uuid) -> None:
+                        if cb.get_active():
+                            staged_uuids.add(u)
+                        else:
+                            staged_uuids.discard(u)
+                        _update_apply_sensitivity()
+
+                    chk_hid = chk_widget.connect('toggled', _on_cand_toggled)
+
+                    def _cleanup_cand_chk(c: Gtk.CheckButton = chk_widget, h: int = chk_hid) -> None:
+                        if GObject.signal_handler_is_connected(c, h):
+                            c.disconnect(h)
+
+                    row_cleanups.append(_cleanup_cand_chk)
+                    box.append(chk_widget)
+
+                if cand.xml_id:
+                    primary = Gtk.Label(label=cand.xml_id, xalign=0.0)
+                    primary.add_css_class(CODE_ENTRY_CSS_CLASS)
+                    secondary = Gtk.Label(label=cand.object_class, xalign=0.0)
+                    secondary.add_css_class('dim-label')
+                else:
+                    primary = Gtk.Label(label=cand.object_class, xalign=0.0)
+                    secondary = Gtk.Label(label='(auto-ID)', xalign=0.0)
+                    secondary.add_css_class('dim-label')
+                box.append(primary)
+                box.append(secondary)
+
+                if cand.hint:
+                    hint_lbl = Gtk.Label(
+                        label=cand.hint,
+                        xalign=0.0,
+                        ellipsize=Pango.EllipsizeMode.END,
+                        hexpand=True,
+                    )
+                    hint_lbl.add_css_class('dim-label')
+                    box.append(hint_lbl)
+                else:
+                    spacer = Gtk.Box(hexpand=True)
+                    box.append(spacer)
+
+                if not is_multi and cand.uuid == current_bound_uuid:
+                    check_img = Gtk.Image.new_from_icon_name('object-select-symbolic')
+                    box.append(check_img)
+
+                row.set_child(box)
+                _attach_row_hover(row, cand.uuid)
+                row_meta[row] = (cand.uuid, chk_widget)
+                list_box.append(row)
+
+            if not filtered and not filtered_warnings:
+                if not candidates and not warning_statuses:
+                    list_box.append(_make_empty_row(f'No compatible {target_type} in display'))
+                else:
+                    list_box.append(_make_empty_row('No matching items'))
+
+        def _move_selection(delta: int) -> bool:
+            rows = _selectable_rows()
+            if not rows:
+                return True
+            selected = list_box.get_selected_row()
+            if selected in rows:
+                idx = rows.index(selected)
+                next_idx = max(0, min(len(rows) - 1, idx + delta))
+            else:
+                next_idx = 0 if delta > 0 else len(rows) - 1
+            target_row = rows[next_idx]
+            list_box.select_row(target_row)
+            return True
+
+        def _on_search_changed(entry: Gtk.SearchEntry) -> None:
+            _populate_list(entry.get_text())
+
+        def _on_stop_search(_entry: Gtk.SearchEntry) -> None:
+            if search_entry.get_text():
+                search_entry.set_text('')
+            else:
+                self.close_popover()
+
+        def _on_row_selected(_lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
+            if row is None:
+                self._emit_hover(None)
+                return
+            meta = row_meta.get(row)
+            self._emit_hover(meta[0] if meta is not None else None)
+
+        def _on_row_activated(_lb: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+            meta = row_meta.get(row)
+            if meta is None:
+                return
+            cand_uuid, chk_widget = meta
+            if is_multi:
+                if chk_widget is not None:
+                    chk_widget.set_active(not chk_widget.get_active())
+            elif cand_uuid is not None:
+                _commit_single_uuid(cand_uuid)
+
+        search_key_ctrl = Gtk.EventControllerKey()
+        search_key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+
+        def _on_search_key_pressed(
+            _ctrl: Gtk.EventControllerKey,
+            keyval: int,
+            _keycode: int,
+            state: Gdk.ModifierType,
+        ) -> bool:
+            if keyval == Gdk.KEY_Escape:
+                if search_entry.get_text():
+                    search_entry.set_text('')
+                else:
+                    self.close_popover()
+                return True
+            if keyval == Gdk.KEY_Down:
+                return _move_selection(1)
+            if keyval == Gdk.KEY_Up:
+                return _move_selection(-1)
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+                if is_multi and (state & Gdk.ModifierType.CONTROL_MASK):
+                    _commit_multi_selection()
+                    return True
+                selected = list_box.get_selected_row()
+                if is_multi:
+                    if selected is not None:
+                        _on_row_activated(list_box, selected)
+                    return True
+                if selected is None:
+                    rows = _selectable_rows()
+                    selected = rows[0] if rows else None
+                if selected is not None:
+                    meta = row_meta.get(selected)
+                    if meta is not None and meta[0] is not None:
+                        _commit_single_uuid(meta[0])
+                        return True
+                return True
+            return False
+
+        pop_key_ctrl = Gtk.EventControllerKey()
+
+        def _on_pop_key_pressed(
+            _ctrl: Gtk.EventControllerKey,
+            keyval: int,
+            _keycode: int,
+            state: Gdk.ModifierType,
+        ) -> bool:
+            if keyval == Gdk.KEY_Escape:
+                self.close_popover()
+                return True
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+                if is_multi and (state & Gdk.ModifierType.CONTROL_MASK):
+                    _commit_multi_selection()
+                    return True
+                if not is_multi:
+                    selected = list_box.get_selected_row()
+                    if selected is not None:
+                        meta = row_meta.get(selected)
+                        if meta is not None and meta[0] is not None:
+                            _commit_single_uuid(meta[0])
+                            return True
+            if keyval == Gdk.KEY_space and is_multi:
+                root = popover.get_root()
+                focus = root.get_focus() if isinstance(root, Gtk.Window) else None
+                if focus is None or (focus is not search_entry and not focus.is_ancestor(search_entry)):
+                    selected = list_box.get_selected_row()
+                    meta = row_meta.get(selected) if selected is not None else None
+                    if meta is not None and meta[1] is not None:
+                        meta[1].set_active(not meta[1].get_active())
+                        return True
+            return False
+
+        s_changed_hid = search_entry.connect('changed', _on_search_changed)
+        s_stop_hid = search_entry.connect('stop-search', _on_stop_search)
+        s_key_hid = search_key_ctrl.connect('key-pressed', _on_search_key_pressed)
+        search_entry.add_controller(search_key_ctrl)
+
+        lb_sel_hid = list_box.connect('row-selected', _on_row_selected)
+        lb_act_hid = list_box.connect('row-activated', _on_row_activated)
+        p_key_hid = pop_key_ctrl.connect('key-pressed', _on_pop_key_pressed)
+        popover.add_controller(pop_key_ctrl)
+
+        cancel_hid: int | None = None
+        apply_hid: int | None = None
+        if cancel_btn is not None:
+            cancel_hid = cancel_btn.connect('clicked', lambda _b: self.close_popover())
+        if apply_btn is not None:
+            apply_hid = apply_btn.connect('clicked', lambda _b: _commit_multi_selection())
+
+        closed_hid = popover.connect('closed', lambda _p: self.close_popover())
+
+        def _cleanup_popover() -> None:
+            _disconnect_rows()
+            pairs: list[tuple[Any, int]] = [
+                (search_entry, s_changed_hid),
+                (search_entry, s_stop_hid),
+                (search_key_ctrl, s_key_hid),
+                (list_box, lb_sel_hid),
+                (list_box, lb_act_hid),
+                (pop_key_ctrl, p_key_hid),
+                (popover, closed_hid),
+            ]
+            if cancel_btn is not None and cancel_hid is not None:
+                pairs.append((cancel_btn, cancel_hid))
+            if apply_btn is not None and apply_hid is not None:
+                pairs.append((apply_btn, apply_hid))
+            for obj, hid in pairs:
+                if GObject.signal_handler_is_connected(obj, hid):
+                    obj.disconnect(hid)
+            search_entry.remove_controller(search_key_ctrl)
+            popover.remove_controller(pop_key_ctrl)
+
+        popover_cleanups.append(_cleanup_popover)
+
+        def _run_popover_cleanup() -> None:
+            for fn in popover_cleanups:
+                fn()
+            popover_cleanups.clear()
+
+        self._popover_cleanup = _run_popover_cleanup
+        self.active_popover = popover
+        if ctx is not None and ctx.on_popover_opened is not None:
+            ctx.on_popover_opened(popover)
+
+        _populate_list('')
+        popover.popup()
+        search_entry.grab_focus()
+        return popover
+
+    def close_popover(self) -> None:
+        """Pop down before unparenting any open picker popover, disconnecting signals and clearing hover."""
+        if self._closing_popover:
+            return
+        pop = self.active_popover
+        cleanup = self._popover_cleanup
+        self.active_popover = None
+        self._popover_cleanup = None
+        if pop is None and cleanup is None:
+            self._emit_hover(None)
+            return
+        self._closing_popover = True
+        try:
+            self._emit_hover(None)
+            if cleanup is not None:
+                cleanup()
+            if pop is not None:
+                pop.popdown()
+                if pop.get_parent() is not None:
+                    pop.unparent()
+                if self.ref_context is not None and self.ref_context.on_popover_closed is not None:
+                    self.ref_context.on_popover_closed(pop)
+        finally:
+            self._closing_popover = False
+
+    def disconnect_signals(self) -> None:
+        """Close any open popover and disconnect all inline button signal handlers."""
+        self._destroyed = True
+        self.close_popover()
+        for obj, hid in (
+            (self.summary_btn, self._summary_hid),
+            (self.clear_btn, self._clear_hid),
+            (self, self._unmap_hid),
+            (self, self._root_hid),
+        ):
+            if GObject.signal_handler_is_connected(obj, hid):
+                obj.disconnect(hid)
 
 
 class ListEntry(Gtk.Entry):
@@ -745,10 +1439,19 @@ def _make_asset_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Widget
 
 
 def _make_widget_ref_editor(row: Any, callbacks: EditorCallbacks) -> tuple[Gtk.Widget, CleanupFn]:
-    """Create a :class:`WidgetRefEntry` editor."""
-    entry = WidgetRefEntry(row.descriptor.name, text='' if row.value is None else str(row.value))
-    cleanup = _wire_text_commit(entry, callbacks)
-    return entry, cleanup
+    """Create a :class:`WidgetRefPicker` editor with optional :class:`ReferencePickerContext`."""
+    raw_val = '' if row.value is None else row.value
+    picker = WidgetRefPicker(
+        row.descriptor.name,
+        raw_val,
+        ref_context=callbacks.ref_context,
+        on_clear=lambda: callbacks.on_commit(''),
+    )
+
+    def _cleanup() -> None:
+        picker.disconnect_signals()
+
+    return picker, _cleanup
 
 
 def _make_readonly_editor(row: Any, _callbacks: EditorCallbacks) -> tuple[Gtk.Widget, CleanupFn]:

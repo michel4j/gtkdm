@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 import functools
 import re
@@ -27,12 +27,18 @@ from gtkdm.editor.inspector.core import (  # noqa: E402
     is_excluded_property,
     serialize_property_value,
 )
-from gtkdm.editor.inspector.editors import CleanupFn, EditorCallbacks, create_editor  # noqa: E402
+from gtkdm.editor.inspector.editors import (  # noqa: E402
+    CleanupFn,
+    EditorCallbacks,
+    ReferencePickerContext,
+    create_editor,
+)
 from gtkdm.editor.model import (  # noqa: E402
     DESIGN_ROOT_CSS_CLASS,
     Document,
     EDITOR_CSS_CLASSES,
     Item,
+    MULTI_ID_REF_PROPERTIES,
     PlaceholderMode,
     SINGLE_ID_REF_PROPERTIES,
     get_container_spec,
@@ -43,8 +49,17 @@ from gtkdm.editor.model.commands import (  # noqa: E402
     Command,
     ReparentWidgetCommand,
     SetIdCommand,
+    SetMultiReferenceCommand,
     SetPropertyCommand,
+    SetReferenceCommand,
     SetStylesCommand,
+)
+from gtkdm.editor.model.refs import (  # noqa: E402
+    CurrentRefStatus,
+    REF_PROPERTY_SPECS,
+    ReferenceCandidate,
+    classify_current_refs,
+    list_reference_candidates,
 )
 
 __all__ = [
@@ -923,6 +938,136 @@ class PropertyInspector:
 
     # -- Property commit / preview / revert --
 
+    def _make_ref_context(self, row: PropertyRow) -> ReferencePickerContext | None:
+        """Build a :class:`ReferencePickerContext` for a ``PropertyKind.WIDGET_REF`` row."""
+        desc = row.descriptor
+        if desc is None or desc.kind != PropertyKind.WIDGET_REF:
+            return None
+        norm_prop = desc.name.replace('_', '-')
+        is_multi = norm_prop in MULTI_ID_REF_PROPERTIES
+
+        owner_class = self._item.object_class if self._item is not None else desc.owner_class
+        if desc.param_type_name == 'GParamObject':
+            target_type = desc.value_type_name
+        else:
+            spec = REF_PROPERTY_SPECS.get((owner_class, norm_prop)) or REF_PROPERTY_SPECS.get(norm_prop)
+            target_type = spec.target_type if spec is not None else desc.value_type_name
+
+        def _get_candidates() -> list[ReferenceCandidate]:
+            if self._document is None or self._item is None:
+                return []
+            from gtkdm.editor.projection import gtk_is_compatible
+
+            return list_reference_candidates(
+                self._document,
+                self._item.uuid,
+                desc.name,
+                is_compatible=gtk_is_compatible,
+                target_type=target_type,
+            )
+
+        def _classify_current() -> list[CurrentRefStatus]:
+            if self._document is None or self._item is None:
+                return []
+            from gtkdm.editor.projection import gtk_is_compatible
+
+            return classify_current_refs(
+                self._document,
+                self._item.uuid,
+                desc.name,
+                is_compatible=gtk_is_compatible,
+                target_type=target_type,
+            )
+
+        def _on_commit_single(target_uuid: str | None) -> str | None:
+            if self._is_syncing() or self._document is None or self._item is None:
+                return None
+            doc = self._document
+            item = self._item
+            cmd = SetReferenceCommand(doc, item.uuid, desc.name, target_uuid)
+            if cmd.is_noop:
+                return None
+            if self._on_commit_command is not None:
+                if not self._on_commit_command(cmd, f'Cannot set {desc.name}'):
+                    return None
+                row.value = _read_property_value(self._widget, item, desc)
+                row.props.is_default = _compute_is_default(item, desc)
+                return None
+            doc.commands.push(cmd)
+            row.value = _read_property_value(self._widget, item, desc)
+            row.props.is_default = _compute_is_default(item, desc)
+            self._emit_mutation(MutationKind.REBUILD)
+            return None
+
+        def _on_commit_multi(
+            target_uuids: Sequence[str],
+            preserved_dangling_ids: Sequence[str],
+        ) -> str | None:
+            if self._is_syncing() or self._document is None or self._item is None:
+                return None
+            doc = self._document
+            item = self._item
+            cmd = SetMultiReferenceCommand(
+                doc,
+                item.uuid,
+                desc.name,
+                target_uuids,
+                preserved_dangling_ids=preserved_dangling_ids,
+            )
+            if cmd.is_noop:
+                return None
+            is_sg = _is_synthetic_size_group_widgets(item, desc)
+            if is_sg:
+                if self._on_commit_command is not None:
+                    if not self._on_commit_command(cmd, f'Cannot set {desc.name}'):
+                        return None
+                    row.value = list(item.size_group_widgets)
+                    row.props.is_default = not item.size_group_widgets
+                    return None
+                doc.commands.push(cmd)
+                row.value = list(item.size_group_widgets)
+                row.props.is_default = not item.size_group_widgets
+                self._emit_mutation(MutationKind.REBUILD)
+                return None
+            doc.commands.push(cmd)
+            new_val = _read_property_value(self._widget, item, desc)
+            row.value = new_val
+            row.props.is_default = _compute_is_default(item, desc)
+            if self._widget is not None:
+                try:
+                    self._widget.set_property(desc.name, new_val)
+                except (AttributeError, TypeError):
+                    pass
+            self._emit_mutation(MutationKind.TREE if cmd.auto_assigned_any else MutationKind.IN_PLACE)
+            return None
+
+        def _on_popover_opened(popover: Gtk.Popover) -> None:
+            if self.active_popover is not None and self.active_popover is not popover:
+                self.close_active_popover()
+            self.active_popover = popover
+
+        def _on_popover_closed(popover: Gtk.Popover) -> None:
+            if self.active_popover is popover:
+                self.active_popover = None
+            if self._on_hover_candidate is not None:
+                self._on_hover_candidate(None)
+
+        def _on_hover_candidate(item_uuid: str | None) -> None:
+            if self._on_hover_candidate is not None:
+                self._on_hover_candidate(item_uuid)
+
+        return ReferencePickerContext(
+            is_multi=is_multi,
+            target_type=target_type,
+            get_candidates=_get_candidates,
+            classify_current=_classify_current,
+            on_commit_single=_on_commit_single,
+            on_commit_multi=_on_commit_multi,
+            on_popover_opened=_on_popover_opened,
+            on_popover_closed=_on_popover_closed,
+            on_hover_candidate=_on_hover_candidate,
+        )
+
     def _make_row_callbacks(self, row: PropertyRow) -> EditorCallbacks:
         """Build commit/preview/revert callbacks scoped to ``row``."""
 
@@ -957,6 +1102,7 @@ class PropertyInspector:
             on_preview=_on_preview,
             on_revert=_on_revert,
             on_flush=_on_flush,
+            ref_context=self._make_ref_context(row),
         )
 
     def _preview_row(self, row: PropertyRow, value: Any) -> None:
