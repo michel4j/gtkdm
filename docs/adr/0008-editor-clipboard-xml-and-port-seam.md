@@ -17,5 +17,5 @@ status: accepted
 
 - `new_for_value(str)` lets GDK expand plain text to `gchararray`, `text/plain;charset=utf-8`, `text/plain`, and legacy X11 text atoms; `store_async()` is left to `Adw.Application` shutdown.
 - Refreshing `Paste` sensitivity on `notify::is-active` works around Wayland compositors withholding `wl_data_device.selection` offers while unfocused; `NOT_SUPPORTED` and `CANCELLED` remain silent no-ops.
-- Cross-window paste clears dangling `GParamObject` references (from the shared pure-Python ID-reference catalog) while preserving string-typed `HideSwitch.widgets` tokens, and `ProjectionError` rolls back both `Document` (including transient grid/slot bounds) and `CommandStack` untouched.
+- Cross-window paste (with `clear_dangling_external=True`) clears dangling external `GParamObject` references (from the shared pure-Python ID-reference catalog) and prunes dangling external IDs from both `GtkSizeGroup` `size_group_widgets` and `MULTI_ID_REF_PROPERTIES` such as `HideSwitch.widgets` (popping the property and its `property_attrs` if emptied), and `ProjectionError` rolls back both `Document` (including transient grid/slot bounds) and `CommandStack` untouched.
 - All clipboard codec, ID/ref remapping, target resolution, and placement logic remains headless-testable in pure Python under `uv run python -m unittest`.

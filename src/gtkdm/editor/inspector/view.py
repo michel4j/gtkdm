@@ -877,23 +877,17 @@ class PropertyInspector:
             row.remove_css_class('error')
             row.set_tooltip_text(None)
             return
-        if new_id:
-            if any(ch.isspace() for ch in new_id) or ',' in new_id:
-                row.add_css_class('error')
-                row.set_tooltip_text(
-                    f'Invalid XML id {new_id!r}: whitespace and commas are not allowed'
-                )
-                return
-            existing = self._document.get_item_by_id(new_id)
-            if existing is not None and existing is not self._item:
-                row.add_css_class('error')
-                row.set_tooltip_text(f'Duplicate XML id: {new_id!r}')
-                return
+        try:
+            self._document.validate_id(new_id, exclude_item=self._item)
+        except ValueError as exc:
+            row.add_css_class('error')
+            row.set_tooltip_text(str(exc))
+            return
         from gtkdm.editor.model.refs import has_incoming_refs
 
         old_id = self._item.id
         was_top_level = self._item.parent is None
-        ids_to_check = [old_id] if old_id else ([new_id] if new_id else [])
+        ids_to_check = [i for i in (old_id, new_id) if i] if old_id != new_id else []
         will_affect_refs = bool(ids_to_check) and has_incoming_refs(self._document, ids_to_check)
         cmd = SetIdCommand(self._document, self._item.uuid, new_id)
         if (was_top_level or will_affect_refs) and self._on_commit_command is not None:

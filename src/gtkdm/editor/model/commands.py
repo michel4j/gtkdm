@@ -6,6 +6,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from gtkdm.editor.model.refs import _find_prop_key
+
 if TYPE_CHECKING:
     from gtkdm.editor.model import Document, Item
     from gtkdm.editor.model.refs import RefSnapshot
@@ -1170,14 +1172,6 @@ class SetPropertyCommand(Command):
             )
 
 
-def _find_matching_prop_key(item: Item, norm_prop: str) -> str | None:
-    """Return the existing key in ``item.properties`` matching ``norm_prop``."""
-    for key in item.properties:
-        if key.replace('_', '-') == norm_prop:
-            return key
-    return None
-
-
 def _tree_preorder_index(document: Document) -> dict[str, int]:
     """Map every item UUID in ``document.objects`` to its pre-order traversal index."""
     order: dict[str, int] = {}
@@ -1246,7 +1240,7 @@ class SetReferenceCommand(Command):
         if source is None:
             return False
         norm = self.prop_name.replace('_', '-')
-        existing_key = _find_matching_prop_key(source, norm)
+        existing_key = _find_prop_key(source, norm)
         if self.target_uuid is None:
             return existing_key is None
         target = self.document.get_item(self.target_uuid)
@@ -1261,7 +1255,7 @@ class SetReferenceCommand(Command):
         source = self.document._require_item(self.source_uuid, label='source')
         norm = self.prop_name.replace('_', '-')
         if not self._initialized:
-            existing_key = _find_matching_prop_key(source, norm)
+            existing_key = _find_prop_key(source, norm)
             self._prop_key = existing_key if existing_key is not None else self.prop_name
             self._had_old = self._prop_key in source.properties
             self._old_value = source.properties.get(self._prop_key)
@@ -1373,7 +1367,7 @@ class SetMultiReferenceCommand(Command):
         if is_sg:
             current_ids = [w.strip() for w in source.size_group_widgets if w.strip()]
         else:
-            existing_key = _find_matching_prop_key(source, norm)
+            existing_key = _find_prop_key(source, norm)
             raw = source.properties.get(existing_key, '') if existing_key is not None else ''
             current_ids = [t.strip() for t in raw.split(',') if t.strip()]
 
@@ -1423,7 +1417,7 @@ class SetMultiReferenceCommand(Command):
                 seen.add(item.id)
         if is_sg:
             return new_ids == source.size_group_widgets
-        existing_key = _find_matching_prop_key(source, norm)
+        existing_key = _find_prop_key(source, norm)
         if not new_ids:
             return existing_key is None
         if existing_key is None:
@@ -1443,7 +1437,7 @@ class SetMultiReferenceCommand(Command):
             if is_sg:
                 self._old_size_group_widgets = list(source.size_group_widgets)
             else:
-                existing_key = _find_matching_prop_key(source, norm)
+                existing_key = _find_prop_key(source, norm)
                 self._prop_key = existing_key if existing_key is not None else self.prop_name
                 self._had_old = self._prop_key in source.properties
                 self._old_value = source.properties.get(self._prop_key)
@@ -1509,8 +1503,8 @@ class SetIdCommand(Command):
     """Set or clear the user-facing XML ``id`` attribute with atomic reference integrity.
 
     Non-empty renames rewrite incoming references; clearing (``''``) prunes incoming
-    references; naming a previously unnamed item skips rewrite and sets
-    :attr:`refs_affected` if an existing reference already mentions ``new_id``.
+    references; renaming onto or naming with an ID that already has an incoming
+    reference sets :attr:`refs_affected`.
 
     :param document: Target display document.
     :param item_uuid: Target item UUID.
@@ -1554,7 +1548,7 @@ class SetIdCommand(Command):
             self.refs_affected = bool(self._ref_snapshot)
         elif old_id and self.new_id and old_id != self.new_id:
             self._ref_snapshot = rewrite_incoming_refs(self.document, old_id, self.new_id)
-            self.refs_affected = bool(self._ref_snapshot)
+            self.refs_affected = bool(self._ref_snapshot) or has_incoming_refs(self.document, [self.new_id])
         elif not old_id and self.new_id:
             self._ref_snapshot = None
             self.refs_affected = has_incoming_refs(self.document, [self.new_id])
