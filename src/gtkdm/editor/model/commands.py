@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from gtkdm.editor.model import Document, Item
+    from gtkdm.editor.model.refs import RefSnapshot
 
 __all__ = [
     'AddNotebookPageCommand',
@@ -22,7 +23,9 @@ __all__ = [
     'ReparentWidgetCommand',
     'ResizeRootCommand',
     'SetIdCommand',
+    'SetMultiReferenceCommand',
     'SetPropertyCommand',
+    'SetReferenceCommand',
     'SetStylesCommand',
     'UnwrapContainerCommand',
     'WrapWidgetCommand',
@@ -307,6 +310,7 @@ class RemoveWidgetCommand(Command):
         self._index: int = -1
         self._is_top_level: bool = False
         self._fallback_select_uuid: str | None = None
+        self._ref_snapshot: RefSnapshot | None = None
         item = document.get_item(item_uuid)
         default_desc = f'Remove {item.object_class}' if item is not None else f'Remove {item_uuid}'
         self.description = description if description is not None else default_desc
@@ -324,7 +328,9 @@ class RemoveWidgetCommand(Command):
         return self._fallback_select_uuid
 
     def execute(self) -> None:
-        """Remove the item and record its parent or top-level index and selection fallback."""
+        """Remove the item, prune incoming refs to its subtree IDs, and record selection fallback."""
+        from gtkdm.editor.model.refs import prune_incoming_refs
+
         item = self.document._require_item(self.item_uuid)
         if item.parent is None:
             removed, index = self.document.remove_top_level(self.item_uuid)
@@ -346,8 +352,13 @@ class RemoveWidgetCommand(Command):
             self._index = index
             self._fallback_select_uuid = parent.uuid
 
+        removed_ids = [node.id for node in self.document._iter_subtree(removed) if node.id]
+        self._ref_snapshot = prune_incoming_refs(self.document, removed_ids)
+
     def undo(self) -> None:
-        """Re-insert the removed item subtree at its original parent or top-level index."""
+        """Re-insert the removed item subtree and restore pruned incoming references."""
+        from gtkdm.editor.model.refs import restore_ref_snapshot
+
         if self._removed_item is None:
             return
         if self._is_top_level:
@@ -358,6 +369,8 @@ class RemoveWidgetCommand(Command):
                 self._removed_item,
                 index=self._index,
             )
+        if self._ref_snapshot:
+            restore_ref_snapshot(self.document, self._ref_snapshot)
 
 
 class ReparentWidgetCommand(Command):
@@ -731,6 +744,7 @@ class UnwrapContainerCommand(Command):
         self._container_layout: dict[str, str] = {}
         self._orig_container_children: list[Item] = []
         self._promoted_snapshots: list[tuple[Item, Item, int, str | None, bool, dict[str, str]]] = []
+        self._ref_snapshot: RefSnapshot | None = None
         self.description = f'Unwrap {container_uuid}'
 
     @property
@@ -753,6 +767,7 @@ class UnwrapContainerCommand(Command):
             is_free_positioned,
             sanitize_layout_for_target,
         )
+        from gtkdm.editor.model.refs import prune_incoming_refs
         from gtkdm.editor.model.structure import can_unwrap_container, promotable_children
 
         container = self.document._require_item(self.container_uuid)
@@ -893,6 +908,8 @@ class UnwrapContainerCommand(Command):
                 insert_pos += 1
 
         self.document._sync_parent_editor_bounds(grandparent)
+        dropped_ids = [node.id for node in self.document._iter_subtree(container) if node.id]
+        self._ref_snapshot = prune_incoming_refs(self.document, dropped_ids)
         self._container = container
         self._grandparent_uuid = grandparent.uuid
         self._container_index = container_index
@@ -903,7 +920,9 @@ class UnwrapContainerCommand(Command):
         self._promoted_snapshots = snapshots
 
     def undo(self) -> None:
-        """Remove promoted children from grandparent and restore the container and wrappers."""
+        """Remove promoted children, restore container/wrappers, and restore pruned incoming refs."""
+        from gtkdm.editor.model.refs import restore_ref_snapshot
+
         if self._container is None or self._grandparent_uuid is None:
             return
         grandparent = self.document._require_item(self._grandparent_uuid, label='grandparent')
@@ -938,6 +957,8 @@ class UnwrapContainerCommand(Command):
         for node in self.document._iter_subtree(container):
             self.document.registry[node.uuid] = node
         self.document._sync_parent_editor_bounds(grandparent)
+        if self._ref_snapshot:
+            restore_ref_snapshot(self.document, self._ref_snapshot)
 
 
 class AddNotebookPageCommand(Command):
@@ -1019,6 +1040,7 @@ class RemoveNotebookPageCommand(Command):
         self._removed_page: Item | None = None
         self._index: int = -1
         self._neighbor_page_uuid: str | None = None
+        self._ref_snapshot: RefSnapshot | None = None
         self.description = 'Remove Notebook Page'
 
     @property
@@ -1046,7 +1068,8 @@ class RemoveNotebookPageCommand(Command):
         return (self._notebook_uuid, self._neighbor_page_uuid)
 
     def execute(self) -> None:
-        """Remove the page and record its index and clamped neighbor UUID."""
+        """Remove the page, prune incoming refs to its subtree IDs, and record neighbor UUID."""
+        from gtkdm.editor.model.refs import prune_incoming_refs
         from gtkdm.editor.model.structure import notebook_pages
 
         page = self.document._require_item(self.page_uuid)
@@ -1054,6 +1077,8 @@ class RemoveNotebookPageCommand(Command):
             raise ValueError(f'Item {self.page_uuid!r} is not a parented GtkNotebookPage')
         notebook = page.parent
         removed, parent, idx = self.document.remove_item(self.page_uuid)
+        removed_ids = [node.id for node in self.document._iter_subtree(removed) if node.id]
+        self._ref_snapshot = prune_incoming_refs(self.document, removed_ids)
         remaining = notebook_pages(notebook)
         if remaining:
             page_pos = min(idx, len(remaining) - 1)
@@ -1065,13 +1090,17 @@ class RemoveNotebookPageCommand(Command):
         self._index = idx
 
     def undo(self) -> None:
-        """Re-insert the removed ``GtkNotebookPage`` at its original index."""
+        """Re-insert the removed ``GtkNotebookPage`` and restore pruned incoming references."""
+        from gtkdm.editor.model.refs import restore_ref_snapshot
+
         if self._removed_page is not None and self._notebook_uuid is not None:
             self.document.insert_existing_child(
                 self._notebook_uuid,
                 self._removed_page,
                 index=self._index,
             )
+            if self._ref_snapshot:
+                restore_ref_snapshot(self.document, self._ref_snapshot)
 
 
 class SetPropertyCommand(Command):
@@ -1141,8 +1170,347 @@ class SetPropertyCommand(Command):
             )
 
 
+def _find_matching_prop_key(item: Item, norm_prop: str) -> str | None:
+    """Return the existing key in ``item.properties`` matching ``norm_prop``."""
+    for key in item.properties:
+        if key.replace('_', '-') == norm_prop:
+            return key
+    return None
+
+
+def _tree_preorder_index(document: Document) -> dict[str, int]:
+    """Map every item UUID in ``document.objects`` to its pre-order traversal index."""
+    order: dict[str, int] = {}
+    idx = 0
+    for top in document.objects:
+        for node in document._iter_subtree(top):
+            order[node.uuid] = idx
+            idx += 1
+    return order
+
+
+class SetReferenceCommand(Command):
+    """Atomically set or clear a single-ID object/widget reference property.
+
+    When ``target_uuid`` points to an unnamed item (``id == ''``), assigns a
+    Blueprint-valid ID via :func:`~gtkdm.editor.model.refs.generate_auto_id` in
+    the same undo step. Undo restores prior property presence, value, and
+    ``property_attrs`` and clears any auto-assigned target ID. Redo reuses the
+    exact same assigned ID deterministically.
+
+    :param document: Target display document.
+    :param source_uuid: UUID of the item owning the reference property.
+    :param prop_name: Reference property name (hyphen or underscore spelling).
+    :param target_uuid: Target item UUID, or ``None`` to clear the reference.
+    """
+
+    def __init__(
+        self,
+        document: Document,
+        source_uuid: str,
+        prop_name: str,
+        target_uuid: str | None,
+    ) -> None:
+        self.document = document
+        self.source_uuid = source_uuid
+        self.prop_name = prop_name
+        self.target_uuid = target_uuid
+        self._prop_key: str = prop_name
+        self._had_old: bool = False
+        self._old_value: str | None = None
+        self._old_attrs: dict[str, str] | None = None
+        self._assigned_target_uuid: str | None = None
+        self._assigned_target_id: str | None = None
+        self._initialized: bool = False
+        self.description = f'Set {prop_name}'
+
+    @property
+    def auto_assigned_any(self) -> bool:
+        """Return ``True`` if this command assigned an auto-ID to its target."""
+        return self._assigned_target_id is not None
+
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Keep the source item selected after undo."""
+        return self.source_uuid
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Keep the source item selected after execute/redo."""
+        return self.source_uuid
+
+    @property
+    def is_noop(self) -> bool:
+        """Return ``True`` when effective target is unchanged and no auto-ID is needed."""
+        source = self.document.get_item(self.source_uuid)
+        if source is None:
+            return False
+        norm = self.prop_name.replace('_', '-')
+        existing_key = _find_matching_prop_key(source, norm)
+        if self.target_uuid is None:
+            return existing_key is None
+        target = self.document.get_item(self.target_uuid)
+        if target is None or not target.id or existing_key is None:
+            return False
+        return source.properties[existing_key].strip() == target.id
+
+    def execute(self) -> None:
+        """Snapshot prior state, auto-assign target ID if needed, and update the reference."""
+        from gtkdm.editor.model.refs import generate_auto_id
+
+        source = self.document._require_item(self.source_uuid, label='source')
+        norm = self.prop_name.replace('_', '-')
+        if not self._initialized:
+            existing_key = _find_matching_prop_key(source, norm)
+            self._prop_key = existing_key if existing_key is not None else self.prop_name
+            self._had_old = self._prop_key in source.properties
+            self._old_value = source.properties.get(self._prop_key)
+            self._old_attrs = (
+                dict(source.property_attrs[self._prop_key])
+                if self._prop_key in source.property_attrs
+                else None
+            )
+            self._initialized = True
+
+        if self.target_uuid is None:
+            self.document.set_property(self.source_uuid, self._prop_key, None)
+            return
+
+        target = self.document._require_item(self.target_uuid, label='target')
+        if self._assigned_target_id is not None and self._assigned_target_uuid == target.uuid:
+            target_id = self._assigned_target_id
+            if target.id != target_id:
+                self.document.set_id(target.uuid, target_id)
+        elif not target.id:
+            assigned = generate_auto_id(target.object_class, self.document.existing_ids())
+            self.document.set_id(target.uuid, assigned)
+            self._assigned_target_uuid = target.uuid
+            self._assigned_target_id = assigned
+            target_id = assigned
+        else:
+            target_id = target.id
+
+        self.document.set_property(self.source_uuid, self._prop_key, target_id)
+
+    def undo(self) -> None:
+        """Restore prior property presence/value/attrs and clear any auto-assigned target ID."""
+        if self._had_old:
+            self.document.set_property(
+                self.source_uuid,
+                self._prop_key,
+                self._old_value,
+                attrs=self._old_attrs,
+            )
+        else:
+            self.document.set_property(self.source_uuid, self._prop_key, None)
+        if self._assigned_target_uuid is not None and self._assigned_target_id is not None:
+            target = self.document.get_item(self._assigned_target_uuid)
+            if target is not None and target.id == self._assigned_target_id:
+                self.document.set_id(target.uuid, '')
+
+
+class SetMultiReferenceCommand(Command):
+    """Atomically update a multi-ID widget reference list (``GtkSizeGroup`` or ``HideSwitch``).
+
+    Preserves existing order for kept items (including ``preserved_dangling_ids``)
+    and appends newly added targets in document tree pre-order. Assigns auto-IDs
+    to unnamed targets atomically, restores prior state losslessly on undo, and
+    reuses assigned IDs deterministically on redo.
+
+    :param document: Target display document.
+    :param source_uuid: UUID of the item owning the reference list.
+    :param prop_name: Reference property name (typically ``'widgets'``).
+    :param target_uuids: Selected valid target item UUIDs.
+    :param preserved_dangling_ids: Pre-existing dangling XML ``id`` strings to retain.
+    """
+
+    def __init__(
+        self,
+        document: Document,
+        source_uuid: str,
+        prop_name: str,
+        target_uuids: Sequence[str],
+        *,
+        preserved_dangling_ids: Sequence[str] = (),
+    ) -> None:
+        self.document = document
+        self.source_uuid = source_uuid
+        self.prop_name = prop_name
+        self.target_uuids: list[str] = list(dict.fromkeys(target_uuids))
+        self.preserved_dangling_ids: list[str] = [
+            tok for tok in dict.fromkeys(s.strip() for s in preserved_dangling_ids) if tok
+        ]
+        self._is_size_group: bool = False
+        self._prop_key: str = prop_name
+        self._had_old: bool = False
+        self._old_value: str | None = None
+        self._old_attrs: dict[str, str] | None = None
+        self._old_size_group_widgets: list[str] = []
+        self._assigned_ids: dict[str, str] = {}
+        self._ordered_added_uuids: list[str] = []
+        self._initialized: bool = False
+        self.description = f'Set {prop_name}'
+
+    @property
+    def auto_assigned_any(self) -> bool:
+        """Return ``True`` if this command assigned an auto-ID to any target."""
+        return bool(self._assigned_ids)
+
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Keep the source item selected after undo."""
+        return self.source_uuid
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Keep the source item selected after execute/redo."""
+        return self.source_uuid
+
+    def _compute_plan(self, source: Item) -> tuple[bool, list[str], list[str], list[Item]]:
+        """Compute ``(is_size_group, current_ids, kept_and_dangling, added_items)``."""
+        norm = self.prop_name.replace('_', '-')
+        is_sg = source.object_class == 'GtkSizeGroup' and norm == 'widgets'
+        if is_sg:
+            current_ids = [w.strip() for w in source.size_group_widgets if w.strip()]
+        else:
+            existing_key = _find_matching_prop_key(source, norm)
+            raw = source.properties.get(existing_key, '') if existing_key is not None else ''
+            current_ids = [t.strip() for t in raw.split(',') if t.strip()]
+
+        dangling_set = set(self.preserved_dangling_ids)
+        target_items: list[Item] = []
+        target_ids_with_name: set[str] = set()
+        for tuuid in self.target_uuids:
+            item = self.document._require_item(tuuid, label='target')
+            target_items.append(item)
+            if item.id:
+                target_ids_with_name.add(item.id)
+
+        kept_ids: list[str] = []
+        seen: set[str] = set()
+        for cid in current_ids:
+            if (cid in target_ids_with_name or cid in dangling_set) and cid not in seen:
+                kept_ids.append(cid)
+                seen.add(cid)
+        for did in self.preserved_dangling_ids:
+            if did not in seen:
+                kept_ids.append(did)
+                seen.add(did)
+
+        order = _tree_preorder_index(self.document)
+        added_items = [item for item in target_items if not item.id or item.id not in seen]
+        added_items.sort(key=lambda it: order.get(it.uuid, len(order)))
+        return (is_sg, current_ids, kept_ids, added_items)
+
+    @property
+    def is_noop(self) -> bool:
+        """Return ``True`` when the effective ID list is unchanged and no auto-ID is needed."""
+        source = self.document.get_item(self.source_uuid)
+        if source is None:
+            return False
+        norm = self.prop_name.replace('_', '-')
+        try:
+            is_sg, current_ids, kept_ids, added_items = self._compute_plan(source)
+        except KeyError:
+            return False
+        if any(not item.id for item in added_items):
+            return False
+        new_ids = list(kept_ids)
+        seen = set(new_ids)
+        for item in added_items:
+            if item.id not in seen:
+                new_ids.append(item.id)
+                seen.add(item.id)
+        if is_sg:
+            return new_ids == source.size_group_widgets
+        existing_key = _find_matching_prop_key(source, norm)
+        if not new_ids:
+            return existing_key is None
+        if existing_key is None:
+            return False
+        return source.properties[existing_key] == ', '.join(new_ids)
+
+    def execute(self) -> None:
+        """Snapshot prior state, auto-assign IDs to unnamed targets, and store canonical list."""
+        from gtkdm.editor.model.refs import generate_auto_id
+
+        source = self.document._require_item(self.source_uuid, label='source')
+        norm = self.prop_name.replace('_', '-')
+        is_sg, _current_ids, kept_ids, added_items = self._compute_plan(source)
+
+        if not self._initialized:
+            self._is_size_group = is_sg
+            if is_sg:
+                self._old_size_group_widgets = list(source.size_group_widgets)
+            else:
+                existing_key = _find_matching_prop_key(source, norm)
+                self._prop_key = existing_key if existing_key is not None else self.prop_name
+                self._had_old = self._prop_key in source.properties
+                self._old_value = source.properties.get(self._prop_key)
+                self._old_attrs = (
+                    dict(source.property_attrs[self._prop_key])
+                    if self._prop_key in source.property_attrs
+                    else None
+                )
+            self._ordered_added_uuids = [item.uuid for item in added_items]
+            self._initialized = True
+
+        taken = self.document.existing_ids()
+        new_ids = list(kept_ids)
+        seen = set(new_ids)
+        for tuuid in self._ordered_added_uuids:
+            target = self.document._require_item(tuuid, label='target')
+            if tuuid in self._assigned_ids:
+                assigned = self._assigned_ids[tuuid]
+                if target.id != assigned:
+                    self.document.set_id(target.uuid, assigned)
+                taken.add(assigned)
+                tid = assigned
+            elif not target.id:
+                assigned = generate_auto_id(target.object_class, taken)
+                self.document.set_id(target.uuid, assigned)
+                self._assigned_ids[tuuid] = assigned
+                taken.add(assigned)
+                tid = assigned
+            else:
+                tid = target.id
+            if tid not in seen:
+                new_ids.append(tid)
+                seen.add(tid)
+
+        if self._is_size_group:
+            self.document.set_size_group_widgets(self.source_uuid, new_ids)
+        elif new_ids:
+            self.document.set_property(self.source_uuid, self._prop_key, ', '.join(new_ids))
+        else:
+            self.document.set_property(self.source_uuid, self._prop_key, None)
+
+    def undo(self) -> None:
+        """Restore prior reference list/attrs and clear all auto-assigned target IDs."""
+        if self._is_size_group:
+            self.document.set_size_group_widgets(self.source_uuid, self._old_size_group_widgets)
+        elif self._had_old:
+            self.document.set_property(
+                self.source_uuid,
+                self._prop_key,
+                self._old_value,
+                attrs=self._old_attrs,
+            )
+        else:
+            self.document.set_property(self.source_uuid, self._prop_key, None)
+
+        for tuuid, assigned in self._assigned_ids.items():
+            target = self.document.get_item(tuuid)
+            if target is not None and target.id == assigned:
+                self.document.set_id(tuuid, '')
+
+
 class SetIdCommand(Command):
-    """Set or clear the user-facing XML ``id`` attribute of an :class:`Item`.
+    """Set or clear the user-facing XML ``id`` attribute with atomic reference integrity.
+
+    Non-empty renames rewrite incoming references; clearing (``''``) prunes incoming
+    references; naming a previously unnamed item skips rewrite and sets
+    :attr:`refs_affected` if an existing reference already mentions ``new_id``.
 
     :param document: Target display document.
     :param item_uuid: Target item UUID.
@@ -1154,18 +1522,53 @@ class SetIdCommand(Command):
         self.item_uuid = item_uuid
         self.new_id = new_id
         self._old_id: str = ''
+        self._ref_snapshot: RefSnapshot | None = None
+        self.refs_affected: bool = False
         self.description = f'Set id to {new_id!r}'
 
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Keep the edited item selected after undo."""
+        return self.item_uuid
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Keep the edited item selected after execute/redo."""
+        return self.item_uuid
+
     def execute(self) -> None:
-        """Capture the previous XML ``id`` and apply ``new_id`` via :meth:`Document.set_id`."""
+        """Capture prior ID, update ``item.id``, and atomically rewrite/prune incoming refs."""
+        from gtkdm.editor.model.refs import (
+            has_incoming_refs,
+            prune_incoming_refs,
+            rewrite_incoming_refs,
+        )
+
         item = self.document._require_item(self.item_uuid)
         old_id = item.id
         self.document.set_id(self.item_uuid, self.new_id)
         self._old_id = old_id
 
+        if old_id and not self.new_id:
+            self._ref_snapshot = prune_incoming_refs(self.document, [old_id])
+            self.refs_affected = bool(self._ref_snapshot)
+        elif old_id and self.new_id and old_id != self.new_id:
+            self._ref_snapshot = rewrite_incoming_refs(self.document, old_id, self.new_id)
+            self.refs_affected = bool(self._ref_snapshot)
+        elif not old_id and self.new_id:
+            self._ref_snapshot = None
+            self.refs_affected = has_incoming_refs(self.document, [self.new_id])
+        else:
+            self._ref_snapshot = None
+            self.refs_affected = False
+
     def undo(self) -> None:
-        """Restore the previous XML ``id``."""
+        """Restore the previous XML ``id`` and any rewritten or pruned incoming references."""
+        from gtkdm.editor.model.refs import restore_ref_snapshot
+
         self.document.set_id(self.item_uuid, self._old_id)
+        if self._ref_snapshot:
+            restore_ref_snapshot(self.document, self._ref_snapshot)
 
 
 class SetStylesCommand(Command):

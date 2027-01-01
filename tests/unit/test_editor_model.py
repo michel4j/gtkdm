@@ -870,6 +870,7 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
                 'design-layout',
                 'design-placeholder',
                 'design-empty-notebook',
+                'design-ref-hover',
             }),
         )
 

@@ -227,7 +227,7 @@ class TestCrossWindowDanglingRefs(unittest.TestCase):
         self.assertNotIn('frame', p_lbl.properties)
 
         p_hsw = cloned.children[2]
-        self.assertEqual(p_hsw.properties.get('widgets'), 'entry_in, other_window_widget, third_widget')
+        self.assertEqual(p_hsw.properties.get('widgets'), 'entry_in')
 
     def test_colliding_internal_ref_remapped_while_dangling_external_cleared(self) -> None:
         """Colliding internal IDs remap cleanly and dangling external refs clear simultaneously."""
@@ -255,7 +255,7 @@ class TestCrossWindowDanglingRefs(unittest.TestCase):
         self.assertEqual(cloned.children[0].id, 'entry1_1')
         self.assertEqual(cloned.children[1].properties.get('mnemonic-widget'), 'entry1_1')
         self.assertNotIn('buffer', cloned.children[1].properties)
-        self.assertEqual(cloned.children[2].properties.get('widgets'), 'entry1_1, missing_widget')
+        self.assertEqual(cloned.children[2].properties.get('widgets'), 'entry1_1')
 
 
 class TestCommandStackRecordExecuted(unittest.TestCase):
