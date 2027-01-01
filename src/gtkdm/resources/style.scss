@@ -79,6 +79,9 @@ $colors: (
 	button {
 		min-height: $btn-size;
 		border-radius: $border-radius;
+		&.menu-item {
+			font-weight: normal;
+		}
 	}
 	dropdown > button {
 		min-height: $btn-size;

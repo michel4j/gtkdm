@@ -2721,6 +2721,15 @@ class DisplayMenu(Gtk.Popover):
         super().__init__(*args, **kwargs)
 
 
+def _setup_menu_item(item: Gtk.Button) -> None:
+    """Configure a menu item button with standard styling"""
+    item.add_css_class('flat')
+    item.add_css_class('menu-item')
+    item.set_size_request(100, -1)
+    child = item.get_child()
+    if isinstance(child, Gtk.Label):
+        child.set_halign(Gtk.Align.START)
+
 class DisplayMenuItem(Gtk.Button):
     """
     A menu item for a display menu linking to a related display.
@@ -2733,8 +2742,7 @@ class DisplayMenuItem(Gtk.Button):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.add_css_class('flat')
-        self.set_size_request(100, -1)
+        _setup_menu_item(self)
         self.connect('clicked', self.on_clicked)
 
     def on_clicked(self, obj):
@@ -2759,8 +2767,7 @@ class ShellMenuItem(Gtk.Button):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.add_css_class('flat')
-        self.set_size_request(100, -1)
+        _setup_menu_item(self)
         self.proc = None
         self.connect('clicked', self.on_clicked)
 

@@ -54,6 +54,9 @@
   min-height: 18px;
   border-radius: 4px;
 }
+.gtkdm button.menu-item {
+  font-weight: normal;
+}
 .gtkdm dropdown > button {
   min-height: 18px;
   border-radius: 4px;
