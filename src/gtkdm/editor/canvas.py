@@ -94,6 +94,7 @@ class DesignCanvas:
         self._root: Gtk.Widget | None = None
         self._sibling_frames: dict[str, SiblingFrame] = {}
         self._sibling_positions: dict[str, tuple[float, float]] = {}
+        self._active_notebook_pages: dict[str, tuple[str, int]] = {}
         self._selected_widget: Gtk.Widget | None = None
         self._selected_placeholder: DesignPlaceholder | None = None
         self._selected_non_widget_uuid: str | None = None
@@ -223,6 +224,120 @@ class DesignCanvas:
             return None
         return self._projection.get_widget(item_uuid)
 
+    def get_active_page_uuid(self, notebook_uuid: str) -> str | None:
+        """Return the currently active ``GtkNotebookPage`` UUID for ``notebook_uuid``, if known.
+
+        :param notebook_uuid: ``GtkNotebook`` item UUID.
+        :returns: Active ``GtkNotebookPage`` item UUID, or ``None`` if unavailable.
+        """
+        if self._document is None:
+            return None
+        nb_item = self._document.get_item(notebook_uuid)
+        if nb_item is None or nb_item.object_class != 'GtkNotebook':
+            return None
+        pages = [c for c in nb_item.children if c.object_class == 'GtkNotebookPage']
+        if not pages:
+            return None
+        live = self.get_widget(notebook_uuid)
+        if isinstance(live, Gtk.Notebook):
+            cur_idx = live.get_current_page()
+            if 0 <= cur_idx < len(pages):
+                return pages[cur_idx].uuid
+        tracked = self._active_notebook_pages.get(notebook_uuid)
+        if tracked is not None:
+            tracked_uuid, tracked_idx = tracked
+            if any(p.uuid == tracked_uuid for p in pages):
+                return tracked_uuid
+            return pages[max(0, min(tracked_idx, len(pages) - 1))].uuid
+        return pages[0].uuid
+
+    def set_active_page_uuid(self, notebook_uuid: str, page_uuid: str | None) -> None:
+        """Record and apply ``page_uuid`` as the active page for ``notebook_uuid``.
+
+        :param notebook_uuid: ``GtkNotebook`` item UUID.
+        :param page_uuid: ``GtkNotebookPage`` item UUID to activate, or ``None`` to clear.
+        """
+        if page_uuid is None:
+            self._active_notebook_pages.pop(notebook_uuid, None)
+            return
+        if self._document is None:
+            self._active_notebook_pages[notebook_uuid] = (page_uuid, 0)
+            return
+        nb_item = self._document.get_item(notebook_uuid)
+        if nb_item is None or nb_item.object_class != 'GtkNotebook':
+            return
+        pages = [c for c in nb_item.children if c.object_class == 'GtkNotebookPage']
+        idx = next((i for i, p in enumerate(pages) if p.uuid == page_uuid), None)
+        if idx is None:
+            return
+        self._active_notebook_pages[notebook_uuid] = (page_uuid, idx)
+        live = self.get_widget(notebook_uuid)
+        if isinstance(live, Gtk.Notebook) and idx < live.get_n_pages():
+            live.set_current_page(idx)
+
+    def _snapshot_active_notebook_pages(self) -> None:
+        """Capture current active page UUID and index for every live ``Gtk.Notebook``."""
+        if self._document is None or self._projection is None:
+            return
+        seen: set[str] = set()
+        for item in list(self._document.registry.values()):
+            if item.object_class != 'GtkNotebook':
+                continue
+            seen.add(item.uuid)
+            pages = [c for c in item.children if c.object_class == 'GtkNotebookPage']
+            if not pages:
+                self._active_notebook_pages.pop(item.uuid, None)
+                continue
+            live = self._projection.get_widget(item.uuid)
+            if isinstance(live, Gtk.Notebook):
+                cur_idx = live.get_current_page()
+                if 0 <= cur_idx < len(pages):
+                    self._active_notebook_pages[item.uuid] = (pages[cur_idx].uuid, cur_idx)
+        self._active_notebook_pages = {
+            uid: state for uid, state in self._active_notebook_pages.items() if uid in seen
+        }
+
+    def _restore_active_notebook_pages(self) -> None:
+        """Re-apply tracked active page indices onto newly projected ``Gtk.Notebook`` widgets."""
+        if self._document is None or self._projection is None:
+            return
+        for nb_uuid, (page_uuid, saved_idx) in list(self._active_notebook_pages.items()):
+            nb_item = self._document.get_item(nb_uuid)
+            if nb_item is None or nb_item.object_class != 'GtkNotebook':
+                self._active_notebook_pages.pop(nb_uuid, None)
+                continue
+            pages = [c for c in nb_item.children if c.object_class == 'GtkNotebookPage']
+            if not pages:
+                self._active_notebook_pages.pop(nb_uuid, None)
+                continue
+            target_idx = next((i for i, p in enumerate(pages) if p.uuid == page_uuid), None)
+            if target_idx is None:
+                target_idx = max(0, min(saved_idx, len(pages) - 1))
+            self._active_notebook_pages[nb_uuid] = (pages[target_idx].uuid, target_idx)
+            live = self._projection.get_widget(nb_uuid)
+            if isinstance(live, Gtk.Notebook) and target_idx < live.get_n_pages():
+                live.set_current_page(target_idx)
+
+    def _reveal_item_in_notebooks(self, item_uuid: str | None) -> None:
+        """Switch every enclosing ``GtkNotebook`` (outermost first) to reveal ``item_uuid``."""
+        if self._document is None or not item_uuid:
+            return
+        item = self._document.get_item(item_uuid)
+        if item is None:
+            return
+        pairs: list[tuple[str, str]] = []
+        cur: Item | None = item
+        while cur is not None:
+            if (
+                cur.object_class == 'GtkNotebookPage'
+                and cur.parent is not None
+                and cur.parent.object_class == 'GtkNotebook'
+            ):
+                pairs.append((cur.parent.uuid, cur.uuid))
+            cur = cur.parent
+        for nb_uuid, page_uuid in reversed(pairs):
+            self.set_active_page_uuid(nb_uuid, page_uuid)
+
     def mount(self, document: Document, select_uuid: str | None = None) -> None:
         """Mount ``document`` onto :attr:`canvas`, replacing any prior projection.
 
@@ -230,13 +345,21 @@ class DesignCanvas:
         :param select_uuid: Optional item UUID to select immediately after mounting.
         """
         self._sibling_positions.clear()
+        self._active_notebook_pages.clear()
         self._document = document
         self.rebuild(select_uuid=select_uuid)
 
-    def rebuild(self, select_uuid: str | None = None) -> None:
+    def rebuild(
+        self,
+        select_uuid: str | None = None,
+        *,
+        active_pages: dict[str, str | None] | None = None,
+    ) -> None:
         """Re-project :attr:`document` onto :attr:`canvas` after a structural mutation.
 
         :param select_uuid: Optional item UUID to select after rebuilding.
+        :param active_pages: Optional mapping of ``notebook_uuid -> page_uuid`` overrides
+            to activate on the rebuilt projection.
         """
         if self._document is None:
             return
@@ -247,6 +370,13 @@ class DesignCanvas:
         # Build the new projection before tearing down the live canvas so a
         # ProjectionError leaves the existing widget tree and selection intact.
         new_projection = CanvasProjection.from_document(self._document)
+        self._snapshot_active_notebook_pages()
+        if active_pages:
+            for nb_uuid, page_uuid in active_pages.items():
+                if page_uuid is None:
+                    self._active_notebook_pages.pop(nb_uuid, None)
+                else:
+                    self._active_notebook_pages[nb_uuid] = (page_uuid, 0)
         for uid, frame in self._sibling_frames.items():
             if frame.user_position is not None:
                 self._sibling_positions[uid] = frame.user_position
@@ -259,6 +389,7 @@ class DesignCanvas:
 
         self._projection = new_projection
         self._root = new_projection.root
+        self._restore_active_notebook_pages()
         self.canvas.put(self._root, _DEFAULT_ROOT_X, _DEFAULT_ROOT_Y)
         self._root.set_halign(Gtk.Align.CENTER)
         self._root.set_valign(Gtk.Align.CENTER)
@@ -310,6 +441,7 @@ class DesignCanvas:
         if not item_uuid:
             self.clear_selection()
             return False
+        self._reveal_item_in_notebooks(item_uuid)
         canvas_widget = (
             self._projection.get_canvas_widget(item_uuid)
             if self._projection is not None
@@ -591,10 +723,12 @@ class DesignCanvas:
         self._selected_widget.add_css_class(SELECTED_CSS_CLASS)
         if isinstance(widget, DesignPlaceholder):
             self._selected_placeholder = widget
+            self._reveal_item_in_notebooks(item.uuid)
             parent_widget = self.get_widget(item.uuid)
             self._notify_selection_changed(item, parent_widget if isinstance(parent_widget, Gtk.Widget) else None)
         else:
             self._selected_placeholder = None
+            self._reveal_item_in_notebooks(item.uuid)
             live_obj = self.get_widget(item.uuid)
             self._notify_selection_changed(item, live_obj if live_obj is not None else widget)
 
@@ -766,8 +900,26 @@ class DesignCanvas:
             cur = cur.get_parent()
         return False
 
+    def _record_notebook_page_index(self, notebook: Gtk.Notebook, page_idx: int) -> None:
+        """Update :attr:`_active_notebook_pages` for ``notebook`` when switching tabs."""
+        nb_uuid = self._resolve_widget_uuid(notebook)
+        if not nb_uuid or self._document is None:
+            return
+        nb_item = self._document.get_item(nb_uuid)
+        if nb_item is None or nb_item.object_class != 'GtkNotebook':
+            return
+        pages = [c for c in nb_item.children if c.object_class == 'GtkNotebookPage']
+        if 0 <= page_idx < len(pages):
+            self._active_notebook_pages[nb_uuid] = (pages[page_idx].uuid, page_idx)
+
     def _switch_notebook_tab_if_clicked(self, picked: Gtk.Widget) -> bool:
-        """Switch a ``Gtk.Notebook`` page when ``picked`` lies inside one of its tabs."""
+        """Switch a ``Gtk.Notebook`` page when ``picked`` lies inside one of its tabs.
+
+        Falls back to matching the clicked ``tab`` gizmo's sibling index when
+        ``notebook.get_tab_label()`` returns ``None`` (legacy ``tab-label``-only
+        ``.ui`` files where GTK creates an internal label not exposed by
+        ``get_tab_label()``).
+        """
         tab_gizmo: Gtk.Widget | None = None
         notebook: Gtk.Notebook | None = None
         cur: Gtk.Widget | None = picked
@@ -790,7 +942,24 @@ class DesignCanvas:
             tab_label = notebook.get_tab_label(page)
             if tab_label is not None and self._is_descendant_of(tab_label, tab_gizmo):
                 notebook.set_current_page(page_idx)
+                self._record_notebook_page_index(notebook, page_idx)
                 return True
+
+        # Fallback for legacy tab-label-only / default tabs where get_tab_label() is None
+        tabs_container = tab_gizmo.get_parent()
+        if tabs_container is not None:
+            tab_idx = 0
+            sibling = tabs_container.get_first_child()
+            while sibling is not None:
+                if sibling.get_css_name() == 'tab':
+                    if sibling is tab_gizmo:
+                        if tab_idx < notebook.get_n_pages():
+                            notebook.set_current_page(tab_idx)
+                            self._record_notebook_page_index(notebook, tab_idx)
+                            return True
+                        break
+                    tab_idx += 1
+                sibling = sibling.get_next_sibling()
         return False
 
     def _cycle_selection_at(self, x: float, y: float, *, reverse: bool = False) -> None:

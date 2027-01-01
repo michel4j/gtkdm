@@ -50,7 +50,9 @@ __all__ = [
     'DRAGGING_CSS_CLASS',
     'Document',
     'DocumentParseError',
+    'DocumentValidationError',
     'EDITOR_CSS_CLASSES',
+    'EMPTY_NOTEBOOK_CSS_CLASS',
     'Item',
     'MULTI_ID_REF_PROPERTIES',
     'PANED_SLOT_NAMES',
@@ -66,11 +68,15 @@ __all__ = [
     'WINDOW_CLASSES',
     'clone_subtree',
     'get_container_spec',
+    'is_auxiliary_slot',
     'is_container',
+    'is_content_slot',
     'is_free_positioned',
+    'is_notebook_tab',
     'is_ordered_container',
     'normalize_styles',
     'resolve_ids_and_remap',
+    'sanitize_layout_for_target',
 ]
 
 SELECTED_CSS_CLASS: str = 'design-selected'
@@ -82,11 +88,15 @@ DESIGN_CANVAS_CSS_CLASS: str = 'design-canvas'
 DESIGN_LAYOUT_CSS_CLASS: str = 'design-layout'
 DESIGN_PLACEHOLDER_CSS_CLASS: str = 'design-placeholder'
 DESIGN_PLACEHOLDER_CLASS: str = 'DesignPlaceholder'
+EMPTY_NOTEBOOK_CSS_CLASS: str = 'design-empty-notebook'
 
 DEFAULT_LINEAR_SLOTS: int = 3
 DEFAULT_GRID_ROWS: int = 3
 DEFAULT_GRID_COLUMNS: int = 3
 PANED_SLOT_NAMES: tuple[str, str] = ('start-child', 'end-child')
+
+_GRID_LAYOUT_KEYS: frozenset[str] = frozenset({'column', 'row', 'column-span', 'row-span'})
+_UNSET: object = object()
 
 EDITOR_CSS_CLASSES: frozenset[str] = frozenset({
     SELECTED_CSS_CLASS,
@@ -97,6 +107,7 @@ EDITOR_CSS_CLASSES: frozenset[str] = frozenset({
     DESIGN_CANVAS_CSS_CLASS,
     DESIGN_LAYOUT_CSS_CLASS,
     DESIGN_PLACEHOLDER_CSS_CLASS,
+    EMPTY_NOTEBOOK_CSS_CLASS,
 })
 
 
@@ -131,6 +142,10 @@ class DocumentParseError(ValueError):
     """Raised when GTK 4 ``.ui`` XML cannot be parsed as a valid GtkDM Display."""
 
 
+class DocumentValidationError(ValueError):
+    """Raised when a :class:`Document` fails canonical save-time validation."""
+
+
 class BlueprintError(RuntimeError):
     """Raised when ``blueprint-compiler`` is missing or fails during ``.blp`` I/O."""
 
@@ -143,6 +158,7 @@ class PlaceholderMode(StrEnum):
     PANED = 'paned'
     LINEAR = 'linear'
     GRID = 'grid'
+    PROPERTY_CHILD = 'property-child'
 
 
 @dataclass(frozen=True)
@@ -202,6 +218,8 @@ CONTAINER_SPECS: dict[str, ContainerSpec] = {
     'GtkFrame': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
     'GtkScrolledWindow': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
     'GtkExpander': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
+    'GtkViewport': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
+    'GtkNotebookPage': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.PROPERTY_CHILD),
     'AdwBin': ContainerSpec(free_positioned=False, max_children=1, placeholder_mode=PlaceholderMode.SINGLE),
 }
 
@@ -244,6 +262,98 @@ def is_ordered_container(object_class: str) -> bool:
     return bool(spec and spec.ordered)
 
 
+def is_notebook_tab(item: Item) -> bool:
+    """Return ``True`` if ``item`` is a ``GtkNotebookPage`` ``<property name="tab">`` widget.
+
+    :param item: Item node to inspect.
+    :returns: Whether ``item`` serves as a notebook page tab widget.
+    """
+    return (
+        item.parent is not None
+        and item.parent.object_class == 'GtkNotebookPage'
+        and item.is_property_child
+        and item.child_name == 'tab'
+    )
+
+
+def is_content_slot(item: Item) -> bool:
+    """Return ``True`` if ``item`` occupies a promotable/reparentable content slot.
+
+    Covers unnamed ``<child>`` entries, ``GtkPaned`` ``start-child``/``end-child``
+    property slots, ``<property name="child">`` content slots (including
+    ``GtkNotebookPage``), and ``GtkOverlay`` ``<child type="overlay">``. Excludes
+    top-level objects, ``GtkNotebookPage`` wrappers, and auxiliary named slots.
+
+    :param item: Item node to inspect.
+    :returns: Whether ``item`` occupies a content slot.
+    """
+    if item.parent is None or item.object_class == 'GtkNotebookPage':
+        return False
+    if item.child_name is None:
+        return not item.is_property_child
+    if (
+        item.parent.object_class == 'GtkPaned'
+        and item.is_property_child
+        and item.child_name in PANED_SLOT_NAMES
+    ):
+        return True
+    if item.is_property_child and item.child_name == 'child':
+        return True
+    if (
+        item.parent.object_class == 'GtkOverlay'
+        and not item.is_property_child
+        and item.child_name == 'overlay'
+    ):
+        return True
+    return False
+
+
+def is_auxiliary_slot(item: Item) -> bool:
+    """Return ``True`` if ``item`` occupies a non-content auxiliary named slot.
+
+    Examples include ``<child type="label">``, ``<property name="label-widget">``,
+    ``<child type="titlebar">``, and ``GtkNotebookPage`` ``<property name="tab">``.
+
+    :param item: Item node to inspect.
+    :returns: Whether ``item`` is an auxiliary slot child.
+    """
+    return (
+        item.parent is not None
+        and item.object_class != 'GtkNotebookPage'
+        and not is_content_slot(item)
+    )
+
+
+def sanitize_layout_for_target(item: Item, target_parent_class: str | None) -> None:
+    """Strip ``<layout>`` keys on ``item`` that are incompatible with ``target_parent_class``.
+
+    Free-positioned targets (``Layout``, ``GtkFixed``) keep only ``'transform'``.
+    ``GtkGrid`` keeps only ``'column'``, ``'row'``, ``'column-span'``, and ``'row-span'``.
+    All other containers and top-level objects (``None``) clear ``item.layout``.
+    Only ``item.layout`` is modified; descendant layouts are preserved.
+
+    :param item: Detached or moved root :class:`Item` whose parent kind changed.
+    :param target_parent_class: Destination container class name, or ``None`` for top-level.
+    """
+    if target_parent_class is None:
+        item.layout.clear()
+        return
+    if is_free_positioned(target_parent_class):
+        if 'transform' in item.layout:
+            transform = item.layout['transform']
+            item.layout.clear()
+            item.layout['transform'] = transform
+        else:
+            item.layout.clear()
+        return
+    if target_parent_class == 'GtkGrid':
+        for key in list(item.layout):
+            if key not in _GRID_LAYOUT_KEYS:
+                item.layout.pop(key, None)
+        return
+    item.layout.clear()
+
+
 def _new_uuid() -> str:
     """Generate a new immutable internal ``__<hex>`` registry UUID."""
     return f'__{uuid.uuid4().hex}'
@@ -283,6 +393,29 @@ def _invoke_blueprint(
 def _unnamed_child_count(parent: Item) -> int:
     """Count unnamed children (``child.child_name is None``) of ``parent``."""
     return sum(1 for child in parent.children if child.child_name is None)
+
+
+def _property_child(parent: Item, prop_name: str) -> Item | None:
+    """Return the direct ``<property name="...">`` child of ``parent``, or ``None``."""
+    for child in parent.children:
+        if child.is_property_child and child.child_name == prop_name:
+            return child
+    return None
+
+
+def _notebook_page_display_label(page: Item, fallback_index: int = 1) -> str:
+    """Derive a user-readable label for a ``GtkNotebookPage`` item."""
+    tab = _property_child(page, 'tab')
+    if tab is not None:
+        tab_text = tab.properties.get('label', '').strip()
+        if tab_text:
+            return tab_text
+    prop_label = page.properties.get('tab-label', '').strip()
+    if prop_label:
+        return prop_label
+    if page.id:
+        return page.id
+    return f'Page {fallback_index}'
 
 
 def _occupied_paned_slots(parent: Item) -> set[str]:
@@ -334,6 +467,8 @@ def _has_container_capacity(item: Item) -> bool:
         return False
     if spec.placeholder_mode is PlaceholderMode.PANED:
         return len(_occupied_paned_slots(item)) < len(PANED_SLOT_NAMES)
+    if spec.placeholder_mode is PlaceholderMode.PROPERTY_CHILD:
+        return _property_child(item, 'child') is None
     if spec.max_children is None:
         return True
     return _unnamed_child_count(item) < spec.max_children
@@ -475,7 +610,14 @@ def _emit_container_placeholders_xml(
     item: Item,
     doc: Document | None,
 ) -> None:
-    """Emit editor-only placeholders for unoccupied slots of ``item`` on canvas export."""
+    """Emit editor-only placeholders for unoccupied slots of ``item`` on canvas export.
+
+    For :attr:`PlaceholderMode.PROPERTY_CHILD` (``GtkNotebookPage``), emits a
+    ``<property name="child">`` ``DesignPlaceholder`` whenever no ``child`` item is
+    present. In GTK 4.24.2, a ``GtkNotebookPage`` missing ``<property name="child">``
+    crashes ``Gtk.Builder`` with ``SIGSEGV``; projecting a placeholder prevents this
+    while leaving canonical ``to_xml()`` untouched.
+    """
     spec = CONTAINER_SPECS.get(item.object_class)
     if spec is None or spec.placeholder_mode is PlaceholderMode.NONE:
         return
@@ -484,6 +626,15 @@ def _emit_container_placeholders_xml(
     if mode is PlaceholderMode.SINGLE:
         if _unnamed_child_count(item) == 0:
             _emit_placeholder_xml(obj_el, parent_uuid=item.uuid, slot_kind=mode)
+    elif mode is PlaceholderMode.PROPERTY_CHILD:
+        if _property_child(item, 'child') is None:
+            _emit_placeholder_xml(
+                obj_el,
+                parent_uuid=item.uuid,
+                slot_kind=mode,
+                child_name='child',
+                is_property_child=True,
+            )
     elif mode is PlaceholderMode.PANED:
         occupied = _occupied_paned_slots(item)
         for slot_name in PANED_SLOT_NAMES:
@@ -1139,16 +1290,27 @@ class Document:
         parent: Item,
         *,
         incoming_child_name: str | None = None,
-        ignore_capacity: bool = False,
+        incoming_class: str | None = None,
+        moving_item: Item | None = None,
     ) -> None:
-        """Verify ``parent`` is a registered container with capacity for the incoming child."""
+        """Verify ``parent`` is a registered container compatible with and having capacity for the child."""
         spec = CONTAINER_SPECS.get(parent.object_class)
         if spec is None:
             raise ValueError(f'{parent.object_class!r} is not a registered container')
-        if ignore_capacity:
-            return
+        if parent.object_class == 'GtkNotebook' and incoming_class is not None and incoming_class != 'GtkNotebookPage':
+            raise ValueError(
+                f'GtkNotebook accepts only GtkNotebookPage children, got {incoming_class!r}'
+            )
+        if incoming_class == 'GtkNotebookPage' and parent.object_class != 'GtkNotebook':
+            raise ValueError(
+                f'GtkNotebookPage can only be placed inside GtkNotebook, got {parent.object_class!r}'
+            )
         if spec.placeholder_mode is PlaceholderMode.PANED:
-            occupied = _occupied_paned_slots(parent)
+            occupied = {
+                c.child_name
+                for c in parent.children
+                if c is not moving_item and c.child_name in PANED_SLOT_NAMES
+            }
             if incoming_child_name in PANED_SLOT_NAMES:
                 if incoming_child_name in occupied:
                     raise ValueError(
@@ -1159,8 +1321,22 @@ class Document:
                     f'Container {parent.object_class!r} is at capacity ({len(PANED_SLOT_NAMES)})'
                 )
             return
+        if spec.placeholder_mode is PlaceholderMode.PROPERTY_CHILD:
+            if incoming_child_name in (None, 'child'):
+                has_other_child = any(
+                    c is not moving_item and c.is_property_child and c.child_name == 'child'
+                    for c in parent.children
+                )
+                if has_other_child:
+                    raise ValueError(
+                        f'Container {parent.object_class!r} slot \'child\' is already occupied'
+                    )
+            return
         if incoming_child_name is None and spec.max_children is not None:
-            if _unnamed_child_count(parent) >= spec.max_children:
+            other_unnamed = sum(
+                1 for c in parent.children if c is not moving_item and c.child_name is None
+            )
+            if other_unnamed >= spec.max_children:
                 raise ValueError(
                     f'Container {parent.object_class!r} is at capacity ({spec.max_children})'
                 )
@@ -1211,6 +1387,38 @@ class Document:
         if not self.objects:
             return False
         return item is self.root
+
+    def can_delete_item(self, item: Item) -> bool:
+        """Return ``True`` if ``item`` may be deleted or cut from this document.
+
+        Blocks protected root/window objects and ``GtkNotebookPage`` ``tab`` widgets
+        so every notebook page retains an editable, click-switchable tab widget.
+
+        :param item: Item node to check.
+        :returns: Whether Delete and Cut are permitted for ``item``.
+        """
+        return not self.is_protected_root(item) and not is_notebook_tab(item)
+
+    def validate_for_save(self) -> None:
+        """Validate canonical save-time invariants before emitting ``.ui``/``.blp`` XML.
+
+        Blocks saving if any ``GtkNotebookPage`` lacks a ``<property name="child">``
+        widget, which crashes GTK 4's ``Gtk.Builder`` with ``SIGSEGV``.
+
+        :raises DocumentValidationError: If any ``GtkNotebookPage`` has no content widget.
+        """
+        for top in self.objects:
+            for node in self._iter_subtree(top):
+                if node.object_class == 'GtkNotebookPage' and _property_child(node, 'child') is None:
+                    fallback_idx = 1
+                    if node.parent is not None and node.parent.object_class == 'GtkNotebook':
+                        pages = [c for c in node.parent.children if c.object_class == 'GtkNotebookPage']
+                        if node in pages:
+                            fallback_idx = pages.index(node) + 1
+                    label = _notebook_page_display_label(node, fallback_idx)
+                    raise DocumentValidationError(
+                        f"Notebook page '{label}' has no content widget"
+                    )
 
     def can_accept_child(self, parent_uuid: str) -> bool:
         """Return ``True`` if ``parent_uuid`` is a registered container with remaining capacity.
@@ -1323,8 +1531,16 @@ class Document:
                         break
             if resolved_child_name in PANED_SLOT_NAMES:
                 resolved_is_prop = True
+        elif spec is not None and spec.placeholder_mode is PlaceholderMode.PROPERTY_CHILD:
+            if resolved_child_name is None:
+                resolved_child_name = 'child'
+                resolved_is_prop = True
 
-        self._check_container_accepts_child(parent, incoming_child_name=resolved_child_name)
+        self._check_container_accepts_child(
+            parent,
+            incoming_child_name=resolved_child_name,
+            incoming_class=object_class,
+        )
         if obj_id and self.get_item_by_id(obj_id) is not None:
             raise ValueError(f'Duplicate XML id: {obj_id!r}')
 
@@ -1356,7 +1572,11 @@ class Document:
         parent = self._require_item(parent_uuid, label='parent')
         if item.parent is not None:
             raise ValueError(f'Item {item.uuid!r} is already attached to a parent')
-        self._check_container_accepts_child(parent, incoming_child_name=item.child_name)
+        self._check_container_accepts_child(
+            parent,
+            incoming_child_name=item.child_name,
+            incoming_class=item.object_class,
+        )
         self._validate_subtree_for_register(item)
 
         item.parent = parent
@@ -1437,6 +1657,8 @@ class Document:
         source = self._require_item(item_uuid)
         if self.is_protected_root(source):
             raise ValueError(f'Cannot duplicate protected root object {item_uuid!r}')
+        if is_auxiliary_slot(source):
+            raise ValueError(f'Cannot duplicate auxiliary slot object {item_uuid!r}')
 
         cloned = clone_subtree(source, clear_root_slot=True)
         resolve_ids_and_remap(cloned, self.existing_ids(), clear_dangling_external=False)
@@ -1481,23 +1703,32 @@ class Document:
         *,
         layout: dict[str, str] | None = None,
         index: int | None = None,
+        child_name: Any = _UNSET,
+        is_property_child: bool | None = None,
     ) -> None:
         """Move ``item_uuid`` from its current parent to ``new_parent_uuid``.
 
-        Clears ``item.layout`` on cross-container-class moves unless ``layout`` is explicitly
-        provided; preserves ``item.layout`` across same-class moves.
+        Rewrites ``child_name`` and ``is_property_child`` to match the destination
+        slot, enforces the strict ``GtkNotebook`` <-> ``GtkNotebookPage`` invariant,
+        validates ``GtkPaned`` slot occupancy even on same-parent moves, and
+        sanitizes/auto-places ``item.layout`` on cross-parent moves unless explicit
+        ``layout`` is provided.
 
         :param item_uuid: UUID of the item to move.
         :param new_parent_uuid: UUID of the destination container.
         :param layout: Optional explicit replacement layout dictionary.
         :param index: Optional insertion index within the destination container.
+        :param child_name: Optional explicit destination slot name (``None`` for unnamed).
+        :param is_property_child: Optional explicit ``<property>`` wrapper flag.
         :raises KeyError: If ``item_uuid`` or ``new_parent_uuid`` is unknown.
-        :raises ValueError: On top-level move, cycle, non-container target, or capacity overflow.
+        :raises ValueError: On top-level/auxiliary move, cycle, incompatibility, or capacity overflow.
         """
         item = self._require_item(item_uuid)
         new_parent = self._require_item(new_parent_uuid, label='parent')
         if item.parent is None:
             raise ValueError(f'Cannot reparent top-level object {item_uuid!r}')
+        if is_auxiliary_slot(item):
+            raise ValueError(f'Cannot reparent auxiliary slot object {item_uuid!r}')
 
         # Cycle check: new_parent cannot be item or any descendant of item
         ancestor: Item | None = new_parent
@@ -1508,19 +1739,87 @@ class Document:
 
         old_parent = item.parent
         same_parent = new_parent is old_parent
+        target_spec = CONTAINER_SPECS.get(new_parent.object_class)
+        if target_spec is None:
+            raise ValueError(f'{new_parent.object_class!r} is not a registered container')
+
+        # Resolve destination slot metadata
+        if child_name is not _UNSET:
+            resolved_child_name: str | None = child_name
+            if is_property_child is not None:
+                resolved_is_prop = bool(is_property_child)
+            elif target_spec.placeholder_mode is PlaceholderMode.PANED and resolved_child_name in PANED_SLOT_NAMES:
+                resolved_is_prop = True
+            elif target_spec.placeholder_mode is PlaceholderMode.PROPERTY_CHILD and resolved_child_name == 'child':
+                resolved_is_prop = True
+            else:
+                resolved_is_prop = False
+        elif target_spec.placeholder_mode is PlaceholderMode.PANED:
+            if same_parent and item.child_name in PANED_SLOT_NAMES:
+                resolved_child_name = item.child_name
+            else:
+                occupied_other = {
+                    c.child_name
+                    for c in new_parent.children
+                    if c is not item and c.child_name in PANED_SLOT_NAMES
+                }
+                resolved_child_name = next(
+                    (slot for slot in PANED_SLOT_NAMES if slot not in occupied_other),
+                    None,
+                )
+            resolved_is_prop = True
+        elif target_spec.placeholder_mode is PlaceholderMode.PROPERTY_CHILD:
+            resolved_child_name = 'child'
+            resolved_is_prop = True
+        elif (
+            new_parent.object_class == 'GtkOverlay'
+            and old_parent.object_class == 'GtkOverlay'
+            and item.child_name == 'overlay'
+            and not item.is_property_child
+        ):
+            resolved_child_name = 'overlay'
+            resolved_is_prop = False
+        else:
+            resolved_child_name = None
+            resolved_is_prop = False
+
         self._check_container_accepts_child(
             new_parent,
-            incoming_child_name=item.child_name,
-            ignore_capacity=same_parent,
+            incoming_child_name=resolved_child_name,
+            incoming_class=item.object_class,
+            moving_item=item,
         )
 
         old_parent.children.remove(item)
         item.parent = new_parent
+        item.child_name = resolved_child_name
+        item.is_property_child = resolved_is_prop
 
         if layout is not None:
             item.layout = dict(layout)
-        elif new_parent.object_class != old_parent.object_class:
-            item.layout.clear()
+        elif not same_parent:
+            sanitize_layout_for_target(item, new_parent.object_class)
+            if is_free_positioned(new_parent.object_class):
+                nx, ny = self.next_free_position(new_parent.uuid, item.layout)
+                item.layout = {'transform': f'translate({nx}, {ny})'}
+            elif new_parent.object_class == 'GtkGrid':
+                col_span = max(1, _parse_nonneg_int(item.layout.get('column-span'), 1))
+                row_span = max(1, _parse_nonneg_int(item.layout.get('row-span'), 1))
+                col, row = self.next_unoccupied_grid_footprint(
+                    new_parent.uuid,
+                    col_span=col_span,
+                    row_span=row_span,
+                )
+                item.layout['column'] = str(col)
+                item.layout['row'] = str(row)
+                if col_span > 1:
+                    item.layout['column-span'] = str(col_span)
+                else:
+                    item.layout.pop('column-span', None)
+                if row_span > 1:
+                    item.layout['row-span'] = str(row_span)
+                else:
+                    item.layout.pop('row-span', None)
 
         _insert_child_at(new_parent, item, index)
         self._sync_parent_editor_bounds(new_parent)
@@ -1653,8 +1952,13 @@ class Document:
     def to_xml(self) -> ElementTree.ElementTree:
         """Serialize this document into a canonical 2-space indented :class:`ElementTree.ElementTree`.
 
+        Validates save-time invariants (including requiring every ``GtkNotebookPage``
+        to have a content ``child``) before serializing.
+
         :returns: Canonical GTK 4 ``<interface>`` XML tree stamped with the current GtkDM schema version.
+        :raises DocumentValidationError: If any ``GtkNotebookPage`` lacks a content widget.
         """
+        self.validate_for_save()
         requires = dict(self.requires)
         requires[SCHEMA_LIB] = format_schema_version(self.schema_version)
         interface = _build_interface_element(requires)

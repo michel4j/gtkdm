@@ -160,6 +160,7 @@ class TestInspectorImportHygiene(unittest.TestCase):
             'Column',
             'TableColumn',
             'TreeColumn',
+            'TreeDragPayload',
             'WidgetLabel',
             'WidgetTreeColumn',
             'toggle_expand',

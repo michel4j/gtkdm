@@ -24,6 +24,11 @@ EXPECTED_ACTIONS = frozenset({
     'app.duplicate',
     'app.move-up',
     'app.move-down',
+    'app.reparent',
+    'app.add-parent',
+    'app.unwrap-container',
+    'app.add-page',
+    'app.remove-page',
     'app.delete',
     'app.about',
     'app.quit',
@@ -86,31 +91,79 @@ class TestEditorTemplateContract(unittest.TestCase):
         self.assertEqual(unknown, set(), f'Unregistered actions in app.ui: {unknown}')
         self.assertTrue({'app.new', 'app.open', 'app.save', 'app.save-as', 'app.undo', 'app.redo', 'app.delete'}.issubset(referenced_actions))
 
-    def test_context_menu_contains_clipboard_duplicate_reorder_and_delete_actions(self) -> None:
-        """Canvas ``context_menu`` contains clipboard, duplicate, reorder, and delete actions only."""
+    def test_context_menu_contains_all_five_sections_and_add_parent_targets(self) -> None:
+        """``context_menu`` defines 5 static sections with 11 Add Parent targets and none leak out."""
         root = ElementTree.fromstring(APP_UI_PATH.read_text(encoding='utf-8'))
         ctx = root.find("./menu[@id='context_menu']")
         self.assertIsNotNone(ctx)
         assert ctx is not None
 
-        sections = [
-            [
-                attr.text.strip()
-                for attr in section.iter('attribute')
-                if attr.attrib.get('name') == 'action' and attr.text
-            ]
-            for section in ctx.findall('./section')
-        ]
+        top_sections = ctx.findall('./section')
+        self.assertEqual(len(top_sections), 5)
+
+        def _direct_actions(section: ElementTree.Element) -> list[str]:
+            actions: list[str] = []
+            for child in section:
+                if child.tag == 'item':
+                    for attr in child.findall('./attribute'):
+                        if attr.attrib.get('name') == 'action' and attr.text:
+                            actions.append(attr.text.strip())
+                elif child.tag == 'submenu':
+                    actions.append('submenu')
+            return actions
+
         self.assertEqual(
-            sections,
+            [_direct_actions(s) for s in top_sections],
             [
                 ['app.cut', 'app.copy', 'app.paste', 'app.duplicate'],
                 ['app.move-up', 'app.move-down'],
+                ['app.reparent', 'submenu', 'app.unwrap-container'],
+                ['app.add-page', 'app.remove-page'],
                 ['app.delete'],
             ],
         )
 
-        ctx_only = {'app.cut', 'app.copy', 'app.paste', 'app.duplicate'}
+        submenus = top_sections[2].findall('./submenu')
+        self.assertEqual(len(submenus), 1)
+        sub_sections = submenus[0].findall('./section')
+        self.assertEqual(len(sub_sections), 2)
+
+        def _targets(section: ElementTree.Element) -> list[str]:
+            return [
+                attr.text.strip()
+                for attr in section.iter('attribute')
+                if attr.attrib.get('name') == 'target' and attr.text
+            ]
+
+        self.assertEqual(
+            _targets(sub_sections[0]),
+            [
+                'GtkBox:horizontal',
+                'GtkBox:vertical',
+                'GtkGrid',
+                'Layout',
+                'GtkPaned',
+                'GtkNotebook',
+                'GtkOverlay',
+                'GtkFixed',
+            ],
+        )
+        self.assertEqual(
+            _targets(sub_sections[1]),
+            ['GtkFrame', 'GtkScrolledWindow', 'GtkExpander'],
+        )
+
+        ctx_only = {
+            'app.cut',
+            'app.copy',
+            'app.paste',
+            'app.duplicate',
+            'app.reparent',
+            'app.add-parent',
+            'app.unwrap-container',
+            'app.add-page',
+            'app.remove-page',
+        }
         app_menu = root.find("./menu[@id='app_menu']")
         self.assertIsNotNone(app_menu)
         assert app_menu is not None

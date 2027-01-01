@@ -55,7 +55,10 @@ class DesignPlaceholder(Gtk.Box):
             kind = PlaceholderMode.NONE
 
         child_name = self.props.slot_name or None
-        is_prop = kind is PlaceholderMode.PANED and child_name is not None
+        is_prop = (
+            kind in (PlaceholderMode.PANED, PlaceholderMode.PROPERTY_CHILD)
+            and child_name is not None
+        )
         grid_col = self.props.grid_column if self.props.grid_column >= 0 else None
         grid_row = self.props.grid_row if self.props.grid_row >= 0 else None
         return SlotTarget(

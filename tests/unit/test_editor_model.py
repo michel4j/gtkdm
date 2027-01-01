@@ -697,12 +697,12 @@ class TestContainerAndStructuralInvariants(unittest.TestCase):
         with self.assertRaises(ValueError):
             doc.move_layout_child(lbl.uuid, 16, 16)
 
-        # Same-class reparent preserves layout
+        # Cross-parent reparent to another GtkGrid auto-places via next_unoccupied_grid_footprint
         doc.set_property(lbl.uuid, 'column', '2', is_layout=True)
         grid2 = doc.add_child(layout.uuid, 'GtkGrid', obj_id='grid2')
         doc.reparent_item(lbl.uuid, grid.uuid, layout={'column': '1', 'row': '0'})
         doc.reparent_item(lbl.uuid, grid2.uuid)
-        self.assertEqual(lbl.layout, {'column': '1', 'row': '0'})
+        self.assertEqual(lbl.layout, {'column': '0', 'row': '0'})
 
         # Same-parent reorder skips max_children capacity check
         frame = doc.add_child(layout.uuid, 'GtkFrame', obj_id='frame1')
@@ -869,6 +869,7 @@ class TestEditorCommandStackAndCommands(unittest.TestCase):
                 'design-canvas',
                 'design-layout',
                 'design-placeholder',
+                'design-empty-notebook',
             }),
         )
 

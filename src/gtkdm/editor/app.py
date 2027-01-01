@@ -20,7 +20,17 @@ from gtkdm.editor.main_window import MainWindow  # noqa: E402
 from gtkdm.editor.model import (  # noqa: E402
     BlueprintError,
     DocumentParseError,
+    DocumentValidationError,
     UnsupportedSchemaVersionError,
+)
+from gtkdm.editor.model.structure import (  # noqa: E402
+    can_reparent_item,
+    can_unwrap_container,
+    can_wrap_item,
+    is_auxiliary_slot,
+    list_reparent_destinations,
+    notebook_pages,
+    resolve_notebook_page_context,
 )
 
 if TYPE_CHECKING:
@@ -33,7 +43,13 @@ DISPLAY_FILE_FILTERS: tuple[tuple[str, tuple[str, ...], str | None], ...] = (
     ('All Files (*)', ('*',), None),
 )
 
-_DISPLAY_IO_ERRORS = (BlueprintError, DocumentParseError, UnsupportedSchemaVersionError, OSError)
+_DISPLAY_IO_ERRORS = (
+    BlueprintError,
+    DocumentParseError,
+    DocumentValidationError,
+    UnsupportedSchemaVersionError,
+    OSError,
+)
 
 
 def build_file_filter(
@@ -215,6 +231,11 @@ class Application(Adw.Application):
             ('duplicate', None, self.on_duplicate_action),
             ('move-up', None, self.on_move_up_action),
             ('move-down', None, self.on_move_down_action),
+            ('reparent', None, self.on_reparent_action),
+            ('add-parent', GLib.VariantType.new('s'), self.on_add_parent_action),
+            ('unwrap-container', None, self.on_unwrap_container_action),
+            ('add-page', None, self.on_add_page_action),
+            ('remove-page', None, self.on_remove_page_action),
             ('delete', None, self.on_delete_action),
             ('open-recent', GLib.VariantType.new('s'), self.on_open_recent),
         ]
@@ -259,21 +280,34 @@ class Application(Adw.Application):
         can_delete = False
         can_move_up = False
         can_move_down = False
+        can_reparent = False
+        can_add_parent = False
+        can_unwrap = False
+        can_add_page = False
+        can_remove_page = False
         if doc is not None and self.window is not None:
             can_paste = bool(self.window.clipboard.has_pasteable_format())
             canvas = getattr(self.window, 'design_canvas', None)
             uid = canvas.selected_uuid if canvas is not None else None
+            slot_target = canvas.selected_slot_target if canvas is not None else None
+            nb_item, direct_page = resolve_notebook_page_context(doc, uid, slot_target)
+            if nb_item is not None:
+                can_add_page = True
+                can_remove_page = direct_page is not None or bool(notebook_pages(nb_item))
             if uid:
                 selected_item = doc.get_item(uid)
                 is_editable = selected_item is not None and not doc.is_protected_root(selected_item)
                 can_copy = is_editable
-                can_cut = is_editable
-                can_delete = is_editable
-                if is_editable and selected_item is not None:
+                can_cut = selected_item is not None and doc.can_delete_item(selected_item)
+                can_delete = selected_item is not None and doc.can_delete_item(selected_item)
+                if is_editable and selected_item is not None and not is_auxiliary_slot(selected_item):
                     can_duplicate = (
                         selected_item.parent is None
                         or doc.can_accept_child(selected_item.parent.uuid)
                     )
+                can_reparent = can_reparent_item(doc, uid) and bool(list_reparent_destinations(doc, uid))
+                can_add_parent = can_wrap_item(doc, uid)
+                can_unwrap = can_unwrap_container(doc, uid)
                 order_info = doc.child_order_info(uid)
                 if isinstance(order_info, tuple) and len(order_info) == 2:
                     pos, count = order_info
@@ -288,6 +322,11 @@ class Application(Adw.Application):
         self._set_action_enabled('duplicate', can_duplicate)
         self._set_action_enabled('move-up', can_move_up)
         self._set_action_enabled('move-down', can_move_down)
+        self._set_action_enabled('reparent', can_reparent)
+        self._set_action_enabled('add-parent', can_add_parent)
+        self._set_action_enabled('unwrap-container', can_unwrap)
+        self._set_action_enabled('add-page', can_add_page)
+        self._set_action_enabled('remove-page', can_remove_page)
         self._set_action_enabled('delete', can_delete)
         self._set_action_enabled('save', has_doc)
         self._set_action_enabled('save-as', has_doc)
@@ -423,6 +462,27 @@ class Application(Adw.Application):
         if self.window is not None:
             self.window.move_selected_down()
             self.sync_actions()
+
+    def on_reparent_action(self, *_args) -> None:
+        """Open the searchable **Reparent to…** modal picker for the selected widget."""
+        self._run_guarded_action(lambda win: win.open_reparent_dialog())
+
+    def on_add_parent_action(self, _action, param: GLib.Variant) -> None:
+        """Wrap the selected widget in the container specified by ``param``."""
+        target_spec = param.get_string()
+        self._run_guarded_action(lambda win: win.add_parent_to_selected(target_spec))
+
+    def on_unwrap_container_action(self, *_args) -> None:
+        """Unwrap the selected container and promote its content children."""
+        self._run_guarded_action(lambda win: win.unwrap_selected_container())
+
+    def on_add_page_action(self, *_args) -> None:
+        """Append a new empty page to the active ``GtkNotebook``."""
+        self._run_guarded_action(lambda win: win.add_notebook_page())
+
+    def on_remove_page_action(self, *_args) -> None:
+        """Remove the targeted or active page from the enclosing ``GtkNotebook``."""
+        self._run_guarded_action(lambda win: win.remove_notebook_page())
 
     def on_delete_action(self, *_args) -> None:
         """Remove the currently selected widget from the Display."""

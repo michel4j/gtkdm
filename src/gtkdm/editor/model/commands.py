@@ -10,19 +10,26 @@ if TYPE_CHECKING:
     from gtkdm.editor.model import Document, Item
 
 __all__ = [
+    'AddNotebookPageCommand',
     'AddWidgetCommand',
     'Command',
     'CommandStack',
     'InsertSubtreeCommand',
     'MoveLayoutChildCommand',
+    'RemoveNotebookPageCommand',
     'RemoveWidgetCommand',
+    'ReparentIntoNewNotebookPageCommand',
     'ReparentWidgetCommand',
     'ResizeRootCommand',
     'SetIdCommand',
     'SetPropertyCommand',
     'SetStylesCommand',
+    'UnwrapContainerCommand',
+    'WrapWidgetCommand',
     'snap_coord',
 ]
+
+_UNSET: Any = object()
 
 
 def snap_coord(value: float, grid: int = 8) -> int:
@@ -58,6 +65,16 @@ class Command(ABC):
     @property
     def redo_select_uuid(self) -> str | None:
         """Optional item UUID to select after redoing this command."""
+        return None
+
+    @property
+    def undo_active_page(self) -> tuple[str, str | None] | None:
+        """Optional ``(notebook_uuid, page_uuid)`` active-page hint after undo."""
+        return None
+
+    @property
+    def redo_active_page(self) -> tuple[str, str | None] | None:
+        """Optional ``(notebook_uuid, page_uuid)`` active-page hint after redo."""
         return None
 
 
@@ -215,12 +232,14 @@ class InsertSubtreeCommand(Command):
         index: int | None = None,
         description: str = '',
         prev_selection_uuid: str | None = None,
+        select_uuid: str | None = None,
     ) -> None:
         self.document = document
         self.item = item
         self.parent_uuid = parent_uuid
         self.index = index
         self.prev_selection_uuid = prev_selection_uuid
+        self.select_uuid = select_uuid
         self._actual_index: int | None = index
         self.description = description or f'Insert {item.object_class}'
 
@@ -237,8 +256,8 @@ class InsertSubtreeCommand(Command):
 
     @property
     def redo_select_uuid(self) -> str | None:
-        """Select the re-inserted subtree root item after redo."""
-        return self.item.uuid
+        """Select ``select_uuid`` if provided, else the re-inserted subtree root item."""
+        return self.select_uuid or self.item.uuid
 
     def execute(self) -> None:
         """Insert :attr:`item` at its container or top-level position and record the actual index."""
@@ -344,11 +363,17 @@ class RemoveWidgetCommand(Command):
 class ReparentWidgetCommand(Command):
     """Move an :class:`Item` from its current parent container to ``new_parent_uuid``.
 
+    Snapshots and restores ``parent_uuid``, ``index``, ``child_name``,
+    ``is_property_child``, and ``layout`` so cross-parent and slot moves undo
+    losslessly.
+
     :param document: Target display document.
     :param item_uuid: UUID of the item to reparent.
     :param new_parent_uuid: Destination parent container UUID.
     :param new_layout: Optional explicit layout properties for the destination container.
     :param index: Optional insertion index within the destination container.
+    :param child_name: Optional explicit destination slot name.
+    :param is_property_child: Optional explicit ``<property>`` wrapper flag.
     """
 
     def __init__(
@@ -359,44 +384,693 @@ class ReparentWidgetCommand(Command):
         new_layout: dict[str, str] | None = None,
         *,
         index: int | None = None,
+        child_name: Any = _UNSET,
+        is_property_child: bool | None = None,
     ) -> None:
         self.document = document
         self.item_uuid = item_uuid
         self.new_parent_uuid = new_parent_uuid
         self.new_layout = dict(new_layout) if new_layout is not None else None
         self.index = index
+        self.child_name = child_name
+        self.is_property_child = is_property_child
         self._old_parent_uuid: str | None = None
         self._old_index: int = -1
+        self._old_child_name: str | None = None
+        self._old_is_property_child: bool = False
         self._old_layout: dict[str, str] = {}
         self.description = f'Reparent {item_uuid}'
 
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Keep the moved item selected after undo."""
+        return self.item_uuid
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Keep the moved item selected after redo."""
+        return self.item_uuid
+
     def execute(self) -> None:
-        """Capture prior parent/layout state and reparent the item."""
+        """Capture prior parent/slot/layout state and reparent the item."""
         item = self.document._require_item(self.item_uuid)
         if item.parent is None:
             raise ValueError(f'Cannot reparent top-level object {self.item_uuid!r}')
         old_parent = item.parent
         old_index = old_parent.children.index(item)
+        old_child_name = item.child_name
+        old_is_prop = item.is_property_child
         old_layout = dict(item.layout)
 
-        self.document.reparent_item(
-            self.item_uuid,
-            self.new_parent_uuid,
-            layout=self.new_layout,
-            index=self.index,
-        )
+        kwargs: dict[str, Any] = {
+            'layout': self.new_layout,
+            'index': self.index,
+        }
+        if self.child_name is not _UNSET:
+            kwargs['child_name'] = self.child_name
+            kwargs['is_property_child'] = self.is_property_child
+
+        self.document.reparent_item(self.item_uuid, self.new_parent_uuid, **kwargs)
         self._old_parent_uuid = old_parent.uuid
         self._old_index = old_index
+        self._old_child_name = old_child_name
+        self._old_is_property_child = old_is_prop
         self._old_layout = old_layout
 
     def undo(self) -> None:
-        """Restore the item to its prior parent, index, and layout dictionary."""
+        """Restore the item to its prior parent, index, slot metadata, and layout."""
         if self._old_parent_uuid is not None:
             self.document.reparent_item(
                 self.item_uuid,
                 self._old_parent_uuid,
                 layout=self._old_layout,
                 index=self._old_index,
+                child_name=self._old_child_name,
+                is_property_child=self._old_is_property_child,
+            )
+
+
+class ReparentIntoNewNotebookPageCommand(Command):
+    """Atomically create a new ``GtkNotebookPage`` and reparent ``item_uuid`` into it.
+
+    :param document: Target display document.
+    :param item_uuid: UUID of the widget to move into the new page.
+    :param notebook_uuid: Destination ``GtkNotebook`` UUID.
+    :param page_index: Optional insertion index for the new page.
+    :param prev_active_page_uuid: Active page UUID on the target notebook before execute.
+    """
+
+    def __init__(
+        self,
+        document: Document,
+        item_uuid: str,
+        notebook_uuid: str,
+        *,
+        page_index: int | None = None,
+        prev_active_page_uuid: str | None = None,
+    ) -> None:
+        self.document = document
+        self.item_uuid = item_uuid
+        self.notebook_uuid = notebook_uuid
+        self.page_index = page_index
+        self.prev_active_page_uuid = prev_active_page_uuid
+        self.created_page: Item | None = None
+        self._old_parent_uuid: str | None = None
+        self._old_index: int = -1
+        self._old_child_name: str | None = None
+        self._old_is_property_child: bool = False
+        self._old_layout: dict[str, str] = {}
+        self.description = f'Reparent {item_uuid} into new page'
+
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Select the moved item after undo."""
+        return self.item_uuid
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Select the moved item after execute/redo."""
+        return self.item_uuid
+
+    @property
+    def undo_active_page(self) -> tuple[str, str | None] | None:
+        """Restore prior active page on the destination notebook when undoing."""
+        return (self.notebook_uuid, self.prev_active_page_uuid)
+
+    @property
+    def redo_active_page(self) -> tuple[str, str | None] | None:
+        """Activate the created page on the destination notebook after execute/redo."""
+        if self.created_page is None:
+            return None
+        return (self.notebook_uuid, self.created_page.uuid)
+
+    def execute(self) -> None:
+        """Create/insert the notebook page and reparent ``item_uuid`` into its ``child`` slot."""
+        from gtkdm.editor.model.structure import make_notebook_page_item, next_notebook_page_label
+
+        item = self.document._require_item(self.item_uuid)
+        notebook = self.document._require_item(self.notebook_uuid, label='notebook')
+        if notebook.object_class != 'GtkNotebook':
+            raise ValueError(f'Expected GtkNotebook, got {notebook.object_class!r}')
+        if item.parent is None:
+            raise ValueError(f'Cannot reparent top-level object {self.item_uuid!r}')
+        ancestor: Item | None = notebook
+        while ancestor is not None:
+            if ancestor is item:
+                raise ValueError('Cannot reparent an item into itself or one of its descendants')
+            ancestor = ancestor.parent
+
+        old_parent = item.parent
+        old_index = old_parent.children.index(item)
+        old_child_name = item.child_name
+        old_is_prop = item.is_property_child
+        old_layout = dict(item.layout)
+
+        if self.created_page is None:
+            self.created_page = make_notebook_page_item(next_notebook_page_label(notebook))
+        self.document.insert_existing_child(self.notebook_uuid, self.created_page, index=self.page_index)
+        try:
+            self.document.reparent_item(
+                self.item_uuid,
+                self.created_page.uuid,
+                child_name='child',
+                is_property_child=True,
+            )
+        except Exception:
+            self.document.remove_item(self.created_page.uuid)
+            raise
+
+        self._old_parent_uuid = old_parent.uuid
+        self._old_index = old_index
+        self._old_child_name = old_child_name
+        self._old_is_property_child = old_is_prop
+        self._old_layout = old_layout
+
+    def undo(self) -> None:
+        """Restore the moved item to its prior parent/slot/layout and remove the created page."""
+        if self._old_parent_uuid is not None:
+            self.document.reparent_item(
+                self.item_uuid,
+                self._old_parent_uuid,
+                layout=self._old_layout,
+                index=self._old_index,
+                child_name=self._old_child_name,
+                is_property_child=self._old_is_property_child,
+            )
+        if self.created_page is not None and self.document.get_item(self.created_page.uuid) is not None:
+            self.document.remove_item(self.created_page.uuid)
+
+
+class WrapWidgetCommand(Command):
+    """Wrap an eligible content widget in a newly created container (**Add Parent**).
+
+    :param document: Target display document.
+    :param item_uuid: UUID of the content widget to wrap.
+    :param target_spec: Key in :data:`~gtkdm.editor.model.structure.ADD_PARENT_SPECS`.
+    """
+
+    def __init__(self, document: Document, item_uuid: str, target_spec: str) -> None:
+        from gtkdm.editor.model.structure import ADD_PARENT_SPECS
+
+        if target_spec not in ADD_PARENT_SPECS:
+            raise ValueError(f'Unknown Add Parent target: {target_spec!r}')
+        self.document = document
+        self.item_uuid = item_uuid
+        self.target_spec = target_spec
+        self._spec = ADD_PARENT_SPECS[target_spec]
+        self.new_parent: Item | None = None
+        self._notebook_page: Item | None = None
+        self._old_parent_uuid: str | None = None
+        self._old_index: int = -1
+        self._old_child_name: str | None = None
+        self._old_is_property_child: bool = False
+        self._old_layout: dict[str, str] = {}
+        self.description = f'Wrap in {self._spec.label}'
+
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Select the original wrapped widget after undo."""
+        return self.item_uuid
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Select the newly created parent container after execute/redo."""
+        return self.new_parent.uuid if self.new_parent is not None else None
+
+    def execute(self) -> None:
+        """Insert the new container at ``item``'s slot/layout and move ``item`` inside it."""
+        from gtkdm.editor.model import Item, _new_uuid, sanitize_layout_for_target
+        from gtkdm.editor.model.structure import can_wrap_item, make_notebook_page_item
+
+        item = self.document._require_item(self.item_uuid)
+        if not can_wrap_item(self.document, item):
+            raise ValueError(f'Cannot wrap item {self.item_uuid!r} in a new container')
+        assert item.parent is not None
+        old_parent = item.parent
+        old_index = old_parent.children.index(item)
+        old_child_name = item.child_name
+        old_is_prop = item.is_property_child
+        old_layout = dict(item.layout)
+
+        if self.new_parent is None:
+            self.new_parent = Item(
+                uuid=_new_uuid(),
+                object_class=self._spec.object_class,
+                properties=dict(self._spec.properties),
+            )
+            if self._spec.object_class == 'GtkNotebook':
+                self._notebook_page = make_notebook_page_item('Page 1')
+                self._notebook_page.parent = self.new_parent
+                self.new_parent.children.append(self._notebook_page)
+
+        wrapper = self.new_parent
+        wrapper.parent = old_parent
+        wrapper.child_name = old_child_name
+        wrapper.is_property_child = old_is_prop
+        wrapper.layout = dict(old_layout)
+
+        old_parent.children[old_index] = wrapper
+        self.document._register_subtree(wrapper)
+        self.document._init_editor_slots_for_subtree(wrapper)
+
+        # Place wrapped item inside the new container with spec §3.2 defaults
+        if self._spec.object_class == 'GtkNotebook':
+            assert self._notebook_page is not None
+            item.parent = self._notebook_page
+            item.child_name = 'child'
+            item.is_property_child = True
+            sanitize_layout_for_target(item, 'GtkNotebookPage')
+            self._notebook_page.children.insert(0, item)
+        elif self._spec.object_class == 'GtkPaned':
+            item.parent = wrapper
+            item.child_name = 'start-child'
+            item.is_property_child = True
+            item.layout.clear()
+            wrapper.children.append(item)
+        elif self._spec.object_class == 'GtkGrid':
+            item.parent = wrapper
+            item.child_name = None
+            item.is_property_child = False
+            item.layout = {'column': '0', 'row': '0'}
+            wrapper.children.append(item)
+        elif self._spec.object_class in ('Layout', 'GtkFixed'):
+            item.parent = wrapper
+            item.child_name = None
+            item.is_property_child = False
+            item.layout = {'transform': 'translate(0, 0)'}
+            wrapper.children.append(item)
+        else:
+            item.parent = wrapper
+            item.child_name = None
+            item.is_property_child = False
+            item.layout.clear()
+            wrapper.children.append(item)
+
+        self.document._sync_parent_editor_bounds(wrapper)
+        self._old_parent_uuid = old_parent.uuid
+        self._old_index = old_index
+        self._old_child_name = old_child_name
+        self._old_is_property_child = old_is_prop
+        self._old_layout = old_layout
+
+    def undo(self) -> None:
+        """Restore the original widget to its prior slot and remove the wrapper container."""
+        if self.new_parent is None or self._old_parent_uuid is None:
+            return
+        item = self.document._require_item(self.item_uuid)
+        old_parent = self.document._require_item(self._old_parent_uuid, label='parent')
+        wrapper = self.new_parent
+
+        # Detach item before unregistering wrapper subtree so item stays registered
+        if self._spec.object_class == 'GtkNotebook' and self._notebook_page is not None:
+            if item in self._notebook_page.children:
+                self._notebook_page.children.remove(item)
+        elif item in wrapper.children:
+            wrapper.children.remove(item)
+
+        self.document._unregister_subtree(wrapper)
+        wrapper.parent = None
+        wrapper.child_name = None
+        wrapper.is_property_child = False
+        wrapper.layout.clear()
+
+        item.parent = old_parent
+        item.child_name = self._old_child_name
+        item.is_property_child = self._old_is_property_child
+        item.layout = dict(self._old_layout)
+        old_parent.children[self._old_index] = item
+        self.document._sync_parent_editor_bounds(old_parent)
+
+
+def _format_coord(value: float) -> str:
+    """Format a translated coordinate cleanly as an integer when integral."""
+    rounded = round(value)
+    if abs(value - rounded) < 1e-9:
+        return str(int(rounded))
+    return f'{value:g}'
+
+
+class UnwrapContainerCommand(Command):
+    """Remove a container and promote its content children into its grandparent (**Unwrap Container**).
+
+    Drops auxiliary named children (e.g. ``GtkFrame`` ``label``) and ``GtkNotebookPage``
+    wrappers along with the removed container, restoring them intact on undo.
+
+    :param document: Target display document.
+    :param container_uuid: UUID of the container to unwrap.
+    """
+
+    def __init__(self, document: Document, container_uuid: str) -> None:
+        self.document = document
+        self.container_uuid = container_uuid
+        self._container: Item | None = None
+        self._grandparent_uuid: str | None = None
+        self._container_index: int = -1
+        self._container_child_name: str | None = None
+        self._container_is_property_child: bool = False
+        self._container_layout: dict[str, str] = {}
+        self._orig_container_children: list[Item] = []
+        self._promoted_snapshots: list[tuple[Item, Item, int, str | None, bool, dict[str, str]]] = []
+        self.description = f'Unwrap {container_uuid}'
+
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Select the restored container after undo."""
+        return self.container_uuid
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Select the first promoted child after execute/redo."""
+        if self._promoted_snapshots:
+            return self._promoted_snapshots[0][0].uuid
+        return None
+
+    def execute(self) -> None:
+        """Promote content children into the grandparent and drop the container subtree."""
+        from gtkdm.editor.model import (
+            PANED_SLOT_NAMES,
+            _parse_nonneg_int,
+            is_free_positioned,
+            sanitize_layout_for_target,
+        )
+        from gtkdm.editor.model.structure import can_unwrap_container, promotable_children
+
+        container = self.document._require_item(self.container_uuid)
+        if not can_unwrap_container(self.document, container):
+            raise ValueError(f'Cannot unwrap container {self.container_uuid!r}')
+        assert container.parent is not None
+        grandparent = container.parent
+        gp_class = grandparent.object_class
+        container_index = grandparent.children.index(container)
+        container_child_name = container.child_name
+        container_is_prop = container.is_property_child
+        container_layout = dict(container.layout)
+        orig_children = list(container.children)
+        promoted = promotable_children(container)
+
+        snapshots: list[tuple[Item, Item, int, str | None, bool, dict[str, str]]] = []
+        for child in promoted:
+            assert child.parent is not None
+            snapshots.append((
+                child,
+                child.parent,
+                child.parent.children.index(child),
+                child.child_name,
+                child.is_property_child,
+                dict(child.layout),
+            ))
+
+        # Detach promoted children from their original parent while keeping them registered
+        for child, orig_parent, _idx, _cname, _is_prop, _layout in snapshots:
+            orig_parent.children.remove(child)
+
+        # Remove container and unregister container + dropped auxiliary/page wrappers
+        grandparent.children.pop(container_index)
+        container.parent = None
+        self.document._unregister_subtree(container)
+
+        # Place promoted children into grandparent according to §2.4 rules
+        insert_pos = container_index
+        if is_free_positioned(gp_class):
+            px, py = self.document.parse_translate(container_layout.get('transform'))
+            src_free = is_free_positioned(container.object_class)
+            for idx, child in enumerate(promoted):
+                cx, cy = self.document.parse_translate(child.layout.get('transform')) if src_free else (0.0, 0.0)
+                sanitize_layout_for_target(child, gp_class)
+                if src_free:
+                    tx, ty = px + cx, py + cy
+                elif idx == 0:
+                    tx, ty = px, py
+                else:
+                    tx, ty = self.document.next_free_position(
+                        grandparent.uuid,
+                        {'transform': f'translate({_format_coord(px)}, {_format_coord(py)})'},
+                    )
+                child.parent = grandparent
+                child.child_name = None
+                child.is_property_child = False
+                child.layout = {'transform': f'translate({_format_coord(tx)}, {_format_coord(ty)})'}
+                grandparent.children.insert(insert_pos, child)
+                insert_pos += 1
+        elif gp_class == 'GtkGrid':
+            pcol = _parse_nonneg_int(container_layout.get('column'), 0)
+            prow = _parse_nonneg_int(container_layout.get('row'), 0)
+            src_grid = container.object_class == 'GtkGrid'
+            for idx, child in enumerate(promoted):
+                if idx == 0 and len(promoted) == 1:
+                    col_span = max(1, _parse_nonneg_int(container_layout.get('column-span'), 1))
+                    row_span = max(1, _parse_nonneg_int(container_layout.get('row-span'), 1))
+                    col, row = pcol, prow
+                elif idx == 0:
+                    col_span = max(1, _parse_nonneg_int(child.layout.get('column-span'), 1)) if src_grid else 1
+                    row_span = max(1, _parse_nonneg_int(child.layout.get('row-span'), 1)) if src_grid else 1
+                    col, row = pcol, prow
+                else:
+                    col_span = max(1, _parse_nonneg_int(child.layout.get('column-span'), 1)) if src_grid else 1
+                    row_span = max(1, _parse_nonneg_int(child.layout.get('row-span'), 1)) if src_grid else 1
+                    col, row = self.document.next_unoccupied_grid_footprint(
+                        grandparent.uuid,
+                        col_span=col_span,
+                        row_span=row_span,
+                    )
+                sanitize_layout_for_target(child, gp_class)
+                child.layout = {'column': str(col), 'row': str(row)}
+                if col_span > 1:
+                    child.layout['column-span'] = str(col_span)
+                if row_span > 1:
+                    child.layout['row-span'] = str(row_span)
+                child.parent = grandparent
+                child.child_name = None
+                child.is_property_child = False
+                grandparent.children.insert(insert_pos, child)
+                insert_pos += 1
+        elif gp_class == 'GtkPaned':
+            if len(promoted) == 1:
+                child = promoted[0]
+                slot = container_child_name if container_child_name in PANED_SLOT_NAMES else self.document.first_free_paned_slot(grandparent.uuid)
+                child.parent = grandparent
+                child.child_name = slot
+                child.is_property_child = True
+                child.layout.clear()
+                grandparent.children.insert(insert_pos, child)
+            else:
+                for child, slot in zip(promoted, PANED_SLOT_NAMES, strict=True):
+                    child.parent = grandparent
+                    child.child_name = slot
+                    child.is_property_child = True
+                    child.layout.clear()
+                    grandparent.children.insert(insert_pos, child)
+                    insert_pos += 1
+        elif gp_class == 'GtkNotebookPage':
+            child = promoted[0]
+            child.parent = grandparent
+            child.child_name = 'child'
+            child.is_property_child = True
+            child.layout.clear()
+            grandparent.children.insert(insert_pos, child)
+        else:
+            keep_overlay = container.object_class == 'GtkOverlay' and gp_class == 'GtkOverlay'
+            inherit_overlay = (
+                gp_class == 'GtkOverlay'
+                and container_child_name == 'overlay'
+                and not container_is_prop
+            )
+            inherit_prop_child = container_is_prop and container_child_name == 'child'
+            for child in promoted:
+                child.parent = grandparent
+                if inherit_overlay:
+                    child.child_name = 'overlay'
+                    child.is_property_child = False
+                elif inherit_prop_child:
+                    child.child_name = 'child'
+                    child.is_property_child = True
+                else:
+                    preserve_ov = keep_overlay and child.child_name == 'overlay' and not child.is_property_child
+                    child.child_name = 'overlay' if preserve_ov else None
+                    child.is_property_child = False
+                child.layout.clear()
+                grandparent.children.insert(insert_pos, child)
+                insert_pos += 1
+
+        self.document._sync_parent_editor_bounds(grandparent)
+        self._container = container
+        self._grandparent_uuid = grandparent.uuid
+        self._container_index = container_index
+        self._container_child_name = container_child_name
+        self._container_is_property_child = container_is_prop
+        self._container_layout = container_layout
+        self._orig_container_children = orig_children
+        self._promoted_snapshots = snapshots
+
+    def undo(self) -> None:
+        """Remove promoted children from grandparent and restore the container and wrappers."""
+        if self._container is None or self._grandparent_uuid is None:
+            return
+        grandparent = self.document._require_item(self._grandparent_uuid, label='grandparent')
+        container = self._container
+
+        for child, _orig_parent, _idx, _cname, _is_prop, _layout in self._promoted_snapshots:
+            if child in grandparent.children:
+                grandparent.children.remove(child)
+
+        # Restore promoted children back into their original parents in ascending index order
+        by_parent: dict[str, list[tuple[Item, Item, int, str | None, bool, dict[str, str]]]] = {}
+        for snap in self._promoted_snapshots:
+            by_parent.setdefault(snap[1].uuid, []).append(snap)
+        for group in by_parent.values():
+            for child, orig_parent, orig_idx, orig_cname, orig_is_prop, orig_layout in sorted(
+                group, key=lambda s: s[2]
+            ):
+                child.parent = orig_parent
+                child.child_name = orig_cname
+                child.is_property_child = orig_is_prop
+                child.layout = dict(orig_layout)
+                pos = max(0, min(orig_idx, len(orig_parent.children)))
+                orig_parent.children.insert(pos, child)
+
+        container.children = list(self._orig_container_children)
+        container.parent = grandparent
+        container.child_name = self._container_child_name
+        container.is_property_child = self._container_is_property_child
+        container.layout = dict(self._container_layout)
+        pos = max(0, min(self._container_index, len(grandparent.children)))
+        grandparent.children.insert(pos, container)
+        for node in self.document._iter_subtree(container):
+            self.document.registry[node.uuid] = node
+        self.document._sync_parent_editor_bounds(grandparent)
+
+
+class AddNotebookPageCommand(Command):
+    """Append a new empty ``GtkNotebookPage`` with a ``'Page N'`` ``GtkLabel`` tab.
+
+    :param document: Target display document.
+    :param notebook_uuid: Target ``GtkNotebook`` UUID.
+    :param prev_selection_uuid: Prior selection UUID to restore on undo.
+    :param prev_active_page_uuid: Prior active page UUID to restore on undo.
+    """
+
+    def __init__(
+        self,
+        document: Document,
+        notebook_uuid: str,
+        *,
+        prev_selection_uuid: str | None = None,
+        prev_active_page_uuid: str | None = None,
+    ) -> None:
+        self.document = document
+        self.notebook_uuid = notebook_uuid
+        self.prev_selection_uuid = prev_selection_uuid
+        self.prev_active_page_uuid = prev_active_page_uuid
+        self.created_page: Item | None = None
+        self.description = 'Add Notebook Page'
+
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Restore prior selection (or notebook) after undo."""
+        if self.prev_selection_uuid and self.document.get_item(self.prev_selection_uuid) is not None:
+            return self.prev_selection_uuid
+        return self.notebook_uuid
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Select the newly created ``GtkNotebookPage`` after execute/redo."""
+        return self.created_page.uuid if self.created_page is not None else self.notebook_uuid
+
+    @property
+    def undo_active_page(self) -> tuple[str, str | None] | None:
+        """Restore the previously active notebook page on undo."""
+        return (self.notebook_uuid, self.prev_active_page_uuid)
+
+    @property
+    def redo_active_page(self) -> tuple[str, str | None] | None:
+        """Activate the newly added notebook page on execute/redo."""
+        if self.created_page is None:
+            return None
+        return (self.notebook_uuid, self.created_page.uuid)
+
+    def execute(self) -> None:
+        """Append the new page on first execute or re-insert the same page on redo."""
+        from gtkdm.editor.model.structure import make_notebook_page_item, next_notebook_page_label
+
+        notebook = self.document._require_item(self.notebook_uuid, label='notebook')
+        if notebook.object_class != 'GtkNotebook':
+            raise ValueError(f'Expected GtkNotebook, got {notebook.object_class!r}')
+        if self.created_page is None:
+            self.created_page = make_notebook_page_item(next_notebook_page_label(notebook))
+        self.document.insert_existing_child(self.notebook_uuid, self.created_page)
+
+    def undo(self) -> None:
+        """Remove the created ``GtkNotebookPage``."""
+        if self.created_page is not None and self.document.get_item(self.created_page.uuid) is not None:
+            self.document.remove_item(self.created_page.uuid)
+
+
+class RemoveNotebookPageCommand(Command):
+    """Remove a ``GtkNotebookPage`` from its parent ``GtkNotebook``.
+
+    :param document: Target display document.
+    :param page_uuid: UUID of the ``GtkNotebookPage`` to remove.
+    """
+
+    def __init__(self, document: Document, page_uuid: str) -> None:
+        self.document = document
+        self.page_uuid = page_uuid
+        self._notebook_uuid: str | None = None
+        self._removed_page: Item | None = None
+        self._index: int = -1
+        self._neighbor_page_uuid: str | None = None
+        self.description = 'Remove Notebook Page'
+
+    @property
+    def undo_select_uuid(self) -> str | None:
+        """Re-select the restored ``GtkNotebookPage`` after undo."""
+        return self.page_uuid
+
+    @property
+    def redo_select_uuid(self) -> str | None:
+        """Select the clamped neighbor page (or parent ``GtkNotebook``) after redo."""
+        return self._neighbor_page_uuid or self._notebook_uuid
+
+    @property
+    def undo_active_page(self) -> tuple[str, str | None] | None:
+        """Activate the restored page on undo."""
+        if self._notebook_uuid is None:
+            return None
+        return (self._notebook_uuid, self.page_uuid)
+
+    @property
+    def redo_active_page(self) -> tuple[str, str | None] | None:
+        """Activate the clamped neighbor page (or ``None`` if 0 pages remain) on redo."""
+        if self._notebook_uuid is None:
+            return None
+        return (self._notebook_uuid, self._neighbor_page_uuid)
+
+    def execute(self) -> None:
+        """Remove the page and record its index and clamped neighbor UUID."""
+        from gtkdm.editor.model.structure import notebook_pages
+
+        page = self.document._require_item(self.page_uuid)
+        if page.object_class != 'GtkNotebookPage' or page.parent is None:
+            raise ValueError(f'Item {self.page_uuid!r} is not a parented GtkNotebookPage')
+        notebook = page.parent
+        removed, parent, idx = self.document.remove_item(self.page_uuid)
+        remaining = notebook_pages(notebook)
+        if remaining:
+            page_pos = min(idx, len(remaining) - 1)
+            self._neighbor_page_uuid = remaining[page_pos].uuid
+        else:
+            self._neighbor_page_uuid = None
+        self._notebook_uuid = parent.uuid
+        self._removed_page = removed
+        self._index = idx
+
+    def undo(self) -> None:
+        """Re-insert the removed ``GtkNotebookPage`` at its original index."""
+        if self._removed_page is not None and self._notebook_uuid is not None:
+            self.document.insert_existing_child(
+                self._notebook_uuid,
+                self._removed_page,
+                index=self._index,
             )
 
 

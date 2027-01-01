@@ -332,7 +332,12 @@ def introspect_properties(
             continue
 
         param_type_name = spec.__gtype__.name
-        if is_excluded_property(spec.name, param_type_name, is_root_mimic=is_root_mimic):
+        if is_excluded_property(
+            spec.name,
+            param_type_name,
+            is_root_mimic=is_root_mimic,
+            owner_class=concrete_owner_short,
+        ):
             continue
 
         # Materialize lazy GI enum/flags wrappers before reading value_type.pytype

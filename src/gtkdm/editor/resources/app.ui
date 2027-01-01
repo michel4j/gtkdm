@@ -415,6 +415,88 @@
     </section>
     <section>
       <item>
+        <attribute name="label" translatable="yes">Reparent to…</attribute>
+        <attribute name="action">app.reparent</attribute>
+      </item>
+      <submenu>
+        <attribute name="label" translatable="yes">Add Parent</attribute>
+        <section>
+          <item>
+            <attribute name="label" translatable="yes">Box (Horizontal)</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">GtkBox:horizontal</attribute>
+          </item>
+          <item>
+            <attribute name="label" translatable="yes">Box (Vertical)</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">GtkBox:vertical</attribute>
+          </item>
+          <item>
+            <attribute name="label" translatable="yes">Grid</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">GtkGrid</attribute>
+          </item>
+          <item>
+            <attribute name="label" translatable="yes">Layout</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">Layout</attribute>
+          </item>
+          <item>
+            <attribute name="label" translatable="yes">Paned</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">GtkPaned</attribute>
+          </item>
+          <item>
+            <attribute name="label" translatable="yes">Notebook</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">GtkNotebook</attribute>
+          </item>
+          <item>
+            <attribute name="label" translatable="yes">Overlay</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">GtkOverlay</attribute>
+          </item>
+          <item>
+            <attribute name="label" translatable="yes">Fixed</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">GtkFixed</attribute>
+          </item>
+        </section>
+        <section>
+          <item>
+            <attribute name="label" translatable="yes">Frame</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">GtkFrame</attribute>
+          </item>
+          <item>
+            <attribute name="label" translatable="yes">Scrolled Window</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">GtkScrolledWindow</attribute>
+          </item>
+          <item>
+            <attribute name="label" translatable="yes">Expander</attribute>
+            <attribute name="action">app.add-parent</attribute>
+            <attribute name="target">GtkExpander</attribute>
+          </item>
+        </section>
+      </submenu>
+      <item>
+        <attribute name="label" translatable="yes">Unwrap Container</attribute>
+        <attribute name="action">app.unwrap-container</attribute>
+      </item>
+    </section>
+    <section>
+      <item>
+        <attribute name="label" translatable="yes">Add Page</attribute>
+        <attribute name="action">app.add-page</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">Remove Page</attribute>
+        <attribute name="action">app.remove-page</attribute>
+      </item>
+    </section>
+    <section>
+      <item>
         <attribute name="label" translatable="yes">Delete</attribute>
         <attribute name="action">app.delete</attribute>
       </item>

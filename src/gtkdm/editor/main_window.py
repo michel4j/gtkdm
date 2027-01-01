@@ -26,13 +26,34 @@ from gtkdm.editor.model.clipboard import (
     serialize_item_to_clipboard_xml,
 )
 from gtkdm.editor.model.commands import (
+    AddNotebookPageCommand,
     AddWidgetCommand,
+    Command,
     InsertSubtreeCommand,
+    RemoveNotebookPageCommand,
     RemoveWidgetCommand,
+    ReparentIntoNewNotebookPageCommand,
     ReparentWidgetCommand,
+    UnwrapContainerCommand,
+    WrapWidgetCommand,
+)
+from gtkdm.editor.model.structure import (
+    DropZone,
+    ReparentPlan,
+    can_reparent_item,
+    can_unwrap_container,
+    can_wrap_item,
+    list_reparent_destinations,
+    make_notebook_page_item,
+    next_notebook_page_label,
+    notebook_page_child,
+    notebook_pages,
+    resolve_notebook_page_context,
+    resolve_tree_drop,
 )
 from gtkdm.editor.projection import ItemRow, ProjectionError
 from gtkdm.editor.widgets.editors import gallery
+from gtkdm.editor.widgets.reparent_dialog import ReparentDialog
 from gtkdm.editor.widgets import table
 from gtkdm.theme import ThemeSwitcher
 
@@ -121,6 +142,11 @@ class MainWindow(Adw.ApplicationWindow):
             columns={
                 'name': table.Column(title='Widget Hierarchy', kind=table.WidgetTreeColumn, field='object_class', expand=True),
             }
+        )
+        self.document_tree.enable_drag_and_drop(
+            can_drag_uuid=self._can_drag_tree_uuid,
+            resolve_drop=self._resolve_tree_drop,
+            on_drop=self._on_tree_drop,
         )
         self._tree_secondary_click = Gtk.GestureClick()
         self._tree_secondary_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -348,13 +374,233 @@ class MainWindow(Adw.ApplicationWindow):
         self._update_window_title()
         self._notify_state_changed()
 
-    def rebuild_canvas(self, select_uuid: str | None = None) -> None:
-        """Re-instantiate widgets from :attr:`document` after a structural mutation."""
+    def rebuild_canvas(
+        self,
+        select_uuid: str | None = None,
+        *,
+        active_pages: dict[str, str | None] | None = None,
+    ) -> None:
+        """Re-instantiate widgets from :attr:`document` after a structural mutation.
+
+        :param select_uuid: Optional item UUID to select after rebuilding.
+        :param active_pages: Optional mapping of ``notebook_uuid -> page_uuid`` overrides.
+        """
         if self.document is None:
             return
         self.inspector.clear()
-        self.design_canvas.rebuild(select_uuid=select_uuid)
+        self.design_canvas.rebuild(select_uuid=select_uuid, active_pages=active_pages)
         self._refresh_document_tree()
+
+    def _commit_command(
+        self,
+        cmd: Command,
+        *,
+        select_uuid: str | None = None,
+        error_prefix: str = 'Operation failed',
+        active_pages: dict[str, str | None] | None = None,
+    ) -> bool:
+        """Transactionally execute ``cmd``, rebuild the canvas, and roll back on ``ProjectionError``.
+
+        :param cmd: Reversible command to execute and commit.
+        :param select_uuid: Optional explicit item UUID to select after success.
+        :param error_prefix: Short prefix shown in the rollback toast on failure.
+        :param active_pages: Optional ``notebook_uuid -> page_uuid`` override mapping.
+        :returns: ``True`` if committed, ``False`` if rolled back.
+        """
+        doc = self.document
+        if doc is None:
+            return False
+        bounds_snapshot = doc.snapshot_editor_bounds()
+        try:
+            cmd.execute()
+        except (KeyError, ValueError) as err:
+            doc.restore_editor_bounds(bounds_snapshot)
+            self.show_toast(f'{error_prefix}: {err}')
+            self._notify_state_changed()
+            return False
+
+        target_select = select_uuid if select_uuid is not None else cmd.redo_select_uuid
+        resolved_pages = dict(active_pages) if active_pages else {}
+        redo_page = cmd.redo_active_page
+        if redo_page is not None:
+            resolved_pages.setdefault(redo_page[0], redo_page[1])
+        try:
+            self.rebuild_canvas(
+                select_uuid=target_select,
+                active_pages=resolved_pages or None,
+            )
+        except ProjectionError as err:
+            cmd.undo()
+            doc.restore_editor_bounds(bounds_snapshot)
+            cur_uid = self.design_canvas.selected_uuid
+            cur_item = doc.get_item(cur_uid) if cur_uid else None
+            cur_obj = self.design_canvas.get_widget(cur_uid) if cur_uid else None
+            if cur_item is not None and cur_obj is not None:
+                self.inspector.inspect(doc, cur_item, cur_obj)
+            self.show_toast(f'{error_prefix}: {err}')
+            self._notify_state_changed()
+            return False
+
+        doc.commands.record_executed(cmd)
+        self._notify_state_changed()
+        return True
+
+    def _can_drag_tree_uuid(self, item_uuid: str) -> bool:
+        """Return ``True`` when ``item_uuid`` is eligible to start a hierarchy-tree drag."""
+        return self.document is not None and can_reparent_item(self.document, item_uuid)
+
+    def _resolve_tree_drop(
+        self,
+        drag_uuid: str,
+        hover_uuid: str,
+        rel_y: float,
+        row_height: float,
+    ) -> tuple[DropZone, ReparentPlan] | None:
+        """Resolve a hierarchy-tree drag hover against the active document and notebook page."""
+        if self.document is None:
+            return None
+        active_page_uuid = self.design_canvas.get_active_page_uuid(hover_uuid)
+        return resolve_tree_drop(
+            self.document,
+            drag_uuid,
+            hover_uuid,
+            rel_y,
+            row_height,
+            active_page_uuid=active_page_uuid,
+        )
+
+    def _on_tree_drop(self, drag_uuid: str, plan: ReparentPlan) -> bool:
+        """Commit a hierarchy-tree drop via :meth:`reparent_item`."""
+        return self.reparent_item(drag_uuid, plan)
+
+    def reparent_item(self, item_uuid: str, plan: ReparentPlan) -> bool:
+        """Flush Inspector edits and execute a :class:`ReparentPlan` transactionally.
+
+        :param item_uuid: UUID of the item to move.
+        :param plan: Resolved :class:`ReparentPlan` destination.
+        :returns: ``True`` if the reparent succeeded and was recorded, ``False`` otherwise.
+        """
+        self.inspector.flush()
+        doc = self.document
+        if doc is None or not can_reparent_item(doc, item_uuid):
+            return False
+        if plan.wrap_in_new_notebook_page:
+            prev_active = self.design_canvas.get_active_page_uuid(plan.target_parent_uuid)
+            cmd: Command = ReparentIntoNewNotebookPageCommand(
+                doc,
+                item_uuid,
+                plan.target_parent_uuid,
+                page_index=plan.index,
+                prev_active_page_uuid=prev_active,
+            )
+        else:
+            cmd = ReparentWidgetCommand(
+                doc,
+                item_uuid,
+                plan.target_parent_uuid,
+                index=plan.index,
+                child_name=plan.child_name,
+                is_property_child=plan.is_property_child,
+            )
+        return self._commit_command(cmd, error_prefix='Cannot reparent widget')
+
+    def open_reparent_dialog(self) -> ReparentDialog | None:
+        """Flush Inspector edits and present the searchable **Reparent to…** modal dialog.
+
+        :returns: The presented :class:`ReparentDialog`, or ``None`` if selection is ineligible.
+        """
+        self.inspector.flush()
+        doc = self.document
+        uid = self.design_canvas.selected_uuid
+        if doc is None or not uid or not can_reparent_item(doc, uid):
+            return None
+        destinations = list_reparent_destinations(doc, uid)
+        if not destinations:
+            self.show_toast('No eligible destination containers available')
+            return None
+        dialog = ReparentDialog(
+            destinations,
+            on_confirm=lambda plan: self.reparent_item(uid, plan),
+        )
+        dialog.present(self)
+        return dialog
+
+    def add_parent_to_selected(self, target_spec: str) -> Item | None:
+        """Flush Inspector edits and wrap the selected widget in ``target_spec``.
+
+        :param target_spec: Key in :data:`~gtkdm.editor.model.structure.ADD_PARENT_SPECS`.
+        :returns: Newly created parent :class:`Item`, or ``None`` if ineligible or rolled back.
+        """
+        self.inspector.flush()
+        doc = self.document
+        uid = self.design_canvas.selected_uuid
+        if doc is None or not uid or not can_wrap_item(doc, uid):
+            return None
+        cmd = WrapWidgetCommand(doc, uid, target_spec)
+        if not self._commit_command(cmd, error_prefix='Cannot wrap widget'):
+            return None
+        return cmd.new_parent
+
+    def unwrap_selected_container(self) -> bool:
+        """Flush Inspector edits and unwrap the selected container, promoting content children.
+
+        :returns: ``True`` if unwrapped and committed, ``False`` otherwise.
+        """
+        self.inspector.flush()
+        doc = self.document
+        uid = self.design_canvas.selected_uuid
+        if doc is None or not uid or not can_unwrap_container(doc, uid):
+            return False
+        cmd = UnwrapContainerCommand(doc, uid)
+        return self._commit_command(cmd, error_prefix='Cannot unwrap container')
+
+    def add_notebook_page(self) -> Item | None:
+        """Flush Inspector edits and append a new empty ``GtkNotebookPage`` to the target notebook.
+
+        :returns: Newly created ``GtkNotebookPage`` :class:`Item`, or ``None`` if ineligible.
+        """
+        self.inspector.flush()
+        doc = self.document
+        if doc is None:
+            return None
+        uid = self.design_canvas.selected_uuid
+        slot_target = self.design_canvas.selected_slot_target
+        nb_item, _page_item = resolve_notebook_page_context(doc, uid, slot_target)
+        if nb_item is None:
+            return None
+        prev_active = self.design_canvas.get_active_page_uuid(nb_item.uuid)
+        cmd = AddNotebookPageCommand(
+            doc,
+            nb_item.uuid,
+            prev_selection_uuid=uid,
+            prev_active_page_uuid=prev_active,
+        )
+        if not self._commit_command(cmd, error_prefix='Cannot add page'):
+            return None
+        return cmd.created_page
+
+    def remove_notebook_page(self) -> bool:
+        """Flush Inspector edits and remove the targeted or active ``GtkNotebookPage``.
+
+        :returns: ``True`` if removed and committed, ``False`` otherwise.
+        """
+        self.inspector.flush()
+        doc = self.document
+        if doc is None:
+            return False
+        uid = self.design_canvas.selected_uuid
+        slot_target = self.design_canvas.selected_slot_target
+        nb_item, direct_page = resolve_notebook_page_context(doc, uid, slot_target)
+        if nb_item is None:
+            return False
+        target_page = direct_page
+        if target_page is None:
+            active_uid = self.design_canvas.get_active_page_uuid(nb_item.uuid)
+            target_page = doc.get_item(active_uid) if active_uid else None
+        if target_page is None:
+            return False
+        cmd = RemoveNotebookPageCommand(doc, target_page.uuid)
+        return self._commit_command(cmd, error_prefix='Cannot remove page')
 
     def select_widget(self, target: Gtk.Widget | None) -> None:
         """Delegate widget selection on the canvas to :attr:`design_canvas`.
@@ -420,7 +666,126 @@ class MainWindow(Adw.ApplicationWindow):
                 if layout is None and target.object_class == 'GtkGrid':
                     col, row = self.document.next_unoccupied_grid_cell(target.uuid)
                     layout = {'column': str(col), 'row': str(row)}
-        cmd = AddWidgetCommand(
+
+        target_parent = self.document.get_item(parent_uuid)
+        # Newly placed GtkNotebook auto-seeds Page 1 (empty child -> DesignPlaceholder on canvas)
+        if object_class == 'GtkNotebook' and target_parent is not None and target_parent.object_class != 'GtkNotebook':
+            nb_item = Item(
+                uuid=_new_uuid(),
+                object_class='GtkNotebook',
+                id=obj_id,
+                child_name=child_name,
+                is_property_child=is_property_child,
+                properties=dict(properties or {}),
+                layout=dict(layout or {}),
+            )
+            page_item = make_notebook_page_item('Page 1')
+            page_item.parent = nb_item
+            nb_item.children.append(page_item)
+            cmd: Command = InsertSubtreeCommand(
+                self.document,
+                nb_item,
+                parent_uuid=parent_uuid,
+                description='Add GtkNotebook',
+                prev_selection_uuid=self.design_canvas.selected_uuid,
+            )
+            if not self._commit_command(cmd, select_uuid=nb_item.uuid, error_prefix='Cannot add GtkNotebook'):
+                return None
+            return nb_item
+
+        # Placing a regular widget onto a GtkNotebook fills its empty active page, else creates a new page
+        if (
+            target_parent is not None
+            and target_parent.object_class == 'GtkNotebook'
+            and object_class != 'GtkNotebookPage'
+        ):
+            active_uid = self.design_canvas.get_active_page_uuid(target_parent.uuid)
+            active_page = self.document.get_item(active_uid) if active_uid else None
+            if (
+                active_page is None
+                or active_page.parent is not target_parent
+                or active_page.object_class != 'GtkNotebookPage'
+            ):
+                pages = notebook_pages(target_parent)
+                active_page = pages[0] if pages else None
+            if active_page is not None and notebook_page_child(active_page) is None:
+                if object_class == 'GtkNotebook':
+                    inner_nb = Item(
+                        uuid=_new_uuid(),
+                        object_class='GtkNotebook',
+                        id=obj_id,
+                        child_name='child',
+                        is_property_child=True,
+                        properties=dict(properties or {}),
+                    )
+                    seed_page = make_notebook_page_item('Page 1')
+                    seed_page.parent = inner_nb
+                    inner_nb.children.append(seed_page)
+                    fill_cmd = InsertSubtreeCommand(
+                        self.document,
+                        inner_nb,
+                        parent_uuid=active_page.uuid,
+                        description='Add GtkNotebook',
+                        prev_selection_uuid=self.design_canvas.selected_uuid,
+                    )
+                    if not self._commit_command(
+                        fill_cmd,
+                        select_uuid=inner_nb.uuid,
+                        error_prefix='Cannot add GtkNotebook',
+                        active_pages={target_parent.uuid: active_page.uuid},
+                    ):
+                        return None
+                    return inner_nb
+                add_cmd = AddWidgetCommand(
+                    self.document,
+                    active_page.uuid,
+                    object_class,
+                    properties=properties,
+                    layout=layout,
+                    obj_id=obj_id,
+                    child_name='child',
+                    is_property_child=True,
+                )
+                self.document.commands.push(add_cmd)
+                created = add_cmd.created_item
+                self.rebuild_canvas(
+                    select_uuid=created.uuid if created else None,
+                    active_pages={target_parent.uuid: active_page.uuid},
+                )
+                self._notify_state_changed()
+                return created
+            inner = Item(
+                uuid=_new_uuid(),
+                object_class=object_class,
+                id=obj_id,
+                properties=dict(properties or {}),
+            )
+            if object_class == 'GtkNotebook':
+                seed_page = make_notebook_page_item('Page 1')
+                seed_page.parent = inner
+                inner.children.append(seed_page)
+            new_page = make_notebook_page_item(
+                next_notebook_page_label(target_parent),
+                content_child=inner,
+            )
+            insert_cmd = InsertSubtreeCommand(
+                self.document,
+                new_page,
+                parent_uuid=target_parent.uuid,
+                description=f'Add {object_class} in new page',
+                prev_selection_uuid=self.design_canvas.selected_uuid,
+                select_uuid=inner.uuid,
+            )
+            if not self._commit_command(
+                insert_cmd,
+                select_uuid=inner.uuid,
+                error_prefix=f'Cannot add {object_class}',
+                active_pages={target_parent.uuid: new_page.uuid},
+            ):
+                return None
+            return inner
+
+        add_cmd = AddWidgetCommand(
             self.document,
             parent_uuid,
             object_class,
@@ -430,8 +795,8 @@ class MainWindow(Adw.ApplicationWindow):
             child_name=child_name,
             is_property_child=is_property_child,
         )
-        self.document.commands.push(cmd)
-        created = cmd.created_item
+        self.document.commands.push(add_cmd)
+        created = add_cmd.created_item
         self.rebuild_canvas(select_uuid=created.uuid if created else None)
         self._notify_state_changed()
         return created
@@ -591,10 +956,19 @@ class MainWindow(Adw.ApplicationWindow):
     def cut_selected(self) -> str | None:
         """Flush Inspector edits, copy the selected item, and remove it via ``RemoveWidgetCommand``.
 
+        Blocks cutting protected root/window objects and ``GtkNotebookPage`` ``tab`` widgets.
+
         :returns: Serialized canonical clipboard XML payload, or ``None`` if ineligible.
         """
+        self.inspector.flush()
+        if self.document is None:
+            return None
+        uid = self.design_canvas.selected_uuid
+        item = self.document.get_item(uid) if uid else None
+        if item is None or not self.document.can_delete_item(item):
+            return None
         result = self._serialize_selected_for_clipboard()
-        if result is None or self.document is None:
+        if result is None:
             return None
         item, payload = result
         cmd = RemoveWidgetCommand(
@@ -653,6 +1027,11 @@ class MainWindow(Adw.ApplicationWindow):
                 _finish()
                 return
             bounds_snapshot = doc.snapshot_editor_bounds()
+            active_page_uuid = (
+                self.design_canvas.get_active_page_uuid(target_item.uuid)
+                if target_item is not None and target_item.object_class == 'GtkNotebook'
+                else None
+            )
             try:
                 cloned, parent_uuid, index = plan_paste(
                     doc,
@@ -660,6 +1039,7 @@ class MainWindow(Adw.ApplicationWindow):
                     selected_uuid=selected_uuid,
                     slot_target=slot_target,
                     free_pos=free_pos,
+                    active_page_uuid=active_page_uuid,
                 )
             except ClipboardPayloadError as err:
                 doc.restore_editor_bounds(bounds_snapshot)
@@ -667,6 +1047,18 @@ class MainWindow(Adw.ApplicationWindow):
                 _finish()
                 return
             prev_sel = selected_uuid or (slot_target.parent_uuid if slot_target is not None else None)
+            wrapped_inner = (
+                notebook_page_child(cloned)
+                if cloned.object_class == 'GtkNotebookPage' and subtree.object_class != 'GtkNotebookPage'
+                else None
+            )
+            target_select = wrapped_inner.uuid if wrapped_inner is not None else cloned.uuid
+            active_override: dict[str, str | None] | None = None
+            if (
+                parent_uuid is not None
+                and cloned.object_class == 'GtkNotebookPage'
+            ):
+                active_override = {parent_uuid: cloned.uuid}
             cmd = InsertSubtreeCommand(
                 doc,
                 cloned,
@@ -674,10 +1066,11 @@ class MainWindow(Adw.ApplicationWindow):
                 index=index,
                 description=f'Paste {cloned.object_class}',
                 prev_selection_uuid=prev_sel,
+                select_uuid=target_select,
             )
             cmd.execute()
             try:
-                self.rebuild_canvas(select_uuid=cmd.item.uuid)
+                self.rebuild_canvas(select_uuid=target_select, active_pages=active_override)
             except ProjectionError as err:
                 cmd.undo()
                 doc.restore_editor_bounds(bounds_snapshot)
@@ -692,7 +1085,7 @@ class MainWindow(Adw.ApplicationWindow):
                 return
             doc.commands.record_executed(cmd)
             self._notify_state_changed()
-            _finish(cloned)
+            _finish(wrapped_inner if wrapped_inner is not None else cloned)
 
         self.clipboard.read_async(_on_clipboard_read, cancellable=cancellable)
 
@@ -702,7 +1095,7 @@ class MainWindow(Adw.ApplicationWindow):
             return False
         uid = self.design_canvas.selected_uuid
         item = self.document.get_item(uid) if uid else None
-        if item is None or self.document.is_protected_root(item):
+        if item is None or not self.document.can_delete_item(item):
             return False
         cmd = RemoveWidgetCommand(self.document, uid)
         self.document.commands.push(cmd)
@@ -734,7 +1127,12 @@ class MainWindow(Adw.ApplicationWindow):
         cmd = self.document.commands.undo()
         hint = cmd.undo_select_uuid if cmd is not None else None
         select_uid = self._resolve_command_selection(hint, prev_uuid, prev_parent_uuid)
-        self.rebuild_canvas(select_uuid=select_uid)
+        active_pages = (
+            {cmd.undo_active_page[0]: cmd.undo_active_page[1]}
+            if cmd is not None and cmd.undo_active_page is not None
+            else None
+        )
+        self.rebuild_canvas(select_uuid=select_uid, active_pages=active_pages)
         self._notify_state_changed()
         return True
 
@@ -747,7 +1145,12 @@ class MainWindow(Adw.ApplicationWindow):
         cmd = self.document.commands.redo()
         hint = cmd.redo_select_uuid if cmd is not None else None
         select_uid = self._resolve_command_selection(hint, prev_uuid, prev_parent_uuid)
-        self.rebuild_canvas(select_uuid=select_uid)
+        active_pages = (
+            {cmd.redo_active_page[0]: cmd.redo_active_page[1]}
+            if cmd is not None and cmd.redo_active_page is not None
+            else None
+        )
+        self.rebuild_canvas(select_uuid=select_uid, active_pages=active_pages)
         self._notify_state_changed()
         return True
 

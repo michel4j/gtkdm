@@ -23,6 +23,7 @@ __all__ = [
     'ASSET_PROPERTY_FILTERS',
     'BOUNDED_PARAM_TYPES',
     'COLOR_SEQ_PROPERTIES',
+    'EXCLUDED_CLASS_PROPERTIES',
     'EXCLUDED_EDITOR_PROPERTIES',
     'EXCLUDED_OBJECT_PROPERTIES',
     'FLOAT_PARAM_TYPES',
@@ -99,6 +100,14 @@ EXCLUDED_OBJECT_PROPERTIES: frozenset[str] = frozenset({
     'focus-widget',
     'extra-menu',
 })
+
+# Class-specific exclusions for properties broken or duplicated in the editor.
+# On GTK 4.24.2, GtkNotebookPage::tab-label desyncs with set_tab_label_text() and
+# breaks nb.get_tab_label(), and GtkNotebookPage::position duplicates the synthetic
+# Layout-tab position row.
+EXCLUDED_CLASS_PROPERTIES: dict[str, frozenset[str]] = {
+    'GtkNotebookPage': frozenset({'tab-label', 'position'}),
+}
 
 ASSET_PROPERTY_FILTERS: dict[tuple[str, str] | str, tuple[str, tuple[str, ...]]] = {
     ('Symbol', 'file'): ('Symbol Files', ('*.sym',)),
@@ -251,18 +260,27 @@ class PropertyDescriptor:
     is_layout: bool = False
 
 
-def is_excluded_property(prop_name: str, param_type_name: str, is_root_mimic: bool = False) -> bool:
+def is_excluded_property(
+    prop_name: str,
+    param_type_name: str,
+    is_root_mimic: bool = False,
+    owner_class: str = '',
+) -> bool:
     """Return ``True`` if a property should be hidden from the inspector.
 
     :param prop_name: Hyphenated GObject property name.
     :param param_type_name: ``GParamSpec`` GType name.
     :param is_root_mimic: ``True`` when inspecting a ``Root`` mimic.
+    :param owner_class: Short class name owning or displaying the property.
     :returns: ``True`` when excluded.
     """
     norm = prop_name.replace('_', '-')
     if is_root_mimic and norm in EXCLUDED_EDITOR_PROPERTIES:
         return True
     if param_type_name == 'GParamObject' and norm in EXCLUDED_OBJECT_PROPERTIES:
+        return True
+    class_excluded = EXCLUDED_CLASS_PROPERTIES.get(owner_class)
+    if class_excluded is not None and norm in class_excluded:
         return True
     return False
 

@@ -39,9 +39,16 @@ from gtkdm.editor.model import (
     migrate_tree,
     normalize_styles,
     resolve_ids_and_remap,
+    sanitize_layout_for_target,
 )
 from gtkdm.editor.model.commands import snap_coord
 from gtkdm.editor.model.refs import _iter_subtree
+from gtkdm.editor.model.structure import (
+    make_notebook_page_item,
+    next_notebook_page_label,
+    notebook_page_child,
+    notebook_pages,
+)
 
 __all__ = [
     'ClipboardPayloadError',
@@ -72,7 +79,6 @@ TOP_LEVEL_SIBLING_CLASSES: frozenset[str] = frozenset({
     'GtkMultiSelection',
 })
 
-_GRID_LAYOUT_KEYS: frozenset[str] = frozenset({'column', 'row', 'column-span', 'row-span'})
 
 
 class ClipboardPayloadError(ValueError):
@@ -201,36 +207,6 @@ class InMemoryClipboard:
         self._emit_changed()
 
 
-def sanitize_layout_for_target(item: Item, target_parent_class: str | None) -> None:
-    """Strip ``<layout>`` keys on ``item`` that are incompatible with ``target_parent_class``.
-
-    Free-positioned targets (``Layout``, ``GtkFixed``) keep only ``'transform'``.
-    ``GtkGrid`` keeps only ``'column'``, ``'row'``, ``'column-span'``, and ``'row-span'``.
-    All other containers and top-level objects (``None``) clear ``item.layout``.
-    Only ``item.layout`` is modified; descendant layouts are preserved.
-
-    :param item: Detached or cloned root :class:`Item` whose parent kind changed.
-    :param target_parent_class: Destination container class name, or ``None`` for top-level.
-    """
-    if target_parent_class is None:
-        item.layout.clear()
-        return
-    if is_free_positioned(target_parent_class):
-        if 'transform' in item.layout:
-            transform = item.layout['transform']
-            item.layout.clear()
-            item.layout['transform'] = transform
-        else:
-            item.layout.clear()
-        return
-    if target_parent_class == 'GtkGrid':
-        for key in list(item.layout):
-            if key not in _GRID_LAYOUT_KEYS:
-                item.layout.pop(key, None)
-        return
-    item.layout.clear()
-
-
 def serialize_item_to_clipboard_xml(item: Item) -> str:
     """Serialize an :class:`Item` subtree into a canonical ``<interface>`` clipboard envelope.
 
@@ -352,6 +328,7 @@ def plan_paste(
     slot_target: SlotTarget | None = None,
     free_pos: tuple[float, float] | None = None,
     clear_dangling_external: bool = True,
+    active_page_uuid: str | None = None,
 ) -> tuple[Item, str | None, int | None]:
     """Clone ``subtree``, resolve IDs/refs, pick destination, and compute placement.
 
@@ -362,6 +339,8 @@ def plan_paste(
     :param free_pos: Optional container-relative ``(x, y)`` pointer coordinate for
         free-positioned targets (snapped to 8px grid).
     :param clear_dangling_external: When ``True``, clear dangling single-ID external refs.
+    :param active_page_uuid: Optional currently active ``GtkNotebookPage`` UUID when
+        targeting a ``GtkNotebook``.
     :returns: Tuple of ``(cloned_item, parent_uuid_or_none, insertion_index_or_none)``.
     :raises ClipboardPayloadError: If no eligible container or target slot has capacity.
     """
@@ -373,6 +352,24 @@ def plan_paste(
     )
 
     selected_item = doc.get_item(selected_uuid) if selected_uuid else None
+
+    # Strict GtkNotebookPage paste restriction: only GtkNotebook or sibling GtkNotebookPage
+    if cloned.object_class == 'GtkNotebookPage':
+        if slot_target is not None:
+            raise ClipboardPayloadError('GtkNotebookPage can only be pasted into a GtkNotebook')
+        if selected_item is not None and selected_item.object_class == 'GtkNotebook':
+            sanitize_layout_for_target(cloned, 'GtkNotebook')
+            return (cloned, selected_item.uuid, None)
+        if (
+            selected_item is not None
+            and selected_item.object_class == 'GtkNotebookPage'
+            and selected_item.parent is not None
+            and selected_item.parent.object_class == 'GtkNotebook'
+        ):
+            sanitize_layout_for_target(cloned, 'GtkNotebook')
+            return (cloned, selected_item.parent.uuid, selected_item.parent.children.index(selected_item) + 1)
+        raise ClipboardPayloadError('GtkNotebookPage can only be pasted into a GtkNotebook')
+
     is_selected_sibling_top_level = (
         selected_item is not None
         and selected_item.parent is None
@@ -419,7 +416,31 @@ def plan_paste(
 
     spec = CONTAINER_SPECS.get(target.object_class)
     index: int | None = None
+
+    # Regular widget targeted at GtkNotebook: fill empty active page, else wrap in new page
+    if target.object_class == 'GtkNotebook':
+        active_page = doc.get_item(active_page_uuid) if active_page_uuid else None
+        if (
+            active_page is None
+            or active_page.parent is not target
+            or active_page.object_class != 'GtkNotebookPage'
+        ):
+            pages = notebook_pages(target)
+            active_page = pages[0] if pages else None
+        if active_page is not None and notebook_page_child(active_page) is None:
+            sanitize_layout_for_target(cloned, 'GtkNotebookPage')
+            cloned.child_name = 'child'
+            cloned.is_property_child = True
+            return (cloned, active_page.uuid, None)
+        page_item = make_notebook_page_item(next_notebook_page_label(target), content_child=cloned)
+        return (page_item, target.uuid, None)
+
     sanitize_layout_for_target(cloned, target.object_class)
+
+    if spec is not None and spec.placeholder_mode is PlaceholderMode.PROPERTY_CHILD:
+        cloned.child_name = 'child'
+        cloned.is_property_child = True
+        return (cloned, target.uuid, None)
 
     if is_free_positioned(target.object_class):
         if free_pos is not None:

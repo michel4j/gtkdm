@@ -206,3 +206,24 @@ popover.popup-selector .tools {
     padding: 8px 12px;
     font-style: italic;
 }
+
+.design-empty-notebook {
+    min-width: 120px;
+    min-height: 48px;
+    border: 1px dashed color-mix(in srgb, var(--view-fg-color) 35%, transparent);
+    background-color: color-mix(in srgb, var(--view-fg-color) 3%, transparent);
+}
+
+.object-tree row.drop-before {
+    box-shadow: inset 0 2px 0 0 var(--accent-bg-color);
+}
+
+.object-tree row.drop-after {
+    box-shadow: inset 0 -2px 0 0 var(--accent-bg-color);
+}
+
+.object-tree row.drop-into {
+    outline: 2px solid var(--accent-bg-color);
+    outline-offset: -2px;
+    background-color: color-mix(in srgb, var(--accent-bg-color) 12%, transparent);
+}

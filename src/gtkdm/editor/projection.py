@@ -16,6 +16,7 @@ from gi.repository import Adw, GLib, GObject, Gtk  # noqa: E402
 from gtkdm import widgets as _gtkdm_widgets  # noqa: E402, F401
 from gtkdm.editor.model import (  # noqa: E402
     DESIGN_LAYOUT_CSS_CLASS,
+    EMPTY_NOTEBOOK_CSS_CLASS,
     Document,
     Item,
     is_free_positioned,
@@ -105,6 +106,36 @@ def _apply_design_layout_classes(item: Item, get_obj: Callable[[str], GObject.Ob
             widget.add_css_class(DESIGN_LAYOUT_CSS_CLASS)
     for child in item.children:
         _apply_design_layout_classes(child, get_obj)
+
+
+def _apply_notebook_projection_fixes(
+    item: Item,
+    get_obj: Callable[[str], GObject.Object | None],
+) -> None:
+    """Apply editor-only ``GtkNotebook`` / ``GtkNotebookPage`` post-build fixes.
+
+    Adds :data:`EMPTY_NOTEBOOK_CSS_CLASS` to 0-page ``GtkNotebook`` widgets so they
+    remain clickable on the canvas. Applies ``tab-expand`` and ``tab-fill`` onto
+    ``Gtk.NotebookPage`` objects via ``set_property()`` because GTK 4.24.2's
+    ``Gtk.Builder`` silently drops both properties when parsed from XML.
+    """
+    if item.object_class == 'GtkNotebook':
+        nb = get_obj(item.uuid)
+        if isinstance(nb, Gtk.Notebook) and nb.get_n_pages() == 0:
+            nb.add_css_class(EMPTY_NOTEBOOK_CSS_CLASS)
+    elif item.object_class == 'GtkNotebookPage':
+        page = get_obj(item.uuid)
+        if isinstance(page, Gtk.NotebookPage):
+            for prop_name in ('tab-expand', 'tab-fill'):
+                raw = item.properties.get(prop_name)
+                if raw is not None:
+                    bval = str(raw).strip().lower() in {'true', '1', 'yes'}
+                    try:
+                        page.set_property(prop_name, bval)
+                    except (TypeError, ValueError):
+                        pass
+    for child in item.children:
+        _apply_notebook_projection_fixes(child, get_obj)
 
 
 def _collect_sibling_ids(
@@ -306,6 +337,7 @@ class CanvasProjection:
         )
         for obj in document.objects:
             _apply_design_layout_classes(obj, projection.get_widget)
+            _apply_notebook_projection_fixes(obj, projection.get_widget)
             if obj is not root_item:
                 live_obj = projection.get_widget(obj.uuid)
                 if live_obj is not None:
