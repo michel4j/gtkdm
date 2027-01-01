@@ -169,12 +169,12 @@ $colors: (
 
 	on-off {
 		switch {
-			border-color: rgba(0, 0, 0, 0.45);
+			border-color: var(--border-color);
 			&:checked {
 				background-color: #73d216;
-				border-color: rgba(0, 0, 0, 0.45);
+				border-color: var(--border-color);
 				slider {
-					border-color: rgba(0, 0, 0, 0.45);
+					border-color: var(--border-color);
 				}
 			}
 		}
@@ -191,7 +191,7 @@ $colors: (
 
 	.dark {
 		entry {
-			border: 0.25px solid rgba(0, 0, 0, 0.85);
+			border: 0.25px solid var(--border-color);
 			background: #555753;
 			color: #73d216;
 		}
@@ -247,7 +247,7 @@ $colors: (
 		}
 		&.dark-panel {
 			background: rgb(85,87,83);
-			border: 1px solid rgba(0, 0, 0, 0.5);
+			border: 1px solid var(--border-color);
 			border-radius: $border-radius;
 		}
 	}
@@ -294,16 +294,19 @@ $colors: (
 		* {
 			&:not(.dark) {
 				>entry {
-					background: rgba(0.0, 255, 255, 0.05);
+					background: rgba(0.0, 0.0, 0.0, 0.05);
+					border-top: 1px solid var(--border-color);
+					border-left: 1px solid var(--border-color);
 				}
 			}
 		}
+		border:  1px solid var(--border-color);
 	}
 	.section {
 		label {
 			font-weight: 200;
 			margin-bottom: 4px;
-			border-bottom: 1px solid rgba(0,0,0,0.15);
+			border-bottom: 1px solid var(--border-color);
 		}
 	}
 	.shaded {
@@ -322,7 +325,7 @@ $colors: (
 	list.chart-legend {
 		padding: 18px 6px 18px 6px;
 		> row + row {
-			border-top: 1px solid rgba(0,0,0,0.15);
+			border-top: 1px solid var(--border-color);
 		}
 		&.finding .text-monitor {
 			font-weight: bold;
