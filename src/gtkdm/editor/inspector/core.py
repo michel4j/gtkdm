@@ -15,7 +15,7 @@ import math
 import re
 from typing import Any
 
-from gtkdm.editor.model.refs import WIDGET_REF_PROPERTIES
+from gtkdm.editor.model.refs import WIDGET_REF_PROPERTIES, CurrentRefStatus, ReferenceCandidate
 
 __all__ = [
     'ADJUSTMENT_LOWER_LIMIT',
@@ -34,18 +34,23 @@ __all__ = [
     'PV_PROPERTIES',
     'PropertyDescriptor',
     'PropertyKind',
+    'SYNTHETIC_WIDGET_LIST_PARAM_TYPE',
     'WIDGET_REF_PROPERTIES',
     'calc_digits',
     'categorize_icons',
     'clamp_adjustment_bounds',
     'classify_property',
+    'filter_reference_candidates',
     'flag_member_nick',
     'format_css_classes',
+    'format_ref_summary',
     'get_asset_filter',
     'is_excluded_property',
     'parse_css_classes',
     'serialize_property_value',
 ]
+
+SYNTHETIC_WIDGET_LIST_PARAM_TYPE: str = 'SyntheticWidgetList'
 
 ADJUSTMENT_LOWER_LIMIT: float = -1e9
 ADJUSTMENT_UPPER_LIMIT: float = 1e9
@@ -99,6 +104,9 @@ EXCLUDED_OBJECT_PROPERTIES: frozenset[str] = frozenset({
     'default-widget',
     'focus-widget',
     'extra-menu',
+    'content',
+    'visible-child',
+    'input-interceptor',
 })
 
 # Class-specific exclusions for properties broken or duplicated in the editor.
@@ -312,6 +320,9 @@ def classify_property(
     if param_type_name == 'GParamFlags':
         return PropertyKind.FLAGS
 
+    if param_type_name == SYNTHETIC_WIDGET_LIST_PARAM_TYPE:
+        return PropertyKind.WIDGET_REF
+
     if param_type_name == 'GParamObject':
         if name == 'pixbuf' and (owner_class == 'Diagram' or value_type_name == 'GdkPixbuf'):
             return PropertyKind.ASSET
@@ -417,6 +428,103 @@ def format_css_classes(styles: Sequence[str]) -> str:
     :returns: Comma-space separated string.
     """
     return ', '.join(styles)
+
+
+def format_ref_summary(
+    statuses: Sequence[CurrentRefStatus],
+    *,
+    is_multi: bool = False,
+) -> tuple[str, str, bool]:
+    """Format inline reference picker summary button text, tooltip, and warning flag.
+
+    :param statuses: Ordered :class:`~gtkdm.editor.model.refs.CurrentRefStatus` entries.
+    :param is_multi: ``True`` for multi-target lists (``HideSwitch``/``GtkSizeGroup``).
+    :returns: Tuple of ``(label, tooltip, has_warning)``.
+    """
+    if not statuses:
+        return ('(none)', '', False)
+
+    if not is_multi:
+        item = statuses[0]
+        if item.status == 'valid':
+            tooltip = f'{item.xml_id} ({item.target_class})' if item.target_class else item.xml_id
+            return (item.xml_id, tooltip, False)
+        if item.status == 'dangling':
+            return (f'{item.xml_id} (missing)', f"Missing target '{item.xml_id}'", True)
+        detail = f' ({item.target_class})' if item.target_class else ''
+        return (
+            f'{item.xml_id} (incompatible)',
+            f"Incompatible target '{item.xml_id}'{detail}",
+            True,
+        )
+
+    valid = [s for s in statuses if s.status == 'valid']
+    dangling = [s for s in statuses if s.status == 'dangling']
+    incompatible = [s for s in statuses if s.status == 'incompatible']
+    has_warning = bool(dangling or incompatible)
+
+    if not has_warning:
+        label = ', '.join(s.xml_id for s in valid) if len(valid) <= 2 else f'{len(valid)} widgets'
+        tooltip = ', '.join(
+            f'{s.xml_id} ({s.target_class})' if s.target_class else s.xml_id
+            for s in valid
+        )
+        return (label, tooltip, False)
+
+    issue_parts: list[str] = []
+    if dangling:
+        issue_parts.append(f'{len(dangling)} missing')
+    if incompatible:
+        issue_parts.append(f'{len(incompatible)} incompatible')
+    issue_text = ', '.join(issue_parts)
+
+    if not valid:
+        label = issue_text
+    else:
+        base = ', '.join(s.xml_id for s in valid) if len(valid) <= 2 else f'{len(valid)} widgets'
+        label = f'{base} ({issue_text})'
+
+    tooltip_lines: list[str] = []
+    if valid:
+        names = ', '.join(
+            f'{s.xml_id} ({s.target_class})' if s.target_class else s.xml_id
+            for s in valid
+        )
+        tooltip_lines.append(f'Valid: {names}')
+    if dangling:
+        tooltip_lines.append(f"Missing: {', '.join(s.xml_id for s in dangling)}")
+    if incompatible:
+        names = ', '.join(
+            f'{s.xml_id} ({s.target_class})' if s.target_class else s.xml_id
+            for s in incompatible
+        )
+        tooltip_lines.append(f'Incompatible: {names}')
+    return (label, '\n'.join(tooltip_lines), True)
+
+
+def filter_reference_candidates(
+    candidates: Sequence[ReferenceCandidate],
+    query: str,
+) -> list[ReferenceCandidate]:
+    """Filter reference candidates by case-insensitive substring match.
+
+    Matches against ``xml_id``, ``object_class``, and ``hint``. Blank queries
+    return all candidates in their original order.
+
+    :param candidates: Ordered :class:`~gtkdm.editor.model.refs.ReferenceCandidate` entries.
+    :param query: Search query string from the picker popover entry.
+    :returns: Filtered list preserving input order.
+    """
+    needle = query.strip().lower()
+    if not needle:
+        return list(candidates)
+    return [
+        cand
+        for cand in candidates
+        if needle in cand.xml_id.lower()
+        or needle in cand.object_class.lower()
+        or needle in cand.hint.lower()
+    ]
 
 
 def categorize_icons(names: Sequence[str]) -> dict[str, list[str]]:

@@ -1,4 +1,4 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="UTF-8"?>
 <interface>
   <requires lib="gtk" version="4.0" />
   <requires lib="gtkdm" version="3.0" />
@@ -18,33 +18,43 @@
           <object class="GtkGrid">
             <property name="column_spacing">6</property>
             <child>
-              <object class="TextMonitor">
-                <property name="channel">{P}{T}.DESC</property>
-                <property name="font_size">4</property>
-                <property name="xalign">0</property>
+              <object class="GtkBox">
+                <property name="orientation">vertical</property>
                 <layout>
                   <property name="column">0</property>
                   <property name="row">0</property>
                   <property name="column-span">2</property>
                 </layout>
-              </object>
-            </child>
-            <child>
-              <object class="TextLabel">
-                <property name="hexpand">True</property>
-                <property name="font_size">4</property>
-                <property name="text">({P}{T})</property>
-                <property name="xalign">0</property>
-                <layout>
-                  <property name="column">2</property>
-                  <property name="row">0</property>
-                  <property name="column-span">2</property>
-                </layout>
+                <child>
+                  <object class="TextMonitor">
+                    <property name="channel">{P}{T}.DESC</property>
+                    <property name="font_size">4</property>
+                    <property name="xalign">0</property>
+                    <style>
+                      <class name="title" />
+                    </style>
+                  </object>
+                </child>
+                <child>
+                  <object class="TextLabel">
+                    <property name="hexpand">True</property>
+                    <property name="font_size">4</property>
+                    <property name="text">{P}{T}</property>
+                    <property name="xalign">0</property>
+                    <property name="color">rgb(154,153,150)</property>
+                    <style>
+                      <class name="subtitle" />
+                    </style>
+                  </object>
+                </child>
               </object>
             </child>
             <child>
               <object class="ChoiceMenu">
                 <property name="channel">{P}{T}.SCAN</property>
+                <property name="valign">end</property>
+                <property name="width-request">150</property>
+                <property name="halign">end</property>
                 <layout>
                   <property name="column">4</property>
                   <property name="row">0</property>
@@ -54,12 +64,11 @@
           </object>
         </child>
         <child>
-          <object class="GtkSeparator">
-            </object>
-        </child>
-        <child>
           <object class="GtkGrid">
             <property name="row_homogeneous">True</property>
+            <style>
+              <class name="gtkdm-table" />
+            </style>
             <child>
               <object class="TextLabel">
                 <property name="text">Comment</property>
@@ -1080,14 +1089,10 @@
                 </layout>
               </object>
             </child>
-            <style>
-              <class name="gtkdm-table" />
-            </style>
           </object>
         </child>
         <child>
-          <object class="GtkSeparator">
-            </object>
+          <object class="GtkSeparator" />
         </child>
         <child>
           <object class="GtkBox">
@@ -1095,7 +1100,6 @@
             <child>
               <object class="CommandButton">
                 <property name="height_request">30</property>
-                <property name="halign">end</property>
                 <property name="channel">{P}{T}.PROC</property>
                 <property name="icon_name">media-playback-start-symbolic</property>
                 <property name="label">Process</property>

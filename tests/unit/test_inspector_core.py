@@ -13,6 +13,8 @@ import unittest
 from gtkdm.editor.inspector.core import (
     ADJUSTMENT_LOWER_LIMIT,
     ADJUSTMENT_UPPER_LIMIT,
+    EXCLUDED_OBJECT_PROPERTIES,
+    SYNTHETIC_WIDGET_LIST_PARAM_TYPE,
     MutationKind,
     PropertyDescriptor,
     PropertyKind,
@@ -20,12 +22,15 @@ from gtkdm.editor.inspector.core import (
     categorize_icons,
     clamp_adjustment_bounds,
     classify_property,
+    filter_reference_candidates,
     format_css_classes,
+    format_ref_summary,
     get_asset_filter,
     is_excluded_property,
     parse_css_classes,
     serialize_property_value,
 )
+from gtkdm.editor.model.refs import CurrentRefStatus, ReferenceCandidate
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INSPECTOR_DIR = REPO_ROOT / 'src' / 'gtkdm' / 'editor' / 'inspector'
@@ -382,6 +387,81 @@ class TestPurePythonHelpers(unittest.TestCase):
             {MutationKind.IN_PLACE, MutationKind.TREE, MutationKind.REBUILD},
             {'in-place', 'tree', 'rebuild'},
         )
+
+
+class TestReferenceInspectorHelpers(unittest.TestCase):
+    """Verify ref exclusions, synthetic param type, summary formatting, and candidate filtering."""
+
+    def test_new_excluded_object_properties_and_synthetic_param_type(self) -> None:
+        """``content``, ``visible-child``, and ``input-interceptor`` are excluded; synthetic type matches spec."""
+        for prop in ('content', 'visible-child', 'input-interceptor'):
+            self.assertIn(prop, EXCLUDED_OBJECT_PROPERTIES)
+            self.assertTrue(is_excluded_property(prop, 'GParamObject'))
+        self.assertEqual(SYNTHETIC_WIDGET_LIST_PARAM_TYPE, 'SyntheticWidgetList')
+        self.assertEqual(
+            classify_property('widgets', SYNTHETIC_WIDGET_LIST_PARAM_TYPE, 'GtkWidget', 'GtkSizeGroup'),
+            PropertyKind.WIDGET_REF,
+        )
+
+    def test_format_ref_summary_single_and_multi(self) -> None:
+        """Formats empty, valid single/multi, >2 widget count, and dangling/incompatible warnings."""
+        self.assertEqual(format_ref_summary([], is_multi=False), ('(none)', '', False))
+        self.assertEqual(format_ref_summary([], is_multi=True), ('(none)', '', False))
+
+        v1 = CurrentRefStatus('entry_1', 'valid', '__1', 'GtkEntry')
+        v2 = CurrentRefStatus('lbl_1', 'valid', '__2', 'GtkLabel')
+        v3 = CurrentRefStatus('btn_1', 'valid', '__3', 'GtkButton')
+        d1 = CurrentRefStatus('ghost_1', 'dangling')
+        i1 = CurrentRefStatus('adj_1', 'incompatible', '__a', 'GtkAdjustment')
+
+        # Single valid / dangling / incompatible
+        self.assertEqual(format_ref_summary([v1], is_multi=False), ('entry_1', 'entry_1 (GtkEntry)', False))
+        lbl_d, tip_d, warn_d = format_ref_summary([d1], is_multi=False)
+        self.assertTrue(warn_d)
+        self.assertIn('ghost_1', lbl_d)
+        self.assertIn('ghost_1', tip_d)
+        lbl_i, tip_i, warn_i = format_ref_summary([i1], is_multi=False)
+        self.assertTrue(warn_i)
+        self.assertIn('adj_1', lbl_i)
+        self.assertIn('GtkAdjustment', tip_i)
+
+        # Multi valid: <=2 IDs vs >2 count
+        self.assertEqual(format_ref_summary([v1, v2], is_multi=True)[0], 'entry_1, lbl_1')
+        self.assertFalse(format_ref_summary([v1, v2], is_multi=True)[2])
+        self.assertEqual(format_ref_summary([v1, v2, v3], is_multi=True)[0], '3 widgets')
+        self.assertFalse(format_ref_summary([v1, v2, v3], is_multi=True)[2])
+
+        # Multi warnings
+        lbl_md, tip_md, warn_md = format_ref_summary([v1, d1], is_multi=True)
+        self.assertTrue(warn_md)
+        self.assertIn('entry_1', lbl_md)
+        self.assertIn('1 missing', lbl_md)
+        self.assertIn('ghost_1', tip_md)
+
+        lbl_only_i, tip_only_i, warn_only_i = format_ref_summary([i1], is_multi=True)
+        self.assertTrue(warn_only_i)
+        self.assertEqual(lbl_only_i, '1 incompatible')
+        self.assertIn('adj_1', tip_only_i)
+
+        lbl_both, tip_both, warn_both = format_ref_summary([d1, i1], is_multi=True)
+        self.assertTrue(warn_both)
+        self.assertIn('1 missing', lbl_both)
+        self.assertIn('1 incompatible', lbl_both)
+        self.assertIn('ghost_1', tip_both)
+        self.assertIn('adj_1', tip_both)
+
+    def test_filter_reference_candidates_matches_id_class_and_hint(self) -> None:
+        """Case-insensitive substring filter matches ``xml_id``, ``object_class``, and ``hint``."""
+        cands = [
+            ReferenceCandidate('__1', 'GtkLabel', 'lbl_temp', 1, 'Temperature'),
+            ReferenceCandidate('__2', 'GtkEntry', '', 1, 'Setpoint PV'),
+            ReferenceCandidate('__3', 'DisplayFrame', 'frame_main', 0, 'Beamline'),
+        ]
+        self.assertEqual(filter_reference_candidates(cands, '   '), cands)
+        self.assertEqual(filter_reference_candidates(cands, 'TEMP'), [cands[0]])
+        self.assertEqual(filter_reference_candidates(cands, 'entry'), [cands[1]])
+        self.assertEqual(filter_reference_candidates(cands, 'beam'), [cands[2]])
+        self.assertEqual(filter_reference_candidates(cands, 'no_match'), [])
 
 
 if __name__ == '__main__':

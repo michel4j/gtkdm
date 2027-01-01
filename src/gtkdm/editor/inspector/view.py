@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 import functools
 import re
@@ -21,27 +21,45 @@ from gtkdm.editor.inspector.core import (  # noqa: E402
     MutationKind,
     PropertyDescriptor,
     PropertyKind,
+    SYNTHETIC_WIDGET_LIST_PARAM_TYPE,
     classify_property,
     flag_member_nick,
     is_excluded_property,
     serialize_property_value,
 )
-from gtkdm.editor.inspector.editors import CleanupFn, EditorCallbacks, create_editor  # noqa: E402
+from gtkdm.editor.inspector.editors import (  # noqa: E402
+    CleanupFn,
+    EditorCallbacks,
+    ReferencePickerContext,
+    create_editor,
+)
 from gtkdm.editor.model import (  # noqa: E402
     DESIGN_ROOT_CSS_CLASS,
     Document,
     EDITOR_CSS_CLASSES,
     Item,
+    MULTI_ID_REF_PROPERTIES,
     PlaceholderMode,
+    SINGLE_ID_REF_PROPERTIES,
     get_container_spec,
     is_ordered_container,
     normalize_styles,
 )
 from gtkdm.editor.model.commands import (  # noqa: E402
+    Command,
     ReparentWidgetCommand,
     SetIdCommand,
+    SetMultiReferenceCommand,
     SetPropertyCommand,
+    SetReferenceCommand,
     SetStylesCommand,
+)
+from gtkdm.editor.model.refs import (  # noqa: E402
+    CurrentRefStatus,
+    REF_PROPERTY_SPECS,
+    ReferenceCandidate,
+    classify_current_refs,
+    list_reference_candidates,
 )
 
 __all__ = [
@@ -240,6 +258,16 @@ def _make_child_position_row(document: Document, item: Item) -> PropertyRow | No
     return PropertyRow(descriptor=descriptor, value=pos, is_default=True)
 
 
+def _is_synthetic_size_group_widgets(item: Item, descriptor: PropertyDescriptor) -> bool:
+    """Return ``True`` if ``descriptor`` is the synthetic ``GtkSizeGroup.widgets`` row."""
+    return (
+        not descriptor.is_layout
+        and item.object_class == 'GtkSizeGroup'
+        and descriptor.param_type_name == SYNTHETIC_WIDGET_LIST_PARAM_TYPE
+        and descriptor.name == 'widgets'
+    )
+
+
 def _read_property_value(obj: Any, item: Item, descriptor: PropertyDescriptor) -> Any:
     """Safely read a property's current value without triggering broken GTK getters."""
     kind = descriptor.kind
@@ -253,7 +281,17 @@ def _read_property_value(obj: Any, item: Item, descriptor: PropertyDescriptor) -
     if kind == PropertyKind.CSS_CLASSES:
         return [s for s in item.styles if s not in EDITOR_CSS_CLASSES]
 
-    if descriptor.param_type_name == 'GParamObject' and kind in (PropertyKind.WIDGET_REF, PropertyKind.ASSET):
+    if kind == PropertyKind.WIDGET_REF:
+        if _is_synthetic_size_group_widgets(item, descriptor):
+            return list(item.size_group_widgets)
+        if name in item.properties:
+            return item.properties[name]
+        alt_name = name.replace('-', '_')
+        if alt_name in item.properties:
+            return item.properties[alt_name]
+        return ''
+
+    if descriptor.param_type_name == 'GParamObject' and kind == PropertyKind.ASSET:
         return item.properties.get(name, '')
 
     if kind == PropertyKind.TRANSFORM:
@@ -273,6 +311,11 @@ def _compute_is_default(item: Item, descriptor: PropertyDescriptor) -> bool:
     """Compute ``is_default`` strictly from model presence."""
     if descriptor.kind == PropertyKind.CSS_CLASSES:
         return not item.styles
+    if _is_synthetic_size_group_widgets(item, descriptor):
+        return not item.size_group_widgets
+    if descriptor.kind == PropertyKind.WIDGET_REF:
+        alt_name = descriptor.name.replace('-', '_')
+        return descriptor.name not in item.properties and alt_name not in item.properties
     if descriptor.is_layout:
         return descriptor.name not in item.layout
     return descriptor.name not in item.properties
@@ -323,15 +366,19 @@ def introspect_properties(
 
     for spec in cls.list_properties():
         flags = spec.flags
+        param_type_name = spec.__gtype__.name
+        is_write_only_ref = (
+            param_type_name == 'GParamObject'
+            and spec.name in SINGLE_ID_REF_PROPERTIES
+        )
         if (
             not (flags & GObject.ParamFlags.WRITABLE)
-            or not (flags & GObject.ParamFlags.READABLE)
+            or (not (flags & GObject.ParamFlags.READABLE) and not is_write_only_ref)
             or (flags & GObject.ParamFlags.CONSTRUCT_ONLY)
             or (flags & GObject.ParamFlags.DEPRECATED)
         ):
             continue
 
-        param_type_name = spec.__gtype__.name
         if is_excluded_property(
             spec.name,
             param_type_name,
@@ -381,6 +428,24 @@ def introspect_properties(
             is_default=_compute_is_default(item, descriptor),
         )
         grouped_rows[group_name].append(row)
+
+    if not is_layout and item.object_class == 'GtkSizeGroup':
+        sg_desc = PropertyDescriptor(
+            name='widgets',
+            nick='Widgets',
+            kind=PropertyKind.WIDGET_REF,
+            param_type_name=SYNTHETIC_WIDGET_LIST_PARAM_TYPE,
+            value_type_name='GtkWidget',
+            owner_class='GtkSizeGroup',
+            default='',
+            is_layout=False,
+        )
+        sg_row = PropertyRow(
+            descriptor=sg_desc,
+            value=list(item.size_group_widgets),
+            is_default=not item.size_group_widgets,
+        )
+        grouped_rows['Gtk.SizeGroup'].append(sg_row)
 
     ordered_groups = sorted(
         grouped_rows.keys(),
@@ -600,6 +665,10 @@ class PropertyInspector:
     :param object_id: ``Adw.EntryRow`` editing the selected item's XML ``id``.
     :param on_mutation: Optional callback invoked with a :class:`MutationKind`
         after each committed command.
+    :param on_commit_command: Optional transactional command runner invoked as
+        ``on_commit_command(cmd, error_prefix) -> bool`` for rebuild-triggering edits.
+    :param on_hover_candidate: Optional callback invoked as
+        ``on_hover_candidate(item_uuid | None)`` to highlight reference targets.
     :param debounce_ms: Idle debounce interval (ms) for ``Gtk.SpinButton`` edits.
     """
 
@@ -610,13 +679,18 @@ class PropertyInspector:
         object_id: Adw.EntryRow,
         *,
         on_mutation: Callable[[MutationKind], None] | None = None,
+        on_commit_command: Callable[[Command, str], bool] | None = None,
+        on_hover_candidate: Callable[[str | None], None] | None = None,
         debounce_ms: int = 400,
     ) -> None:
         self.property_view = property_view
         self.layout_view = layout_view
         self.object_id = object_id
         self._on_mutation = on_mutation
+        self._on_commit_command = on_commit_command
+        self._on_hover_candidate = on_hover_candidate
         self._debounce_ms = max(0, int(debounce_ms))
+        self.active_popover: Gtk.Popover | None = None
 
         self._document: Document | None = None
         self._item: Item | None = None
@@ -681,8 +755,24 @@ class PropertyInspector:
             GLib.source_remove(source_id)
             thunk()
 
+    def has_active_popover(self) -> bool:
+        """Return ``True`` when a tracked inspector popover is currently visible."""
+        return self.active_popover is not None and bool(self.active_popover.get_visible())
+
+    def close_active_popover(self) -> None:
+        """Pop down and unparent any tracked inspector popover and clear ref hover."""
+        popover = self.active_popover
+        self.active_popover = None
+        if self._on_hover_candidate is not None:
+            self._on_hover_candidate(None)
+        if popover is not None:
+            popover.popdown()
+            if popover.get_parent() is not None:
+                popover.unparent()
+
     def clear(self) -> None:
         """Cancel pending timers without committing, tear down cells, and disable ``object_id``."""
+        self.close_active_popover()
         self._cancel_debounce()
         with self._syncing():
             self._document = None
@@ -779,7 +869,7 @@ class PropertyInspector:
     # -- object_id lifecycle --
 
     def _on_object_id_apply(self, row: Adw.EntryRow) -> None:
-        """Commit ``object_id`` via :class:`SetIdCommand`, blocking duplicates with ``.error``."""
+        """Commit ``object_id`` via :class:`SetIdCommand`, blocking invalid/duplicate IDs with ``.error``."""
         if self._is_syncing() or self._document is None or self._item is None:
             return
         new_id = row.get_text().strip()
@@ -788,14 +878,35 @@ class PropertyInspector:
             row.set_tooltip_text(None)
             return
         try:
-            self._document.commands.push(SetIdCommand(self._document, self._item.uuid, new_id))
+            self._document.validate_id(new_id, exclude_item=self._item)
+        except ValueError as exc:
+            row.add_css_class('error')
+            row.set_tooltip_text(str(exc))
+            return
+        from gtkdm.editor.model.refs import has_incoming_refs
+
+        old_id = self._item.id
+        was_top_level = self._item.parent is None
+        ids_to_check = [i for i in (old_id, new_id) if i] if old_id != new_id else []
+        will_affect_refs = bool(ids_to_check) and has_incoming_refs(self._document, ids_to_check)
+        cmd = SetIdCommand(self._document, self._item.uuid, new_id)
+        if (was_top_level or will_affect_refs) and self._on_commit_command is not None:
+            row.remove_css_class('error')
+            row.set_tooltip_text(None)
+            self._on_commit_command(cmd, 'Cannot rename object')
+            return
+        try:
+            self._document.commands.push(cmd)
         except ValueError as exc:
             row.add_css_class('error')
             row.set_tooltip_text(str(exc))
             return
         row.remove_css_class('error')
         row.set_tooltip_text(None)
-        self._emit_mutation(MutationKind.TREE)
+        if cmd.refs_affected or was_top_level:
+            self._emit_mutation(MutationKind.REBUILD)
+        else:
+            self._emit_mutation(MutationKind.TREE)
 
     def _on_object_id_changed(self, row: Adw.EntryRow) -> None:
         """Clear validation error styling as soon as the user edits ``object_id``."""
@@ -820,6 +931,136 @@ class PropertyInspector:
         return False
 
     # -- Property commit / preview / revert --
+
+    def _make_ref_context(self, row: PropertyRow) -> ReferencePickerContext | None:
+        """Build a :class:`ReferencePickerContext` for a ``PropertyKind.WIDGET_REF`` row."""
+        desc = row.descriptor
+        if desc is None or desc.kind != PropertyKind.WIDGET_REF:
+            return None
+        norm_prop = desc.name.replace('_', '-')
+        is_multi = norm_prop in MULTI_ID_REF_PROPERTIES
+
+        owner_class = self._item.object_class if self._item is not None else desc.owner_class
+        if desc.param_type_name == 'GParamObject':
+            target_type = desc.value_type_name
+        else:
+            spec = REF_PROPERTY_SPECS.get((owner_class, norm_prop)) or REF_PROPERTY_SPECS.get(norm_prop)
+            target_type = spec.target_type if spec is not None else desc.value_type_name
+
+        def _get_candidates() -> list[ReferenceCandidate]:
+            if self._document is None or self._item is None:
+                return []
+            from gtkdm.editor.projection import gtk_is_compatible
+
+            return list_reference_candidates(
+                self._document,
+                self._item.uuid,
+                desc.name,
+                is_compatible=gtk_is_compatible,
+                target_type=target_type,
+            )
+
+        def _classify_current() -> list[CurrentRefStatus]:
+            if self._document is None or self._item is None:
+                return []
+            from gtkdm.editor.projection import gtk_is_compatible
+
+            return classify_current_refs(
+                self._document,
+                self._item.uuid,
+                desc.name,
+                is_compatible=gtk_is_compatible,
+                target_type=target_type,
+            )
+
+        def _on_commit_single(target_uuid: str | None) -> str | None:
+            if self._is_syncing() or self._document is None or self._item is None:
+                return None
+            doc = self._document
+            item = self._item
+            cmd = SetReferenceCommand(doc, item.uuid, desc.name, target_uuid)
+            if cmd.is_noop:
+                return None
+            if self._on_commit_command is not None:
+                if not self._on_commit_command(cmd, f'Cannot set {desc.name}'):
+                    return None
+                row.value = _read_property_value(self._widget, item, desc)
+                row.props.is_default = _compute_is_default(item, desc)
+                return None
+            doc.commands.push(cmd)
+            row.value = _read_property_value(self._widget, item, desc)
+            row.props.is_default = _compute_is_default(item, desc)
+            self._emit_mutation(MutationKind.REBUILD)
+            return None
+
+        def _on_commit_multi(
+            target_uuids: Sequence[str],
+            preserved_dangling_ids: Sequence[str],
+        ) -> str | None:
+            if self._is_syncing() or self._document is None or self._item is None:
+                return None
+            doc = self._document
+            item = self._item
+            cmd = SetMultiReferenceCommand(
+                doc,
+                item.uuid,
+                desc.name,
+                target_uuids,
+                preserved_dangling_ids=preserved_dangling_ids,
+            )
+            if cmd.is_noop:
+                return None
+            is_sg = _is_synthetic_size_group_widgets(item, desc)
+            if is_sg:
+                if self._on_commit_command is not None:
+                    if not self._on_commit_command(cmd, f'Cannot set {desc.name}'):
+                        return None
+                    row.value = list(item.size_group_widgets)
+                    row.props.is_default = not item.size_group_widgets
+                    return None
+                doc.commands.push(cmd)
+                row.value = list(item.size_group_widgets)
+                row.props.is_default = not item.size_group_widgets
+                self._emit_mutation(MutationKind.REBUILD)
+                return None
+            doc.commands.push(cmd)
+            new_val = _read_property_value(self._widget, item, desc)
+            row.value = new_val
+            row.props.is_default = _compute_is_default(item, desc)
+            if self._widget is not None:
+                try:
+                    self._widget.set_property(desc.name, new_val)
+                except (AttributeError, TypeError):
+                    pass
+            self._emit_mutation(MutationKind.TREE if cmd.auto_assigned_any else MutationKind.IN_PLACE)
+            return None
+
+        def _on_popover_opened(popover: Gtk.Popover) -> None:
+            if self.active_popover is not None and self.active_popover is not popover:
+                self.close_active_popover()
+            self.active_popover = popover
+
+        def _on_popover_closed(popover: Gtk.Popover) -> None:
+            if self.active_popover is popover:
+                self.active_popover = None
+            if self._on_hover_candidate is not None:
+                self._on_hover_candidate(None)
+
+        def _on_hover_candidate(item_uuid: str | None) -> None:
+            if self._on_hover_candidate is not None:
+                self._on_hover_candidate(item_uuid)
+
+        return ReferencePickerContext(
+            is_multi=is_multi,
+            target_type=target_type,
+            get_candidates=_get_candidates,
+            classify_current=_classify_current,
+            on_commit_single=_on_commit_single,
+            on_commit_multi=_on_commit_multi,
+            on_popover_opened=_on_popover_opened,
+            on_popover_closed=_on_popover_closed,
+            on_hover_candidate=_on_hover_candidate,
+        )
 
     def _make_row_callbacks(self, row: PropertyRow) -> EditorCallbacks:
         """Build commit/preview/revert callbacks scoped to ``row``."""
@@ -855,6 +1096,7 @@ class PropertyInspector:
             on_preview=_on_preview,
             on_revert=_on_revert,
             on_flush=_on_flush,
+            ref_context=self._make_ref_context(row),
         )
 
     def _preview_row(self, row: PropertyRow, value: Any) -> None:
@@ -943,6 +1185,9 @@ class PropertyInspector:
             self._emit_mutation(MutationKind.REBUILD)
             return None
 
+        if _is_synthetic_size_group_widgets(item, desc):
+            return None
+
         # 1. CSS classes → SetStylesCommand
         if desc.kind == PropertyKind.CSS_CLASSES:
             normalized = normalize_styles(value if value is not None else ())
@@ -986,13 +1231,23 @@ class PropertyInspector:
         if serialized is not None and had_prop and current_val == serialized:
             return None
 
-        doc.commands.push(
-            SetPropertyCommand(doc, item.uuid, desc.name, serialized, is_layout=desc.is_layout)
+        is_object_ref = (
+            desc.param_type_name == 'GParamObject'
+            and desc.kind in (PropertyKind.WIDGET_REF, PropertyKind.ASSET)
         )
+        cmd = SetPropertyCommand(doc, item.uuid, desc.name, serialized, is_layout=desc.is_layout)
+        if is_object_ref and self._on_commit_command is not None:
+            if not self._on_commit_command(cmd, f'Cannot set {desc.name}'):
+                return None
+            row.value = serialized or ''
+            row.props.is_default = serialized is None
+            return None
+
+        doc.commands.push(cmd)
         row.props.is_default = serialized is None
 
         # 3. Object-ref / Diagram::pixbuf / GtkGrid cell placement → full canvas rebuild
-        if desc.param_type_name == 'GParamObject' and desc.kind in (PropertyKind.WIDGET_REF, PropertyKind.ASSET):
+        if is_object_ref:
             row.value = serialized or ''
             self._emit_mutation(MutationKind.REBUILD)
             return None

@@ -20,6 +20,7 @@ from gtkdm.editor.model import (  # noqa: E402
     DRAGGING_CSS_CLASS,
     Document,
     Item,
+    REF_HOVER_CSS_CLASS,
     SELECTED_CSS_CLASS,
     SlotTarget,
     is_free_positioned,
@@ -98,6 +99,7 @@ class DesignCanvas:
         self._selected_widget: Gtk.Widget | None = None
         self._selected_placeholder: DesignPlaceholder | None = None
         self._selected_non_widget_uuid: str | None = None
+        self._ref_hover_widget: Gtk.Widget | None = None
         self._pending_selector_slot: SlotTarget | None = None
         self._pending_context_click: tuple[Gtk.Widget, float, float] | None = None
         self._context_click_gen: int = 0
@@ -344,6 +346,7 @@ class DesignCanvas:
         :param document: Display document to project and render.
         :param select_uuid: Optional item UUID to select immediately after mounting.
         """
+        self.set_ref_hover(None)
         self._sibling_positions.clear()
         self._active_notebook_pages.clear()
         self._document = document
@@ -418,8 +421,32 @@ class DesignCanvas:
         if not selected and had_selection:
             self._notify_selection_changed(None, None)
 
+    def set_ref_hover(self, item_uuid: str | None) -> None:
+        """Apply or clear transient :data:`REF_HOVER_CSS_CLASS` on ``item_uuid``'s canvas widget.
+
+        Resolves via :meth:`CanvasProjection.get_canvas_widget`, covering both
+        tree widgets and :class:`SiblingFrame` wrappers while acting as a clean
+        no-op for non-widget objects or ``None``.
+
+        :param item_uuid: Internal ``__<hex>`` item UUID to highlight, or ``None`` to clear.
+        """
+        target = (
+            self._projection.get_canvas_widget(item_uuid)
+            if (item_uuid and self._projection is not None)
+            else None
+        )
+        if target is self._ref_hover_widget:
+            return
+        if self._ref_hover_widget is not None:
+            self._ref_hover_widget.remove_css_class(REF_HOVER_CSS_CLASS)
+            self._ref_hover_widget = None
+        if target is not None:
+            target.add_css_class(REF_HOVER_CSS_CLASS)
+            self._ref_hover_widget = target
+
     def clear_selection(self) -> None:
         """Clear the active widget selection, reset click-cycling, and notify ``on_selection_changed``."""
+        self.set_ref_hover(None)
         self._reset_cycle()
         self._apply_clear_selection()
 
@@ -671,6 +698,7 @@ class DesignCanvas:
 
     def _unmount_root(self) -> None:
         """Remove the currently projected root widget and dismiss any open popover."""
+        self.set_ref_hover(None)
         self._reset_cycle()
         if self._drag_target is not None:
             self._end_drag_preview(self._drag_target, restore=True)

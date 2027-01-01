@@ -332,7 +332,7 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
             ColorSequenceEntry,
             MacroEntry,
             PVEntry,
-            WidgetRefEntry,
+            WidgetRefPicker,
         )
 
         pv_entry = PVEntry('{P}:TEMP')
@@ -351,14 +351,19 @@ class TestGtkdmEditorPhase5a(GtkTestCase):
         swatches = list(seq.swatches.observe_children())
         self.assertEqual(len(swatches), 3)
 
-        ref = WidgetRefEntry('widgets', 'w1, w2')
-        self.assertTrue(ref.has_css_class(CODE_ENTRY_CSS_CLASS))
+        ref = WidgetRefPicker('widgets', 'w1, w2')
+        self.assertTrue(ref.has_css_class('linked'))
+        self.assertEqual(ref.summary_label.get_text(), 'w1, w2')
+        self.assertTrue(ref.clear_btn.get_sensitive())
 
         asset = AssetPathEntry('display', 'sim-slits.ui')
         self.assertEqual(asset.entry.get_text(), 'sim-slits.ui')
 
-        ref = WidgetRefEntry('widgets', 'lbl1, lbl2')
-        self.assertEqual(ref.get_text(), 'lbl1, lbl2')
+        ref2 = WidgetRefPicker('widgets', 'lbl1, lbl2')
+        self.assertEqual(ref2.summary_label.get_text(), 'lbl1, lbl2')
+        ref2.clear_btn.emit('clicked')
+        self.assertEqual(ref2.summary_label.get_text(), '(none)')
+        self.assertFalse(ref2.clear_btn.get_sensitive())
 
     def test_main_window_object_id_validation_deselection_and_undo_selection_fallback(self) -> None:
         """MainWindow validates duplicate object_id, clears on deselection, and restores selection on undo/redo."""
@@ -1632,10 +1637,11 @@ class TestTicket89DuplicateAndGuards(GtkTestCase):
         self.assertIs(win.design_canvas.selected_widget, frame)
         self.assertIsInstance(win.inspector._widget, DisplayMenu)
 
-        # 2. Renaming XML ID updates SiblingFrame header immediately
+        # 2. Renaming XML ID rebuilds top-level sibling and updates SiblingFrame header
         win.object_id.set_text('menu_renamed')
         win.object_id.emit('apply')
         self.assertEqual(menu_item.id, 'menu_renamed')
+        frame = win.design_canvas.sibling_frames[menu_item.uuid]
         self.assertEqual(frame.item_id, 'menu_renamed')
         self.assertEqual(frame._id_label.get_text(), 'menu_renamed')
 
