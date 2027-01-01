@@ -2726,9 +2726,15 @@ def _setup_menu_item(item: Gtk.Button) -> None:
     item.add_css_class('flat')
     item.add_css_class('menu-item')
     item.set_size_request(100, -1)
+    item.connect('realize', _realize_menu_item)
+
+
+def _realize_menu_item(item: Gtk.Button) -> None:
+    """Adjust the alignment of the label in a menu item button"""
     child = item.get_child()
     if isinstance(child, Gtk.Label):
         child.set_halign(Gtk.Align.START)
+
 
 class DisplayMenuItem(Gtk.Button):
     """
