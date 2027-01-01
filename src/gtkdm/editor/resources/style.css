@@ -27,6 +27,11 @@
     border-radius: 0.35em;
 }
 
+.list cell > box.linked > button {
+    min-height: var(--cell-height);
+    min-width: 0;
+}
+
 .list cell > entry,
 .list cell > spinbutton text,
 .list cell > button,
@@ -118,6 +123,12 @@ popover.popup-selector .tools {
     outline: 2px dashed var(--accent-bg-color);
     outline-offset: -1px;
     opacity: 0.75;
+}
+
+.design-ref-hover {
+    outline: 2px solid var(--warning-color, #e5a50a);
+    outline-offset: -1px;
+    background-color: color-mix(in srgb, var(--warning-color, #e5a50a) 12%, transparent);
 }
 
 .design-placeholder {

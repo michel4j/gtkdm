@@ -70,6 +70,9 @@ CORE_GTK_PALETTE: list[str] = [
     'Button',
     'Separator',
     'Window',
+    'SizeGroup',
+    'Adjustment',
+    'TextBuffer',
 ]
 
 

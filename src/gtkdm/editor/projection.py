@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import functools
 from pathlib import Path
 
 import gi
@@ -29,7 +30,50 @@ __all__ = [
     'CanvasProjection',
     'ItemRow',
     'ProjectionError',
+    'gtk_is_compatible',
+    'gtk_is_widget',
 ]
+
+_type_builder: Gtk.Builder | None = None
+
+
+def _get_type_builder() -> Gtk.Builder:
+    """Return the lazily initialized ``Gtk.Builder`` used for GType lookups."""
+    global _type_builder
+    if _type_builder is None:
+        _type_builder = Gtk.Builder.new()
+    return _type_builder
+
+
+@functools.lru_cache(maxsize=None)
+def gtk_is_compatible(candidate_class: str, target_type: str) -> bool:
+    """Return whether ``candidate_class`` is a GType subtype of ``target_type``.
+
+    Uses ``Gtk.Builder.get_type_from_name()`` rather than ``GObject.type_from_name()``
+    because the latter raises ``RuntimeError`` on lazy unregistered GTK/Adw classes.
+
+    :param candidate_class: GType or widget class name to test.
+    :param target_type: Required base GType or interface name.
+    :returns: ``True`` if both types resolve and ``candidate_class`` derives from
+        ``target_type``, ``False`` otherwise.
+    """
+    if not candidate_class or not target_type:
+        return False
+    builder = _get_type_builder()
+    cand_gtype = builder.get_type_from_name(candidate_class)
+    target_gtype = builder.get_type_from_name(target_type)
+    if cand_gtype == GObject.TYPE_INVALID or target_gtype == GObject.TYPE_INVALID:
+        return False
+    return bool(GObject.type_is_a(cand_gtype, target_gtype))
+
+
+def gtk_is_widget(candidate_class: str) -> bool:
+    """Return whether ``candidate_class`` is a GType subtype of ``GtkWidget``.
+
+    :param candidate_class: GType or widget class name to test.
+    :returns: ``True`` if ``candidate_class`` derives from ``GtkWidget``.
+    """
+    return gtk_is_compatible(candidate_class, 'GtkWidget')
 
 _INT_GTYPES = (
     GObject.TYPE_INT,
@@ -303,7 +347,7 @@ class CanvasProjection:
                 f'Failed to register mimic type {mimic_name!r} for {root_item.object_class!r}: {exc}'
             ) from exc
 
-        canvas_xml = document.to_canvas_xml(mimic_name)
+        canvas_xml = document.to_canvas_xml(mimic_name, is_widget=gtk_is_widget)
         builder = Gtk.Builder.new()
         try:
             ok = builder.add_from_string(canvas_xml)

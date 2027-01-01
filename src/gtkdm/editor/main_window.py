@@ -37,6 +37,7 @@ from gtkdm.editor.model.commands import (
     UnwrapContainerCommand,
     WrapWidgetCommand,
 )
+from gtkdm.editor.model.refs import generate_auto_id
 from gtkdm.editor.model.structure import (
     DropZone,
     ReparentPlan,
@@ -51,7 +52,7 @@ from gtkdm.editor.model.structure import (
     resolve_notebook_page_context,
     resolve_tree_drop,
 )
-from gtkdm.editor.projection import ItemRow, ProjectionError
+from gtkdm.editor.projection import ItemRow, ProjectionError, gtk_is_widget
 from gtkdm.editor.widgets.editors import gallery
 from gtkdm.editor.widgets.reparent_dialog import ReparentDialog
 from gtkdm.editor.widgets import table
@@ -74,6 +75,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     toast_overlay: Adw.ToastOverlay = Gtk.Template.Child()
     utility_stack: Gtk.Stack = Gtk.Template.Child()
+    widgets_view: Gtk.StackPage = Gtk.Template.Child()
     canvas: Gtk.Fixed = Gtk.Template.Child()
     property_view: Gtk.ColumnView = Gtk.Template.Child()
     layout_view: Gtk.ColumnView = Gtk.Template.Child()
@@ -120,18 +122,20 @@ class MainWindow(Adw.ApplicationWindow):
         self.connect('close-request', self._on_window_close_request)
         self.connect('destroy', self._on_window_teardown)
 
-        self.inspector = PropertyInspector(
-            self.property_view,
-            self.layout_view,
-            self.object_id,
-            on_mutation=self._on_inspector_mutation,
-        )
         self.design_canvas = DesignCanvas(
             self.canvas,
             self.context_menu,
             on_selection_changed=self._on_canvas_selection_changed,
             on_document_mutated=self._on_canvas_document_mutated,
             on_add_widget_requested=self._on_canvas_add_widget_requested,
+        )
+        self.inspector = PropertyInspector(
+            self.property_view,
+            self.layout_view,
+            self.object_id,
+            on_mutation=self._on_inspector_mutation,
+            on_commit_command=lambda cmd, prefix: self._commit_command(cmd, error_prefix=prefix),
+            on_hover_candidate=self.design_canvas.set_ref_hover,
         )
         self.document_tree = table.Table(
             self.objects_view,
@@ -630,10 +634,13 @@ class MainWindow(Adw.ApplicationWindow):
         if self.document is None:
             self.new_design()
         if parent_uuid is None and object_class in TOP_LEVEL_SIBLING_CLASSES:
+            effective_id = obj_id
+            if not effective_id and not gtk_is_widget(object_class):
+                effective_id = generate_auto_id(object_class, self.document.existing_ids())
             item = Item(
                 uuid=_new_uuid(),
                 object_class=object_class,
-                id=obj_id,
+                id=effective_id,
                 properties=dict(properties or {}),
             )
             cmd = InsertSubtreeCommand(
@@ -641,10 +648,19 @@ class MainWindow(Adw.ApplicationWindow):
                 item,
                 parent_uuid=None,
                 description=f'Add {object_class}',
+                prev_selection_uuid=self.design_canvas.selected_uuid,
             )
-            self.document.commands.push(cmd)
-            self.rebuild_canvas(select_uuid=item.uuid)
-            self._notify_state_changed()
+            if not self._commit_command(
+                cmd,
+                select_uuid=item.uuid,
+                error_prefix=f'Cannot add {object_class}',
+            ):
+                return None
+            if (
+                self.design_canvas.projection is not None
+                and self.design_canvas.projection.get_canvas_widget(item.uuid) is None
+            ):
+                self.utility_stack.set_visible_child(self.widgets_view.get_child())
             return item
         if parent_uuid is None:
             slot = self.design_canvas.selected_slot_target
@@ -881,6 +897,8 @@ class MainWindow(Adw.ApplicationWindow):
             and canvas_popover.get_visible()
         ):
             return True
+        if self.inspector.has_active_popover():
+            return True
         cur = self.get_focus()
         while cur is not None:
             if isinstance(cur, (Gtk.Editable, Gtk.TextView)):
@@ -976,9 +994,8 @@ class MainWindow(Adw.ApplicationWindow):
             item.uuid,
             description=f'Cut {item.object_class}',
         )
-        self.document.commands.push(cmd)
-        self.rebuild_canvas(select_uuid=cmd.redo_select_uuid)
-        self._notify_state_changed()
+        if not self._commit_command(cmd, error_prefix=f'Cannot cut {item.object_class}'):
+            return None
         return payload
 
     def paste(self, *, on_complete: Callable[[Item | None], None] | None = None) -> None:
@@ -1098,10 +1115,7 @@ class MainWindow(Adw.ApplicationWindow):
         if item is None or not self.document.can_delete_item(item):
             return False
         cmd = RemoveWidgetCommand(self.document, uid)
-        self.document.commands.push(cmd)
-        self.rebuild_canvas(select_uuid=cmd.redo_select_uuid)
-        self._notify_state_changed()
-        return True
+        return self._commit_command(cmd, error_prefix=f'Cannot delete {item.object_class}')
 
     def move_selected_layout_child(self, x: float, y: float, snap: int = 8) -> bool:
         """Move the selected widget inside its ``Layout``/``GtkFixed`` parent via undoable command."""
