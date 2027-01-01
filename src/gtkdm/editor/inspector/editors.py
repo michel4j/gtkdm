@@ -655,43 +655,26 @@ class WidgetRefPicker(Gtk.Box):
             return rows
 
         def _attach_row_hover(row: Gtk.ListBoxRow, hover_uuid: str | None) -> None:
-            motion = Gtk.EventControllerMotion()
-
-            def _on_enter(_ctrl: Any, _x: float, _y: float, u: str | None = hover_uuid) -> None:
+            def _on_enter(*_args: Any, u: str | None = hover_uuid) -> None:
                 self._emit_hover(u)
 
-            def _on_leave(_ctrl: Any, u: str | None = hover_uuid) -> None:
+            def _on_leave(*_args: Any, u: str | None = hover_uuid) -> None:
                 if u is None or self._hovered_uuid == u:
                     self._emit_hover(None)
 
-            m_enter_hid = motion.connect('enter', _on_enter)
-            m_leave_hid = motion.connect('leave', _on_leave)
-            row.add_controller(motion)
-
-            focus_ctrl = Gtk.EventControllerFocus()
-
-            def _on_focus_enter(_ctrl: Any, u: str | None = hover_uuid) -> None:
-                self._emit_hover(u)
-
-            def _on_focus_leave(_ctrl: Any, u: str | None = hover_uuid) -> None:
-                if u is None or self._hovered_uuid == u:
-                    self._emit_hover(None)
-
-            f_enter_hid = focus_ctrl.connect('enter', _on_focus_enter)
-            f_leave_hid = focus_ctrl.connect('leave', _on_focus_leave)
-            row.add_controller(focus_ctrl)
+            pairs: list[tuple[Gtk.EventController, int, int]] = []
+            for ctrl in (Gtk.EventControllerMotion(), Gtk.EventControllerFocus()):
+                enter_hid = ctrl.connect('enter', _on_enter)
+                leave_hid = ctrl.connect('leave', _on_leave)
+                row.add_controller(ctrl)
+                pairs.append((ctrl, enter_hid, leave_hid))
 
             def _cleanup() -> None:
-                for obj, hid in (
-                    (motion, m_enter_hid),
-                    (motion, m_leave_hid),
-                    (focus_ctrl, f_enter_hid),
-                    (focus_ctrl, f_leave_hid),
-                ):
-                    if GObject.signal_handler_is_connected(obj, hid):
-                        obj.disconnect(hid)
-                row.remove_controller(motion)
-                row.remove_controller(focus_ctrl)
+                for ctrl, enter_hid, leave_hid in pairs:
+                    for hid in (enter_hid, leave_hid):
+                        if GObject.signal_handler_is_connected(ctrl, hid):
+                            ctrl.disconnect(hid)
+                    row.remove_controller(ctrl)
 
             row_cleanups.append(_cleanup)
 

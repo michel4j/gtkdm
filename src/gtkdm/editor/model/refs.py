@@ -7,7 +7,7 @@ in Tier 1 unit tests and share one registry with the property inspector.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 import re
 from typing import TYPE_CHECKING, Literal
@@ -645,7 +645,7 @@ def _next_available_id(xml_id: str, taken: set[str]) -> str:
     return candidate
 
 
-def _dedup_preserve_order(tokens: list[str]) -> list[str]:
+def _dedup_preserve_order(tokens: Sequence[str]) -> list[str]:
     """Return stripped non-empty tokens deduplicated in first-seen order."""
     result: list[str] = []
     seen: set[str] = set()

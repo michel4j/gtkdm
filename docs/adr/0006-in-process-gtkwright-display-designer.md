@@ -14,6 +14,6 @@ GtkDM will absorb and evolve `gtk-wright` into `src/gtkdm/editor/` as an in-proc
 
 ## Consequences
 
-- GtkDM owns editor maintenance (undo/redo, widget placement, `Layout`/`Grid` editing), so editor scope is explicitly bounded to GtkDM's 35 widgets plus core GTK 4 layout containers (`Box`, `Grid`, `Fixed`, `Frame`, `Notebook`, `Paned`, `ScrolledWindow`, `Overlay`, `Label`, `Button`).
+- GtkDM owns editor maintenance (undo/redo, widget placement, `Layout`/`Grid` editing), so editor scope is explicitly bounded to GtkDM's 35 widgets plus core GTK 4 layout containers (`Box`, `Grid`, `Fixed`, `Frame`, `Notebook`, `Paned`, `ScrolledWindow`, `Overlay`, `Label`, `Button`). The `Core GTK 4` palette also includes non-widget top-level sibling objects (`GtkSizeGroup`, `GtkAdjustment`, `GtkTextBuffer`).
 - Enables domain-specific property editors (PV names, Macros, Color Sequences, `.sym`/`.plot` asset pickers, `HideSwitch`/`MenuButton` target pickers) that generic RAD tools cannot provide.
 - Editor (`src/gtkdm/editor/widgets/table.py`) and Strip Chart (`src/gtkdm/gui.py` / `ChartConfigTable`) intentionally keep separate focused `Gtk.ColumnView` table implementations rather than sharing a generic table abstraction.

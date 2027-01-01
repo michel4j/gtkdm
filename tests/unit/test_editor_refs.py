@@ -813,6 +813,29 @@ class TestIncomingReferenceIntegrity(unittest.TestCase):
         stack.push(name_cmd2)
         self.assertFalse(name_cmd2.refs_affected)
 
+    def test_set_id_command_rename_unreferenced_onto_dangling_target(self) -> None:
+        """Renaming an already-named unreferenced item onto a dangling ref target sets ``refs_affected``."""
+        doc = Document.new_empty(child_class='GtkBox')
+        box = doc.root.children[0]
+        item = doc.add_child(box.uuid, 'GtkEntry', obj_id='unreferenced_old')
+        lbl = doc.add_child(box.uuid, 'GtkLabel', properties={'mnemonic-widget': 'dangling_target'})
+        stack = CommandStack()
+
+        cmd = SetIdCommand(doc, item.uuid, 'dangling_target')
+        stack.push(cmd)
+        self.assertTrue(cmd.refs_affected)
+        self.assertEqual(item.id, 'dangling_target')
+        self.assertEqual(lbl.properties['mnemonic-widget'], 'dangling_target')
+
+        stack.undo()
+        self.assertEqual(item.id, 'unreferenced_old')
+        self.assertEqual(lbl.properties['mnemonic-widget'], 'dangling_target')
+
+        stack.redo()
+        self.assertEqual(item.id, 'dangling_target')
+        self.assertTrue(cmd.refs_affected)
+        self.assertEqual(lbl.properties['mnemonic-widget'], 'dangling_target')
+
     def test_remove_widget_command_prunes_and_restores_subtree_refs(self) -> None:
         """``RemoveWidgetCommand`` prunes refs to all IDs in removed subtree and restores on undo."""
         doc = Document.new_empty(child_class='GtkBox')

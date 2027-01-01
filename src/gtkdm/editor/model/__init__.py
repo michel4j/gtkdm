@@ -22,6 +22,7 @@ from gtkdm.editor.model.refs import (
     MULTI_ID_REF_PROPERTIES,
     SINGLE_ID_REF_PROPERTIES,
     WIDGET_REF_PROPERTIES,
+    _dedup_preserve_order,
     clone_subtree,
     resolve_ids_and_remap,
 )
@@ -112,19 +113,6 @@ EDITOR_CSS_CLASSES: frozenset[str] = frozenset({
     EMPTY_NOTEBOOK_CSS_CLASS,
     REF_HOVER_CSS_CLASS,
 })
-
-
-def _normalize_widget_ids(widget_ids: Sequence[str]) -> list[str]:
-    """Strip whitespace, drop empties, and deduplicate widget IDs preserving first-seen order."""
-    normalized: list[str] = []
-    seen: set[str] = set()
-    for raw in widget_ids:
-        token = str(raw).strip()
-        if not token or token in seen:
-            continue
-        seen.add(token)
-        normalized.append(token)
-    return normalized
 
 
 def normalize_styles(styles: Sequence[str]) -> list[str]:
@@ -556,7 +544,7 @@ def _parse_object_element(
                 wname = widget_el.get('name')
                 if wname is not None:
                     raw_ids.append(wname)
-            item.size_group_widgets = _normalize_widget_ids(raw_ids)
+            item.size_group_widgets = _dedup_preserve_order(raw_ids)
 
     return item
 
@@ -799,7 +787,7 @@ def _emit_item_xml(
     # 1b. Canonical <widgets> block (GtkSizeGroup), emitted immediately after <property>
     if item.size_group_widgets:
         if mode is _XmlEmitMode.CANONICAL:
-            emitted_widget_ids = _normalize_widget_ids(item.size_group_widgets)
+            emitted_widget_ids = _dedup_preserve_order(item.size_group_widgets)
         else:
             emitted_widget_ids = []
             seen_mapped: set[str] = set()
@@ -1519,6 +1507,21 @@ class Document:
             return False
         return _has_container_capacity(item)
 
+    def validate_id(self, new_id: str, *, exclude_item: Item | None = None) -> None:
+        """Validate XML ``id`` format and uniqueness without mutating the document.
+
+        :param new_id: Candidate XML ``id`` (empty string is always valid).
+        :param exclude_item: Optional item allowed to already hold ``new_id``.
+        :raises ValueError: If ``new_id`` contains whitespace or commas, or is already used by another item.
+        """
+        if not new_id:
+            return
+        if any(ch.isspace() for ch in new_id) or ',' in new_id:
+            raise ValueError(f'Invalid XML id {new_id!r}: whitespace and commas are not allowed')
+        existing = self.get_item_by_id(new_id)
+        if existing is not None and existing is not exclude_item:
+            raise ValueError(f'Duplicate XML id: {new_id!r}')
+
     def set_id(self, item_uuid: str, new_id: str) -> None:
         """Update the user-facing XML ``id`` of ``item_uuid``, enforcing format and uniqueness.
 
@@ -1528,12 +1531,7 @@ class Document:
         :raises ValueError: If ``new_id`` contains whitespace or commas, or is already used by another item.
         """
         item = self._require_item(item_uuid)
-        if new_id:
-            if any(ch.isspace() for ch in new_id) or ',' in new_id:
-                raise ValueError(f'Invalid XML id {new_id!r}: whitespace and commas are not allowed')
-            existing = self.get_item_by_id(new_id)
-            if existing is not None and existing is not item:
-                raise ValueError(f'Duplicate XML id: {new_id!r}')
+        self.validate_id(new_id, exclude_item=item)
         item.id = new_id
 
     def set_size_group_widgets(self, item_uuid: str, widget_ids: Sequence[str]) -> list[str]:
@@ -1548,7 +1546,7 @@ class Document:
         :raises KeyError: If ``item_uuid`` is not registered.
         """
         item = self._require_item(item_uuid)
-        normalized = _normalize_widget_ids(widget_ids)
+        normalized = _dedup_preserve_order(widget_ids)
         item.size_group_widgets = normalized
         return list(normalized)
 
