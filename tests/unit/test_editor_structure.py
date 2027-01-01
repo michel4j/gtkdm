@@ -413,8 +413,8 @@ class TestUnwrapContainerCommand(unittest.TestCase):
         self.assertIs(notebook_page_child(p1), c1)
         self.assertIs(notebook_page_child(p2), c2)
 
-    def test_unwrap_preserves_external_xml_id_refs(self) -> None:
-        """Unwrap matches Delete: external property references are not silently rewritten."""
+    def test_unwrap_prunes_refs_to_dropped_container_and_restores_on_undo(self) -> None:
+        """Unwrap prunes incoming refs to the dropped container and restores them on undo."""
         doc = Document.new_empty(child_class='GtkBox')
         box = doc.root.children[0]
         frame = doc.add_child(box.uuid, 'GtkFrame', obj_id='frame_ref')
@@ -423,6 +423,9 @@ class TestUnwrapContainerCommand(unittest.TestCase):
 
         doc.commands.push(UnwrapContainerCommand(doc, frame.uuid))
         self.assertEqual(box.children, [btn, other])
+        self.assertNotIn('mnemonic-widget', other.properties)
+
+        doc.commands.undo()
         self.assertEqual(other.properties['mnemonic-widget'], 'frame_ref')
 
 

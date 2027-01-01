@@ -57,6 +57,7 @@ __all__ = [
     'MULTI_ID_REF_PROPERTIES',
     'PANED_SLOT_NAMES',
     'PlaceholderMode',
+    'REF_HOVER_CSS_CLASS',
     'ROOT_WIDGET_CSS_CLASS',
     'ROOT_WINDOW_CSS_CLASS',
     'SCHEMA_LIB',
@@ -89,6 +90,7 @@ DESIGN_LAYOUT_CSS_CLASS: str = 'design-layout'
 DESIGN_PLACEHOLDER_CSS_CLASS: str = 'design-placeholder'
 DESIGN_PLACEHOLDER_CLASS: str = 'DesignPlaceholder'
 EMPTY_NOTEBOOK_CSS_CLASS: str = 'design-empty-notebook'
+REF_HOVER_CSS_CLASS: str = 'design-ref-hover'
 
 DEFAULT_LINEAR_SLOTS: int = 3
 DEFAULT_GRID_ROWS: int = 3
@@ -108,7 +110,21 @@ EDITOR_CSS_CLASSES: frozenset[str] = frozenset({
     DESIGN_LAYOUT_CSS_CLASS,
     DESIGN_PLACEHOLDER_CSS_CLASS,
     EMPTY_NOTEBOOK_CSS_CLASS,
+    REF_HOVER_CSS_CLASS,
 })
+
+
+def _normalize_widget_ids(widget_ids: Sequence[str]) -> list[str]:
+    """Strip whitespace, drop empties, and deduplicate widget IDs preserving first-seen order."""
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for raw in widget_ids:
+        token = str(raw).strip()
+        if not token or token in seen:
+            continue
+        seen.add(token)
+        normalized.append(token)
+    return normalized
 
 
 def normalize_styles(styles: Sequence[str]) -> list[str]:
@@ -534,6 +550,13 @@ def _parse_object_element(
                     item.styles.append(cls_name)
         elif sub.tag == 'signal':
             item.signals.append(dict(sub.attrib))
+        elif sub.tag == 'widgets':
+            raw_ids: list[str] = list(item.size_group_widgets)
+            for widget_el in sub.findall('./widget'):
+                wname = widget_el.get('name')
+                if wname is not None:
+                    raw_ids.append(wname)
+            item.size_group_widgets = _normalize_widget_ids(raw_ids)
 
     return item
 
@@ -554,6 +577,8 @@ def _emit_children_xml(
     skip_named: bool = False,
     doc: Document | None = None,
     canvas_id_map: dict[str, str] | None = None,
+    id_to_item: dict[str, Item] | None = None,
+    is_widget: Callable[[str], bool] | None = None,
 ) -> None:
     """Serialize ``children`` under ``obj_el`` preserving property/child wrapper tags."""
     for child in children:
@@ -565,7 +590,15 @@ def _emit_children_xml(
         else:
             wrapper_attrs = {'type': child.child_name} if child.child_name else {}
             wrapper_el = ElementTree.SubElement(obj_el, 'child', wrapper_attrs)
-        _emit_item_xml(wrapper_el, child, mode=mode, doc=doc, canvas_id_map=canvas_id_map)
+        _emit_item_xml(
+            wrapper_el,
+            child,
+            mode=mode,
+            doc=doc,
+            canvas_id_map=canvas_id_map,
+            id_to_item=id_to_item,
+            is_widget=is_widget,
+        )
 
 
 def _emit_placeholder_xml(
@@ -695,6 +728,8 @@ def _emit_canvas_root_xml(
     *,
     doc: Document | None = None,
     canvas_id_map: dict[str, str] | None = None,
+    id_to_item: dict[str, Item] | None = None,
+    is_widget: Callable[[str], bool] | None = None,
 ) -> None:
     """Serialize :attr:`Document.root` as a mimic canvas root without mutating ``item``."""
     obj_el = ElementTree.SubElement(parent_el, 'object', {'class': root_class, 'id': item.uuid})
@@ -708,6 +743,8 @@ def _emit_canvas_root_xml(
         skip_named=True,
         doc=doc,
         canvas_id_map=canvas_id_map,
+        id_to_item=id_to_item,
+        is_widget=is_widget,
     )
     _emit_container_placeholders_xml(obj_el, item, doc)
 
@@ -719,6 +756,8 @@ def _emit_item_xml(
     mode: _XmlEmitMode = _XmlEmitMode.CANONICAL,
     doc: Document | None = None,
     canvas_id_map: dict[str, str] | None = None,
+    id_to_item: dict[str, Item] | None = None,
+    is_widget: Callable[[str], bool] | None = None,
 ) -> None:
     """Serialize ``item`` under ``parent_el`` in canonical XML order."""
     if mode is _XmlEmitMode.CANVAS_DESCENDANT:
@@ -734,26 +773,73 @@ def _emit_item_xml(
 
     # 1. Scalar <property> elements
     for prop_name, value in item.properties.items():
+        if (
+            mode is not _XmlEmitMode.CANONICAL
+            and canvas_id_map is not None
+            and prop_name.replace('_', '-') in SINGLE_ID_REF_PROPERTIES
+        ):
+            ref = value.strip()
+            if not ref or (item.id and ref == item.id) or ref not in canvas_id_map:
+                continue
+            prop_attrs = {'name': prop_name}
+            extra = item.property_attrs.get(prop_name)
+            if extra:
+                prop_attrs.update(extra)
+            prop_el = ElementTree.SubElement(obj_el, 'property', prop_attrs)
+            prop_el.text = canvas_id_map[ref]
+            continue
+
         prop_attrs = {'name': prop_name}
         extra = item.property_attrs.get(prop_name)
         if extra:
             prop_attrs.update(extra)
         prop_el = ElementTree.SubElement(obj_el, 'property', prop_attrs)
-        if (
-            canvas_id_map
-            and mode is not _XmlEmitMode.CANONICAL
-            and prop_name.replace('_', '-') in SINGLE_ID_REF_PROPERTIES
-        ):
-            ref = value.strip()
-            prop_el.text = canvas_id_map.get(ref, value)
+        prop_el.text = value
+
+    # 1b. Canonical <widgets> block (GtkSizeGroup), emitted immediately after <property>
+    if item.size_group_widgets:
+        if mode is _XmlEmitMode.CANONICAL:
+            emitted_widget_ids = _normalize_widget_ids(item.size_group_widgets)
         else:
-            prop_el.text = value
+            emitted_widget_ids = []
+            seen_mapped: set[str] = set()
+            for raw_wid in item.size_group_widgets:
+                ref = str(raw_wid).strip()
+                if not ref:
+                    continue
+                if item.id and ref == item.id:
+                    continue
+                if canvas_id_map is not None:
+                    if ref not in canvas_id_map:
+                        continue
+                    if is_widget is not None and id_to_item is not None:
+                        target_item = id_to_item.get(ref)
+                        if target_item is not None and not is_widget(target_item.object_class):
+                            continue
+                    mapped = canvas_id_map[ref]
+                else:
+                    mapped = ref
+                if mapped not in seen_mapped:
+                    seen_mapped.add(mapped)
+                    emitted_widget_ids.append(mapped)
+        if emitted_widget_ids:
+            widgets_el = ElementTree.SubElement(obj_el, 'widgets')
+            for wid in emitted_widget_ids:
+                ElementTree.SubElement(widgets_el, 'widget', {'name': wid})
 
     # 2. <style> and 3. <layout>
     _emit_style_and_layout_xml(obj_el, item)
 
     # 4. Children in item.children order
-    _emit_children_xml(obj_el, item.children, mode=mode, doc=doc, canvas_id_map=canvas_id_map)
+    _emit_children_xml(
+        obj_el,
+        item.children,
+        mode=mode,
+        doc=doc,
+        canvas_id_map=canvas_id_map,
+        id_to_item=id_to_item,
+        is_widget=is_widget,
+    )
 
     # 4b. Editor-only placeholders (canvas projection only, never canonical export)
     if mode is not _XmlEmitMode.CANONICAL:
@@ -808,6 +894,7 @@ class Item:
     :param layout: ``<layout><property>`` key-value entries.
     :param styles: CSS style class names from ``<style><class>``.
     :param signals: Raw ``<signal>`` attribute dicts preserved on save.
+    :param size_group_widgets: Ordered member widget XML IDs from ``GtkSizeGroup`` ``<widgets>``.
     :param children: Ordered list of child :class:`Item` nodes.
     """
 
@@ -822,6 +909,7 @@ class Item:
     layout: dict[str, str] = field(default_factory=dict)
     styles: list[str] = field(default_factory=list)
     signals: list[dict[str, str]] = field(default_factory=list)
+    size_group_widgets: list[str] = field(default_factory=list)
     children: list[Item] = field(default_factory=list)
 
 
@@ -1432,19 +1520,37 @@ class Document:
         return _has_container_capacity(item)
 
     def set_id(self, item_uuid: str, new_id: str) -> None:
-        """Update the user-facing XML ``id`` of ``item_uuid``, enforcing non-empty uniqueness.
+        """Update the user-facing XML ``id`` of ``item_uuid``, enforcing format and uniqueness.
 
         :param item_uuid: Target item's internal UUID.
         :param new_id: New XML ``id`` (empty string clears the ID).
         :raises KeyError: If ``item_uuid`` is not registered.
-        :raises ValueError: If ``new_id`` is non-empty and already used by another item.
+        :raises ValueError: If ``new_id`` contains whitespace or commas, or is already used by another item.
         """
         item = self._require_item(item_uuid)
         if new_id:
+            if any(ch.isspace() for ch in new_id) or ',' in new_id:
+                raise ValueError(f'Invalid XML id {new_id!r}: whitespace and commas are not allowed')
             existing = self.get_item_by_id(new_id)
             if existing is not None and existing is not item:
                 raise ValueError(f'Duplicate XML id: {new_id!r}')
         item.id = new_id
+
+    def set_size_group_widgets(self, item_uuid: str, widget_ids: Sequence[str]) -> list[str]:
+        """Replace ``size_group_widgets`` on ``item_uuid`` with a normalized ordered list.
+
+        Strips whitespace per token, drops empty strings, and deduplicates while preserving
+        first-seen order.
+
+        :param item_uuid: Target item's internal UUID.
+        :param widget_ids: Incoming member widget XML ``id`` strings.
+        :returns: Normalized copy stored on ``item.size_group_widgets``.
+        :raises KeyError: If ``item_uuid`` is not registered.
+        """
+        item = self._require_item(item_uuid)
+        normalized = _normalize_widget_ids(widget_ids)
+        item.size_group_widgets = normalized
+        return list(normalized)
 
     def set_styles(self, item_uuid: str, styles: Sequence[str]) -> list[str]:
         """Replace the CSS style classes of ``item_uuid`` with a normalized list.
@@ -1975,29 +2081,61 @@ class Document:
         """
         return _format_xml_tree(self.to_xml())
 
-    def to_canvas_xml(self, root_class: str) -> str:
+    def to_canvas_xml(
+        self,
+        root_class: str,
+        *,
+        is_widget: Callable[[str], bool] | None = None,
+    ) -> str:
         """Export side-effect-free XML tailored for ``Gtk.Builder`` design-canvas preview.
 
         Substitutes :attr:`root`'s class with ``root_class``, emits ``type_name`` as the only
         root property, strips named children on :attr:`root`, assigns UUIDs to :attr:`root` and
         its descendants, retains sibling top-level objects with ``id=item.id or item.uuid``,
-        and omits all ``<signal>`` elements without mutating this document.
+        omits dangling/self single-ID references, filters ``<widgets>`` entries that are
+        dangling, self-referential, or non-widget (when ``is_widget`` is supplied), and omits
+        all ``<signal>`` elements without mutating this document.
 
         :param root_class: Mimic GType class name for the preview root (e.g. ``'MimicGtkWindow'``).
+        :param is_widget: Optional predicate returning ``True`` when a class name derives from ``GtkWidget``.
         :returns: Canvas-ready XML string.
         """
         interface = _build_interface_element(self.requires)
         primary_root = self.root
-        canvas_id_map = {
-            node.id: node.uuid
-            for node in self._iter_subtree(primary_root)
-            if node.id
-        }
+        valid_canvas_ids: dict[str, str] = {}
+        id_to_item: dict[str, Item] = {}
         for obj in self.objects:
             if obj is primary_root:
-                _emit_canvas_root_xml(interface, obj, root_class, doc=self, canvas_id_map=canvas_id_map)
+                for node in self._iter_subtree(obj):
+                    if node.id:
+                        valid_canvas_ids[node.id] = node.uuid
+                        id_to_item[node.id] = node
             else:
-                _emit_item_xml(interface, obj, mode=_XmlEmitMode.CANVAS_SIBLING, doc=self, canvas_id_map=canvas_id_map)
+                for node in self._iter_subtree(obj):
+                    if node.id:
+                        valid_canvas_ids[node.id] = node.id
+                        id_to_item[node.id] = node
+        for obj in self.objects:
+            if obj is primary_root:
+                _emit_canvas_root_xml(
+                    interface,
+                    obj,
+                    root_class,
+                    doc=self,
+                    canvas_id_map=valid_canvas_ids,
+                    id_to_item=id_to_item,
+                    is_widget=is_widget,
+                )
+            else:
+                _emit_item_xml(
+                    interface,
+                    obj,
+                    mode=_XmlEmitMode.CANVAS_SIBLING,
+                    doc=self,
+                    canvas_id_map=valid_canvas_ids,
+                    id_to_item=id_to_item,
+                    is_widget=is_widget,
+                )
 
         tree = ElementTree.ElementTree(interface)
         ElementTree.indent(tree, space='  ')

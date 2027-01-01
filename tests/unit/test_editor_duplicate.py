@@ -166,7 +166,7 @@ class TestRefsModule(unittest.TestCase):
         self.assertEqual(label.signals[0]['object'], 'entry_3')
         self.assertEqual(label.signals[1]['object'], 'ext_missing')
 
-        # clear_dangling_external=True clears dangling single-ID refs, leaves widgets & signals alone
+        # clear_dangling_external=True clears dangling single-ID and multi-ID refs, leaves signals alone
         label2 = Item(
             uuid='__l2',
             object_class='GtkLabel',
@@ -183,7 +183,7 @@ class TestRefsModule(unittest.TestCase):
         self.assertEqual(label2.properties['adjustment'], 'ext_ok')
         self.assertNotIn('hadjustment', label2.properties)
         self.assertNotIn('hadjustment', label2.property_attrs)
-        self.assertEqual(label2.properties['widgets'], 'ext_missing, ext_ok')
+        self.assertEqual(label2.properties['widgets'], 'ext_ok')
         self.assertEqual(label2.signals[0]['object'], 'ext_missing')
 
     def test_resolve_ids_skips_ids_already_assigned_within_subtree(self) -> None:
