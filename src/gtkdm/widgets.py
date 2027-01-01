@@ -765,11 +765,11 @@ class TextPanel(FontMixin, Gtk.Box):
     bold = GObject.Property(type=bool, default=False, nick='Bold Font')
 
     def __init__(self, *args, channel_factory=None, scheduler=None, **kwargs):
-        kwargs.setdefault('orientation', Gtk.Orientation.VERTICAL)
         super().__init__(*args, **kwargs)
         self._channel_factory = channel_factory
         self._scheduler = scheduler
         self.add_css_class('text-panel')
+        self.set_property('orientation', Gtk.Orientation.VERTICAL)
         self.desc_label = Gtk.Label(label='<descr>', xalign=0.0, hexpand=True)
         self.value_label = Gtk.Label(label='<value>', hexpand=True, vexpand=True)
         self.append(self.desc_label)
