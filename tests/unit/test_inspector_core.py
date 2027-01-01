@@ -193,7 +193,8 @@ class TestPropertyClassification(unittest.TestCase):
             (('css-classes', 'GParamBoxed', 'GStrv', 'GtkWidget'), PropertyKind.CSS_CLASSES),
             (('icon-name', 'GParamString', 'gchararray', 'GtkButton'), PropertyKind.ICON),
             (('channel', 'GParamString', 'gchararray', 'TextMonitor'), PropertyKind.PV),
-            (('tgt-channel', 'GParamString', 'gchararray', 'ScaleControl'), PropertyKind.PV),
+            (('target-channel', 'GParamString', 'gchararray', 'TextEntryMonitor'), PropertyKind.PV),
+            (('feedback-channel', 'GParamString', 'gchararray', 'TextEntryMonitor'), PropertyKind.PV),
             (('macros', 'GParamString', 'gchararray', 'DisplayButton'), PropertyKind.MACRO),
             (('colors', 'GParamString', 'gchararray', 'Indicator'), PropertyKind.COLOR_SEQ),
             (('display', 'GParamString', 'gchararray', 'DisplayButton'), PropertyKind.ASSET),
@@ -228,6 +229,12 @@ class TestPropertyClassification(unittest.TestCase):
             self.assertTrue(is_excluded_property(prop, 'GParamObject'))
         # DisplayButton::display is GParamString (an asset path), NOT excluded!
         self.assertFalse(is_excluded_property('display', 'GParamString'))
+        # Legacy PV property names are no longer classified as PV properties.
+        for legacy in ('tgt-channel', 'fbk-channel'):
+            self.assertNotEqual(
+                classify_property(legacy, 'GParamString', 'gchararray', 'TextEntryMonitor'),
+                PropertyKind.PV,
+            )
 
 
 class TestXmlSerialization(unittest.TestCase):

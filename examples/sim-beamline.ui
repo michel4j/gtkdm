@@ -1,7 +1,7 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='utf-8'?>
 <interface>
   <requires lib="gtk" version="4.0" />
-  <requires lib="gtkdm" version="2.0" />
+  <requires lib="gtkdm" version="3.0" />
   <object class="GtkWindow">
     <property name="title">Simulated Beamline (SIM1)</property>
     <property name="default-width">536</property>
@@ -349,7 +349,7 @@
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:EIG:cam1:PhotonEnergy_RBV</property>
                                 <property name="monospace">True</property>
-                                <property name="prec">1</property>
+                                <property name="precision">1</property>
                                 <property name="xalign">0</property>
                                 <layout>
                                   <property name="column">5</property>
@@ -379,7 +379,7 @@
                                   <object class="TextMonitor">
                                     <property name="channel">SIM1:EIG:cam1:Temp0_RBV</property>
                                     <property name="monospace">True</property>
-                                    <property name="prec">1</property>
+                                    <property name="precision">1</property>
                                   </object>
                                 </child>
                                 <child>
@@ -391,7 +391,7 @@
                                   <object class="TextMonitor">
                                     <property name="channel">SIM1:EIG:cam1:Humid0_RBV</property>
                                     <property name="monospace">True</property>
-                                    <property name="prec">1</property>
+                                    <property name="precision">1</property>
                                   </object>
                                 </child>
                               </object>
@@ -411,7 +411,7 @@
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:EIG:cam1:AcquireTime_RBV</property>
                                 <property name="monospace">True</property>
-                                <property name="prec">4</property>
+                                <property name="precision">4</property>
                                 <property name="xalign">0</property>
                                 <layout>
                                   <property name="column">3</property>
@@ -571,9 +571,9 @@
                             </child>
                             <child>
                               <object class="TextEntryMonitor">
-                                <property name="fbk-channel">SIM1:scaler1.T</property>
-                                <property name="prec">2</property>
-                                <property name="tgt-channel">SIM1:scaler1.TP</property>
+                                <property name="feedback-channel">SIM1:scaler1.T</property>
+                                <property name="precision">2</property>
+                                <property name="target-channel">SIM1:scaler1.TP</property>
                                 <property name="xalign">1</property>
                                 <layout>
                                   <property name="column">1</property>
@@ -605,7 +605,7 @@
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:scaler1.S1</property>
                                 <property name="monospace">True</property>
-                                <property name="prec">0</property>
+                                <property name="precision">0</property>
                                 <style>
                                   <class name="dark" />
                                 </style>
@@ -629,7 +629,7 @@
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:scaler1.S2</property>
                                 <property name="monospace">True</property>
-                                <property name="prec">0</property>
+                                <property name="precision">0</property>
                                 <style>
                                   <class name="dark" />
                                 </style>
@@ -653,7 +653,7 @@
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:scaler1.S3</property>
                                 <property name="monospace">True</property>
-                                <property name="prec">0</property>
+                                <property name="precision">0</property>
                                 <style>
                                   <class name="dark" />
                                 </style>
@@ -677,7 +677,7 @@
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:scaler1.S4</property>
                                 <property name="monospace">True</property>
-                                <property name="prec">0</property>
+                                <property name="precision">0</property>
                                 <style>
                                   <class name="dark" />
                                 </style>
@@ -701,7 +701,7 @@
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:scaler1.S5</property>
                                 <property name="monospace">True</property>
-                                <property name="prec">0</property>
+                                <property name="precision">0</property>
                                 <style>
                                   <class name="dark" />
                                 </style>
@@ -725,7 +725,7 @@
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:scaler1.S6</property>
                                 <property name="monospace">True</property>
-                                <property name="prec">0</property>
+                                <property name="precision">0</property>
                                 <style>
                                   <class name="dark" />
                                 </style>
@@ -789,9 +789,9 @@
                             </child>
                             <child>
                               <object class="TextEntryMonitor">
-                                <property name="fbk-channel">SIM1:epid1.CVAL</property>
-                                <property name="prec">4</property>
-                                <property name="tgt-channel">SIM1:epid1.VAL</property>
+                                <property name="feedback-channel">SIM1:epid1.CVAL</property>
+                                <property name="precision">4</property>
+                                <property name="target-channel">SIM1:epid1.VAL</property>
                                 <property name="xalign">1</property>
                                 <layout>
                                   <property name="column">1</property>
@@ -813,7 +813,7 @@
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:epid1.ERR</property>
                                 <property name="monospace">True</property>
-                                <property name="prec">4</property>
+                                <property name="precision">4</property>
                                 <layout>
                                   <property name="column">1</property>
                                   <property name="row">2</property>
@@ -834,7 +834,7 @@
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:epid1.OVAL</property>
                                 <property name="monospace">True</property>
-                                <property name="prec">4</property>
+                                <property name="precision">4</property>
                                 <layout>
                                   <property name="column">1</property>
                                   <property name="row">3</property>
@@ -854,7 +854,7 @@
                             <child>
                               <object class="TextControl">
                                 <property name="channel">SIM1:epid1.KP</property>
-                                <property name="prec">4</property>
+                                <property name="precision">4</property>
                                 <property name="xalign">1</property>
                                 <layout>
                                   <property name="column">1</property>
@@ -875,7 +875,7 @@
                             <child>
                               <object class="TextControl">
                                 <property name="channel">SIM1:epid1.KI</property>
-                                <property name="prec">4</property>
+                                <property name="precision">4</property>
                                 <property name="xalign">1</property>
                                 <layout>
                                   <property name="column">1</property>
@@ -896,7 +896,7 @@
                             <child>
                               <object class="TextControl">
                                 <property name="channel">SIM1:epid1.KD</property>
-                                <property name="prec">4</property>
+                                <property name="precision">4</property>
                                 <property name="xalign">1</property>
                                 <layout>
                                   <property name="column">1</property>
@@ -1021,7 +1021,7 @@
                             <child>
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:CA_CLNT_CNT</property>
-                                <property name="prec">0</property>
+                                <property name="precision">0</property>
                               </object>
                             </child>
                             <child>
@@ -1032,7 +1032,7 @@
                             <child>
                               <object class="TextMonitor">
                                 <property name="channel">SIM1:CA_CONN_CNT</property>
-                                <property name="prec">0</property>
+                                <property name="precision">0</property>
                               </object>
                             </child>
                           </object>

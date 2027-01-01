@@ -78,7 +78,7 @@ class TestSinglePVControls(GtkTestCase):
         sched = FakeScheduler()
         ctrl = TextControl(
             channel='DEV:TXT',
-            prec=2,
+            precision=2,
             restore=True,
             channel_factory=factory,
             scheduler=sched,
@@ -258,10 +258,10 @@ class TestMultiPVControls(GtkTestCase):
         sched = FakeScheduler()
         copied: list[str] = []
         ctrl = TextEntryMonitor(
-            tgt_channel='DEV:SP',
-            fbk_channel='DEV:RBV',
+            target_channel='DEV:SP',
+            feedback_channel='DEV:RBV',
             alarm=True,
-            prec=1,
+            precision=1,
             show_units=True,
             channel_factory=factory,
             scheduler=sched,
@@ -399,7 +399,7 @@ class TestControlSmokeMatrix(GtkTestCase):
             CheckControl,
         ]
         multi_specs = [
-            (TextEntryMonitor, {'tgt_channel': 'DEV:TEM_SP', 'fbk_channel': 'DEV:TEM_RBV'}),
+            (TextEntryMonitor, {'target_channel': 'DEV:TEM_SP', 'feedback_channel': 'DEV:TEM_RBV'}),
             (
                 OnOffButton,
                 {'state_channel': 'DEV:OB_ST', 'on_channel': 'DEV:OB_ON', 'off_channel': 'DEV:OB_OFF'},

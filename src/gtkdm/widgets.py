@@ -678,8 +678,8 @@ class TextMonitor(FontMixin, Adw.Bin):
     colors = GObject.Property(type=str, default="", nick='Value Colors')
     xalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=1.0, nick='X-Alignment')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
-    prec = GObject.Property(type=int, default=-1, minimum=-1, maximum=10, nick='Precision')
-    sci = GObject.Property(type=bool, default=False, nick='Sci. Format')
+    precision = GObject.Property(type=int, default=-1, minimum=-1, maximum=10, nick='Precision')
+    scientific = GObject.Property(type=bool, default=False, nick='Sci. Format')
     show_units = GObject.Property(type=bool, default=True, nick='Show Units')
 
     font_size = GObject.Property(type=int, minimum=-3, maximum=3, default=0, nick='Font Size')
@@ -723,8 +723,8 @@ class TextMonitor(FontMixin, Adw.Bin):
         color = self.palette[value] if self.colors else None
         text = self.binding.format_value(
             value,
-            prec=self.prec,
-            sci=self.sci,
+            precision=self.precision,
+            scientific=self.scientific,
             show_units=bool(self.show_units),
             color=color,
             markup=True,
@@ -756,8 +756,8 @@ class TextPanel(FontMixin, Gtk.Box):
     colors = GObject.Property(type=str, default="", nick='Value Colors')
     xalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=0.5, nick='X-Alignment')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
-    prec = GObject.Property(type=int, default=-1, minimum=-1, maximum=10, nick='Precision')
-    sci = GObject.Property(type=bool, default=False, nick='Sci. Format')
+    precision = GObject.Property(type=int, default=-1, minimum=-1, maximum=10, nick='Precision')
+    scientific = GObject.Property(type=bool, default=False, nick='Sci. Format')
     show_units = GObject.Property(type=bool, default=True, nick='Show Units')
 
     font_size = GObject.Property(type=int, minimum=-3, maximum=3, default=0, nick='Font Size')
@@ -814,8 +814,8 @@ class TextPanel(FontMixin, Gtk.Box):
         color = self.palette[value] if self.colors else None
         text = self.binding.format_value(
             value,
-            prec=self.prec,
-            sci=self.sci,
+            precision=self.precision,
+            scientific=self.scientific,
             show_units=bool(self.show_units),
             color=color,
             markup=True,
@@ -1335,8 +1335,8 @@ class TextControl(Adw.Bin):
     xalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=0.5, nick='X-Alignment')
     editable = GObject.Property(type=bool, default=True, nick='Editable')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
-    prec = GObject.Property(type=int, default=-1, minimum=-1, maximum=10, nick='Precision')
-    sci = GObject.Property(type=bool, default=False, nick='Sci. Format')
+    precision = GObject.Property(type=int, default=-1, minimum=-1, maximum=10, nick='Precision')
+    scientific = GObject.Property(type=bool, default=False, nick='Sci. Format')
     restore = GObject.Property(type=bool, default=True, nick='Restore Value')
 
     def __init__(self, *args, channel_factory=None, scheduler=None, **kwargs):
@@ -1403,8 +1403,8 @@ class TextControl(Adw.Bin):
             self.entry.set_text(
                 self.binding.format_value(
                     value,
-                    prec=self.prec,
-                    sci=self.sci,
+                    precision=self.precision,
+                    scientific=self.scientific,
                     show_units=False,
                 )
             )
@@ -1416,13 +1416,13 @@ class TextControl(Adw.Bin):
 
 class TextEntryMonitor(Gtk.Box):
     __gtype_name__ = 'TextEntryMonitor'
-    tgt_channel = GObject.Property(type=str, default='', nick='Target PV')
-    fbk_channel = GObject.Property(type=str, default='', nick='Feedback PV')
+    target_channel = GObject.Property(type=str, default='', nick='Target PV')
+    feedback_channel = GObject.Property(type=str, default='', nick='Feedback PV')
     colors = GObject.Property(type=str, default="", nick='Value Colors')
     xalign = GObject.Property(type=float, minimum=0.0, maximum=1.0, default=0.5, nick='X-Alignment')
     alarm = GObject.Property(type=bool, default=False, nick='Alarm Sensitive')
-    prec = GObject.Property(type=int, default=-1, minimum=-1, maximum=10, nick='Precision')
-    sci = GObject.Property(type=bool, default=False, nick='Sci. Format')
+    precision = GObject.Property(type=int, default=-1, minimum=-1, maximum=10, nick='Precision')
+    scientific = GObject.Property(type=bool, default=False, nick='Sci. Format')
     restore = GObject.Property(type=bool, default=True, nick='Restore Value')
     show_units = GObject.Property(type=bool, default=True, nick='Show Units')
 
@@ -1470,14 +1470,14 @@ class TextEntryMonitor(Gtk.Box):
         self.entries['feedback'].queue_draw()
 
     def on_realize(self, obj):
-        if not self.tgt_channel:
+        if not self.target_channel:
             return
-        fbk = self.fbk_channel or self.tgt_channel
+        fbk = self.feedback_channel or self.target_channel
         if self.binding is not None:
             self.binding.close()
         throttle = int(UPDATE_INTERVAL * 1000)
         self.binding = MultiPVBinding(
-            {'target': self.tgt_channel, 'feedback': fbk},
+            {'target': self.target_channel, 'feedback': fbk},
             primary_role='target',
             channel_factory=self._channel_factory,
             scheduler=self._scheduler,
@@ -1501,7 +1501,7 @@ class TextEntryMonitor(Gtk.Box):
             is_control=True,
             alarm_enabled=False,
             tooltip_targets=[
-                (self.entries['target'], self.tgt_channel),
+                (self.entries['target'], self.target_channel),
                 (self.entries['feedback'], fbk),
             ],
             copy_text=self._copy_text,
@@ -1529,8 +1529,8 @@ class TextEntryMonitor(Gtk.Box):
             ch.metadata,
             is_active=ch.is_active(),
             char_value=ch.char_value,
-            prec=self.prec,
-            sci=self.sci,
+            precision=self.precision,
+            scientific=self.scientific,
             show_units=show_units,
         )
         with self.binding.applying_update():

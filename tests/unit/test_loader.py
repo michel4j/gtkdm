@@ -268,6 +268,9 @@ class TestDisplayXmlPreparation(unittest.TestCase):
             '          <object class="TextEntryMonitor" id="tem1">\n'
             '            <property name="can-focus">False</property>\n'
             '            <property name="tgt-channel">{P}:TGT</property>\n'
+            '            <property name="fbk-channel">{P}:FBK</property>\n'
+            '            <property name="prec">2</property>\n'
+            '            <property name="sci">True</property>\n'
             '          </object>\n'
             '        </child>\n'
             '      </object>\n'
@@ -286,9 +289,18 @@ class TestDisplayXmlPreparation(unittest.TestCase):
                 root = ET.fromstring(prepared.xml)
                 self.assertEqual(root.findall('.//property[@name="can-focus"]'), [])
                 self.assertEqual(root.findall('.//property[@name="can_focus"]'), [])
-                tem = root.find('.//object[@id="tem1"]/property[@name="tgt-channel"]')
-                assert tem is not None
-                self.assertEqual(tem.text, 'SIM1:TGT')
+                for old_name in ('tgt-channel', 'fbk-channel', 'prec', 'sci'):
+                    self.assertEqual(root.findall(f'.//object[@id="tem1"]/property[@name="{old_name}"]'), [])
+                tem_target = root.find('.//object[@id="tem1"]/property[@name="target-channel"]')
+                tem_fbk = root.find('.//object[@id="tem1"]/property[@name="feedback-channel"]')
+                tem_prec = root.find('.//object[@id="tem1"]/property[@name="precision"]')
+                tem_sci = root.find('.//object[@id="tem1"]/property[@name="scientific"]')
+                assert tem_target is not None and tem_fbk is not None
+                assert tem_prec is not None and tem_sci is not None
+                self.assertEqual(tem_target.text, 'SIM1:TGT')
+                self.assertEqual(tem_fbk.text, 'SIM1:FBK')
+                self.assertEqual(tem_prec.text, '2')
+                self.assertEqual(tem_sci.text, 'True')
 
 
 if __name__ == '__main__':

@@ -12,7 +12,7 @@ import re
 import xml.etree.ElementTree as ET
 
 SCHEMA_LIB: str = 'gtkdm'
-CURRENT_SCHEMA_VERSION: int = 2
+CURRENT_SCHEMA_VERSION: int = 3
 
 _SCHEMA_VERSION_RE = re.compile(r'^(\d+)\.(\d+)$')
 
@@ -121,6 +121,19 @@ REMOVE: dict[str, dict[str, list[str]] | list[str]] = {
 RENAME: dict[str, dict[str, dict[str, str]]] = {
     'classes': {},
     'properties': {},
+}
+
+V2_TO_V3_PROPERTY_RENAMES: dict[str, dict[str, str]] = {
+    'TextMonitor': {'prec': 'precision', 'sci': 'scientific'},
+    'ArrayMonitor': {'prec': 'precision', 'sci': 'scientific'},
+    'TextPanel': {'prec': 'precision', 'sci': 'scientific'},
+    'TextControl': {'prec': 'precision', 'sci': 'scientific'},
+    'TextEntryMonitor': {
+        'prec': 'precision',
+        'sci': 'scientific',
+        'tgt-channel': 'target-channel',
+        'fbk-channel': 'feedback-channel',
+    },
 }
 
 # GTK 3 properties removed in GTK 4 (keyed by normalized hyphenated name)
@@ -548,10 +561,43 @@ def _migrate_v1_to_v2(tree: ET.ElementTree) -> bool:
     return modified
 
 
+def _migrate_v2_to_v3(tree: ET.ElementTree) -> bool:
+    """Rename obscure numeric and channel properties to explicit canonical names.
+
+    Renames ``prec`` → ``precision`` and ``sci`` → ``scientific`` on
+    ``TextMonitor``, ``ArrayMonitor``, ``TextPanel``, ``TextControl``, and
+    ``TextEntryMonitor``, plus ``tgt-channel`` → ``target-channel`` and
+    ``fbk-channel`` → ``feedback-channel`` on ``TextEntryMonitor``. When the
+    new property is already present on the same ``<object>``, the existing new
+    property wins and the legacy property is dropped.
+
+    :param tree: Parsed GtkBuilder XML ``ElementTree``.
+    :returns: ``True`` if any property element was renamed or removed.
+    """
+    root = tree.getroot()
+    modified = False
+    for obj in root.iter('object'):
+        renames = V2_TO_V3_PROPERTY_RENAMES.get(obj.get('class', ''))
+        if not renames:
+            continue
+        for prop in list(obj.findall('./property')):
+            norm_name = _norm(prop.get('name', ''))
+            new_name = renames.get(norm_name)
+            if new_name is None:
+                continue
+            if _get_prop(obj, new_name) is not None:
+                obj.remove(prop)
+            else:
+                prop.set('name', new_name)
+            modified = True
+    return modified
+
+
 # Ordered step migrations: key ``v`` migrates schema version ``v`` -> ``v + 1``.
 SCHEMA_MIGRATIONS: dict[int, Callable[[ET.ElementTree], bool]] = {
     0: _migrate_v0_to_v1,
     1: _migrate_v1_to_v2,
+    2: _migrate_v2_to_v3,
 }
 
 

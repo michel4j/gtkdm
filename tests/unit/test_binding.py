@@ -96,18 +96,18 @@ class TestBindingHelpers(unittest.TestCase):
                 coerce_value(bad, ChannelMetadata(data_type='short'))
 
     def test_format_value_units_precision_enum_and_pango_escape(self) -> None:
-        """format_value honors is_active, show_units, precision, sci, enum, and Pango escape."""
+        """format_value honors is_active, show_units, precision, scientific, enum, and Pango escape."""
         # Disconnected
         self.assertEqual(
             format_value(1.23, ChannelMetadata(data_type='float'), is_active=False),
             '⚠',
         )
 
-        # Float with precision, sci, show_units toggle, and None guard
+        # Float with precision, scientific, show_units toggle, and None guard
         fmeta = ChannelMetadata(data_type='double', units='mA', precision=2)
         self.assertEqual(format_value(1.234, fmeta, show_units=False), '1.23')
         self.assertEqual(format_value(1.234, fmeta, show_units=True), '1.23 mA')
-        self.assertEqual(format_value(1234.5, fmeta, prec=1, sci=True), '1.2e+03')
+        self.assertEqual(format_value(1234.5, fmeta, precision=1, scientific=True), '1.2e+03')
         self.assertEqual(format_value(None, fmeta), '')
 
         # Enum lookup + out-of-range fallback

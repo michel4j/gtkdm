@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <interface>
   <requires lib="gtk" version="4.0" />
-  <requires lib="gtkdm" version="2.0" />
+  <requires lib="gtkdm" version="3.0" />
   <object class="GtkWindow">
     <property name="title" translatable="yes">SIM1 Table, Mono &amp; 4-Circle</property>
     <child>
@@ -58,9 +58,9 @@
                     <child>
                       <object class="TextEntryMonitor">
                         <property name="width-request">180</property>
-                        <property name="fbk-channel">SIM1:table1.EX</property>
-                        <property name="tgt-channel">SIM1:table1.X</property>
-                        <property name="prec">3</property>
+                        <property name="feedback-channel">SIM1:table1.EX</property>
+                        <property name="target-channel">SIM1:table1.X</property>
+                        <property name="precision">3</property>
                         <property name="xalign">1</property>
                         <layout>
                           <property name="column">1</property>
@@ -81,9 +81,9 @@
                     <child>
                       <object class="TextEntryMonitor">
                         <property name="width-request">180</property>
-                        <property name="fbk-channel">SIM1:table1.EAX</property>
-                        <property name="tgt-channel">SIM1:table1.AX</property>
-                        <property name="prec">3</property>
+                        <property name="feedback-channel">SIM1:table1.EAX</property>
+                        <property name="target-channel">SIM1:table1.AX</property>
+                        <property name="precision">3</property>
                         <property name="xalign">1</property>
                         <layout>
                           <property name="column">3</property>
@@ -116,9 +116,9 @@
                     <child>
                       <object class="TextEntryMonitor">
                         <property name="width-request">180</property>
-                        <property name="fbk-channel">SIM1:table1.EY</property>
-                        <property name="tgt-channel">SIM1:table1.Y</property>
-                        <property name="prec">3</property>
+                        <property name="feedback-channel">SIM1:table1.EY</property>
+                        <property name="target-channel">SIM1:table1.Y</property>
+                        <property name="precision">3</property>
                         <property name="xalign">1</property>
                         <layout>
                           <property name="column">1</property>
@@ -139,9 +139,9 @@
                     <child>
                       <object class="TextEntryMonitor">
                         <property name="width-request">180</property>
-                        <property name="fbk-channel">SIM1:table1.EAY</property>
-                        <property name="tgt-channel">SIM1:table1.AY</property>
-                        <property name="prec">3</property>
+                        <property name="feedback-channel">SIM1:table1.EAY</property>
+                        <property name="target-channel">SIM1:table1.AY</property>
+                        <property name="precision">3</property>
                         <property name="xalign">1</property>
                         <layout>
                           <property name="column">3</property>
@@ -175,9 +175,9 @@
                     <child>
                       <object class="TextEntryMonitor">
                         <property name="width-request">180</property>
-                        <property name="fbk-channel">SIM1:table1.EZ</property>
-                        <property name="tgt-channel">SIM1:table1.Z</property>
-                        <property name="prec">3</property>
+                        <property name="feedback-channel">SIM1:table1.EZ</property>
+                        <property name="target-channel">SIM1:table1.Z</property>
+                        <property name="precision">3</property>
                         <property name="xalign">1</property>
                         <layout>
                           <property name="column">1</property>
@@ -198,9 +198,9 @@
                     <child>
                       <object class="TextEntryMonitor">
                         <property name="width-request">180</property>
-                        <property name="fbk-channel">SIM1:table1.EAZ</property>
-                        <property name="tgt-channel">SIM1:table1.AZ</property>
-                        <property name="prec">3</property>
+                        <property name="feedback-channel">SIM1:table1.EAZ</property>
+                        <property name="target-channel">SIM1:table1.AZ</property>
+                        <property name="precision">3</property>
                         <property name="xalign">1</property>
                         <layout>
                           <property name="column">3</property>

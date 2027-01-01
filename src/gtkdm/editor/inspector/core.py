@@ -68,8 +68,8 @@ BOUNDED_PARAM_TYPES: frozenset[str] = INT_PARAM_TYPES | FLOAT_PARAM_TYPES
 
 PV_PROPERTIES: frozenset[str] = frozenset({
     'channel',
-    'tgt-channel',
-    'fbk-channel',
+    'target-channel',
+    'feedback-channel',
     'state-channel',
     'on-channel',
     'off-channel',

@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <interface>
   <requires lib="gtk" version="4.0" />
-  <requires lib="gtkdm" version="2.0" />
+  <requires lib="gtkdm" version="3.0" />
   <object class="GtkWindow">
     <property name="title">SIM1 Beamline Slits</property>
     <child>
@@ -71,9 +71,9 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="fbk-channel">SIM1:Slit1Ht2.C</property>
-                            <property name="tgt-channel">SIM1:Slit1Hsize</property>
-                            <property name="prec">3</property>
+                            <property name="feedback-channel">SIM1:Slit1Ht2.C</property>
+                            <property name="target-channel">SIM1:Slit1Hsize</property>
+                            <property name="precision">3</property>
                             <property name="xalign">1</property>
                             <property name="width-request">100</property>
                             <property name="height-request">28</property>
@@ -115,9 +115,9 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="fbk-channel">SIM1:Slit1Ht2.D</property>
-                            <property name="tgt-channel">SIM1:Slit1Hcenter</property>
-                            <property name="prec">3</property>
+                            <property name="feedback-channel">SIM1:Slit1Ht2.D</property>
+                            <property name="target-channel">SIM1:Slit1Hcenter</property>
+                            <property name="precision">3</property>
                             <property name="xalign">1</property>
                             <style>
                               <class name="linked" />
@@ -145,9 +145,9 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="fbk-channel">SIM1:Slit1Vt2.C</property>
-                            <property name="tgt-channel">SIM1:Slit1Vsize</property>
-                            <property name="prec">3</property>
+                            <property name="feedback-channel">SIM1:Slit1Vt2.C</property>
+                            <property name="target-channel">SIM1:Slit1Vsize</property>
+                            <property name="precision">3</property>
                             <property name="xalign">1</property>
                             <style>
                               <class name="linked" />
@@ -183,9 +183,9 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="fbk-channel">SIM1:Slit1Vt2.D</property>
-                            <property name="tgt-channel">SIM1:Slit1Vcenter</property>
-                            <property name="prec">3</property>
+                            <property name="feedback-channel">SIM1:Slit1Vt2.D</property>
+                            <property name="target-channel">SIM1:Slit1Vcenter</property>
+                            <property name="precision">3</property>
                             <property name="xalign">1</property>
                             <style>
                               <class name="linked" />
@@ -295,9 +295,9 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="fbk-channel">SIM1:Slit2HtRev.C</property>
-                            <property name="tgt-channel">SIM1:Slit2Hsize</property>
-                            <property name="prec">3</property>
+                            <property name="feedback-channel">SIM1:Slit2HtRev.C</property>
+                            <property name="target-channel">SIM1:Slit2Hsize</property>
+                            <property name="precision">3</property>
                             <property name="xalign">1</property>
                             <property name="height-request">28</property>
                             <style>
@@ -334,9 +334,9 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="fbk-channel">SIM1:Slit2HtRev.D</property>
-                            <property name="tgt-channel">SIM1:Slit2Hcenter</property>
-                            <property name="prec">3</property>
+                            <property name="feedback-channel">SIM1:Slit2HtRev.D</property>
+                            <property name="target-channel">SIM1:Slit2Hcenter</property>
+                            <property name="precision">3</property>
                             <property name="xalign">1</property>
                             <style>
                               <class name="linked" />
@@ -377,9 +377,9 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="fbk-channel">SIM1:Slit2VtRev.C</property>
-                            <property name="tgt-channel">SIM1:Slit2Vsize</property>
-                            <property name="prec">3</property>
+                            <property name="feedback-channel">SIM1:Slit2VtRev.C</property>
+                            <property name="target-channel">SIM1:Slit2Vsize</property>
+                            <property name="precision">3</property>
                             <property name="xalign">1</property>
                             <style>
                               <class name="linked" />
@@ -415,9 +415,9 @@
                         </child>
                         <child>
                           <object class="TextEntryMonitor">
-                            <property name="fbk-channel">SIM1:Slit2VtRev.D</property>
-                            <property name="tgt-channel">SIM1:Slit2Vcenter</property>
-                            <property name="prec">3</property>
+                            <property name="feedback-channel">SIM1:Slit2VtRev.D</property>
+                            <property name="target-channel">SIM1:Slit2Vcenter</property>
+                            <property name="precision">3</property>
                             <property name="xalign">1</property>
                             <style>
                               <class name="linked" />

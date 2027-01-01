@@ -32,7 +32,7 @@ class TestMonitorRegressions(GtkTestCase):
         mon = TextMonitor(
             channel='DEV:VAL',
             show_units=False,
-            prec=2,
+            precision=2,
             channel_factory=factory,
             scheduler=sched,
         )
@@ -48,6 +48,21 @@ class TestMonitorRegressions(GtkTestCase):
         sched.advance(250)
         self.assertEqual(mon.label.get_text(), '3.46')
         self.assertNotIn('mA', mon.label.get_text())
+
+        # Scientific format on TextMonitor
+        mon_sci = TextMonitor(
+            channel='DEV:SCI',
+            show_units=False,
+            precision=1,
+            scientific=True,
+            channel_factory=factory,
+            scheduler=sched,
+        )
+        self.mount_widget(mon_sci)
+        pv_sci = factory.pv('DEV:SCI')
+        pv_sci.emit_active(True, metadata=ChannelMetadata(data_type='double', precision=2))
+        pv_sci.emit_change(1234.5)
+        self.assertEqual(mon_sci.label.get_text(), '1.2e+03')
 
         # Markup escaping for strings with < and &
         mon_str = TextMonitor(
@@ -71,7 +86,7 @@ class TestMonitorRegressions(GtkTestCase):
             channel='DEV:WF',
             index=2,
             show_units=False,
-            prec=1,
+            precision=1,
             channel_factory=factory,
             scheduler=sched,
         )
@@ -91,7 +106,7 @@ class TestMonitorRegressions(GtkTestCase):
         panel = TextPanel(
             channel='DEV:TEMP.RBV',
             show_units=True,
-            prec=1,
+            precision=1,
             channel_factory=factory,
             scheduler=sched,
         )
@@ -318,13 +333,16 @@ class TestMonitorSmokeMatrix(GtkTestCase):
         from gtkdm import widgets as gtkdm_widgets
         from gtkdm.widgets import ColorSequence, LineMonitor
 
-        # No widget with a ``colors`` property should expose a ``color`` GObject property.
+        # No widget with a ``colors`` property should expose a ``color`` GObject property,
+        # and no widget should expose legacy renamed property names.
+        deprecated_props = {'prec', 'sci', 'tgt-channel', 'fbk-channel'}
         for name in dir(gtkdm_widgets):
             obj = getattr(gtkdm_widgets, name)
             if isinstance(obj, type) and issubclass(obj, GObject.GObject) and obj.__module__ == 'gtkdm.widgets':
                 prop_names = {p.name for p in GObject.list_properties(obj)}
                 if 'colors' in prop_names:
                     self.assertNotIn('color', prop_names, msg=name)
+                self.assertEqual(prop_names & deprecated_props, set(), msg=name)
 
         factory = FakeChannelFactory()
         line = LineMonitor(channel='P:L', colors='RG', channel_factory=factory)

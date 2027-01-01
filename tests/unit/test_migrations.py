@@ -326,6 +326,123 @@ class TestSchemaVersioning(unittest.TestCase):
         _out2, modified2 = migrate_xml(out)
         self.assertFalse(modified2)
 
+    def test_v2_to_v3_renames_obscure_properties(self) -> None:
+        """v2->v3 renames prec/sci/tgt-channel/fbk-channel cleanly across widget classes."""
+        v2_xml = (
+            '<interface>'
+            '<requires lib="gtk" version="4.0"/>'
+            '<requires lib="gtkdm" version="2.0"/>'
+            '<object class="GtkBox">'
+            '  <child>'
+            '    <object class="TextMonitor" id="tm1">'
+            '      <property name="prec">3</property>'
+            '      <property name="sci">True</property>'
+            '    </object>'
+            '  </child>'
+            '  <child>'
+            '    <object class="ArrayMonitor" id="am1">'
+            '      <property name="prec">2</property>'
+            '      <property name="sci">False</property>'
+            '    </object>'
+            '  </child>'
+            '  <child>'
+            '    <object class="TextPanel" id="tp1">'
+            '      <property name="prec">1</property>'
+            '      <property name="sci">True</property>'
+            '    </object>'
+            '  </child>'
+            '  <child>'
+            '    <object class="TextControl" id="tc1">'
+            '      <property name="prec">4</property>'
+            '      <property name="sci">True</property>'
+            '    </object>'
+            '  </child>'
+            '  <child>'
+            '    <object class="TextEntryMonitor" id="tem1">'
+            '      <property name="prec">3</property>'
+            '      <property name="sci">True</property>'
+            '      <property name="tgt-channel">{P}:SP</property>'
+            '      <property name="fbk-channel">{P}:RBV</property>'
+            '    </object>'
+            '  </child>'
+            '  <child>'
+            '    <object class="TextEntryMonitor" id="tem_under">'
+            '      <property name="tgt_channel">{P}:USP</property>'
+            '      <property name="fbk_channel">{P}:URBV</property>'
+            '    </object>'
+            '  </child>'
+            '  <child>'
+            '    <object class="TextEntryMonitor" id="tem_dup">'
+            '      <property name="tgt-channel">{P}:OLD</property>'
+            '      <property name="target-channel">{P}:NEW</property>'
+            '      <property name="prec">1</property>'
+            '      <property name="precision">5</property>'
+            '    </object>'
+            '  </child>'
+            '  <child>'
+            '    <object class="GtkLabel" id="lbl1">'
+            '      <property name="prec">9</property>'
+            '      <property name="sci">True</property>'
+            '    </object>'
+            '  </child>'
+            '</object>'
+            '</interface>'
+        )
+        out, modified = migrate_xml(v2_xml)
+        self.assertTrue(modified)
+        root = ET.fromstring(out)
+        self.assertEqual(get_schema_version(root), CURRENT_SCHEMA_VERSION)
+
+        for obj_id, expected_prec, expected_sci in (
+            ('tm1', '3', 'True'),
+            ('am1', '2', 'False'),
+            ('tp1', '1', 'True'),
+            ('tc1', '4', 'True'),
+            ('tem1', '3', 'True'),
+        ):
+            obj = root.find(f'.//object[@id="{obj_id}"]')
+            assert obj is not None
+            self.assertIsNone(obj.find('./property[@name="prec"]'))
+            self.assertIsNone(obj.find('./property[@name="sci"]'))
+            self.assertEqual(obj.find('./property[@name="precision"]').text, expected_prec)
+            self.assertEqual(obj.find('./property[@name="scientific"]').text, expected_sci)
+
+        tem1 = root.find('.//object[@id="tem1"]')
+        assert tem1 is not None
+        self.assertIsNone(tem1.find('./property[@name="tgt-channel"]'))
+        self.assertIsNone(tem1.find('./property[@name="fbk-channel"]'))
+        self.assertEqual(tem1.find('./property[@name="target-channel"]').text, '{P}:SP')
+        self.assertEqual(tem1.find('./property[@name="feedback-channel"]').text, '{P}:RBV')
+
+        tem_under = root.find('.//object[@id="tem_under"]')
+        assert tem_under is not None
+        self.assertIsNone(tem_under.find('./property[@name="tgt_channel"]'))
+        self.assertIsNone(tem_under.find('./property[@name="fbk_channel"]'))
+        self.assertEqual(tem_under.find('./property[@name="target-channel"]').text, '{P}:USP')
+        self.assertEqual(tem_under.find('./property[@name="feedback-channel"]').text, '{P}:URBV')
+
+        # Existing new property wins with no duplicate elements
+        tem_dup = root.find('.//object[@id="tem_dup"]')
+        assert tem_dup is not None
+        self.assertIsNone(tem_dup.find('./property[@name="tgt-channel"]'))
+        self.assertIsNone(tem_dup.find('./property[@name="prec"]'))
+        targets = tem_dup.findall('./property[@name="target-channel"]')
+        precisions = tem_dup.findall('./property[@name="precision"]')
+        self.assertEqual(len(targets), 1)
+        self.assertEqual(targets[0].text, '{P}:NEW')
+        self.assertEqual(len(precisions), 1)
+        self.assertEqual(precisions[0].text, '5')
+
+        # Unrelated class is untouched
+        lbl1 = root.find('.//object[@id="lbl1"]')
+        assert lbl1 is not None
+        self.assertEqual(lbl1.find('./property[@name="prec"]').text, '9')
+        self.assertEqual(lbl1.find('./property[@name="sci"]').text, 'True')
+
+        # Second pass is a no-op
+        _out2, modified2 = migrate_xml(out)
+        self.assertFalse(modified2)
+
 
 if __name__ == '__main__':
     unittest.main()

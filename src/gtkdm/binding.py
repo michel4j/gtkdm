@@ -174,8 +174,8 @@ def format_value(
     *,
     is_active: bool = True,
     char_value: str = '',
-    prec: int = -1,
-    sci: bool = False,
+    precision: int = -1,
+    scientific: bool = False,
     show_units: bool = False,
     color: str | None = None,
     markup: bool = False,
@@ -186,8 +186,8 @@ def format_value(
     :param metadata: Normalized :class:`ChannelMetadata`.
     :param is_active: When ``False``, returns the disconnected indicator ``'⚠'``.
     :param char_value: String representation provided by the channel.
-    :param prec: Widget precision override (``< 0`` uses ``metadata.precision``).
-    :param sci: When ``True``, format floats using significant-figure scientific format.
+    :param precision: Widget precision override (``< 0`` uses ``metadata.precision``).
+    :param scientific: When ``True``, format floats using significant-figure scientific format.
     :param show_units: When ``True``, append ``metadata.units`` if non-empty.
     :param color: Optional Pango foreground color; implies markup escaping and
         wrapping in ``<span color="...">...</span>``.
@@ -209,13 +209,13 @@ def format_value(
         if value is None:
             text = ''
         else:
-            precision = prec if prec >= 0 else metadata.precision
-            if precision <= 0:
+            digits = precision if precision >= 0 else metadata.precision
+            if digits <= 0:
                 text = f'{value:g}{suffix}'
-            elif sci:
-                text = f'{value:.{precision + 1}g}{suffix}'
+            elif scientific:
+                text = f'{value:.{digits + 1}g}{suffix}'
             else:
-                text = f'{value:.{precision}f}{suffix}'
+                text = f'{value:.{digits}f}{suffix}'
     else:
         raw_text = char_value if char_value else ('' if value is None else str(value))
         cleaned = raw_text.strip('"').strip("'")
@@ -508,8 +508,8 @@ class PVBinding(_BaseBinding):
         self,
         value: Any,
         *,
-        prec: int = -1,
-        sci: bool = False,
+        precision: int = -1,
+        scientific: bool = False,
         show_units: bool = False,
         color: str | None = None,
         markup: bool = False,
@@ -517,8 +517,8 @@ class PVBinding(_BaseBinding):
         """Format ``value`` using the primary channel's live state and metadata.
 
         :param value: Value to format.
-        :param prec: Widget precision override (``< 0`` uses metadata precision).
-        :param sci: When ``True``, use scientific notation for floats.
+        :param precision: Widget precision override (``< 0`` uses metadata precision).
+        :param scientific: When ``True``, use scientific notation for floats.
         :param show_units: When ``True``, append engineering units.
         :param color: Optional Pango foreground color.
         :param markup: When ``True``, escape Pango markup characters.
@@ -529,8 +529,8 @@ class PVBinding(_BaseBinding):
             self._channel.metadata,
             is_active=self.is_connected,
             char_value=self._channel.char_value,
-            prec=prec,
-            sci=sci,
+            precision=precision,
+            scientific=scientific,
             show_units=show_units,
             color=color,
             markup=markup,

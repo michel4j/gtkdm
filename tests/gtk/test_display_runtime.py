@@ -329,6 +329,8 @@ class TestDisplayRuntimeGtk4(GtkTestCase):
                 frame = win.builder.get_object('sub_frame')
                 embedded_tem = frame.get_child().get_first_child()
                 self.assertIsInstance(embedded_tem, self._widgets.TextEntryMonitor)
+                self.assertEqual(embedded_tem.target_channel, 'SIM:TGT')
+                self.assertEqual(embedded_tem.feedback_channel, 'SIM:FBK')
                 self.assertTrue(embedded_tem.entries['target'].get_editable())
                 self.assertTrue(embedded_tem.entries['target'].grab_focus())
                 self.assertFalse(embedded_tem.entries['feedback'].get_editable())
